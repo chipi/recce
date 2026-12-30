@@ -139,6 +139,11 @@ _TEMPORARY = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
 VIEW_COPIES = ("mesh_dense_view.glb", "splat_view.ply")
 
 
+def is_temporary(name: str) -> bool:
+    """A write in progress (`atomic_write`): it is renamed away meanwhile."""
+    return _TEMPORARY.fullmatch(name) is not None
+
+
 def atomic_write(path: Path, data: bytes, mode: int = 0o666) -> None:
     """`data` under `path`, whole or not at all, after a power cut too: the bytes are on the
     drive before they take the name, and the name before this returns."""
@@ -1102,38 +1107,59 @@ def _record_missing(
 
 
 def _snapshot(project: "Project", out: Path) -> dict[str, dict]:
-    """The catalog as it is now, copied to `out`; the files its photographs' rows name, each
-    with what the row records of it."""
+    """The catalog as it is now, copied to `out`, and `needed_files` of the copy."""
     with closing(sqlite3.connect(out)) as copy:
         with project.db() as conn:
             conn.backup(copy)
-        rows = copy.execute(
-            "select run, id, sha256, bytes, record, depth_file, confidence_file from photos"
-        )
-        needed = {}
-        for run, photo, sha, size, record, depth, confidence in rows:
-            try:
-                said = json.loads(record)
-                image = said.get("file")
-            except (ValueError, AttributeError):
-                said, image = {}, None
-            for role, name, was, long in (
-                ("image", image, sha, size),
-                ("depth", depth, said.get("depth_sha256"), said.get("depth_bytes")),
-                (
-                    "confidence",
-                    confidence,
-                    said.get("confidence_sha256"),
-                    said.get("confidence_bytes"),
-                ),
-            ):
-                relative = f"runs/{run}/{name}"
-                # A row that names no file of its run is for an import to refuse, not to seek.
-                parts = relative.split("/")
-                if name and len(parts) == 4 and not {"", ".", ".."} & set(parts):
-                    entry = {"run_id": run, "photo_id": photo, "role": role, "file": relative}
-                    needed[relative] = entry | {"sha256": was, "bytes": long}
-        return needed
+        return needed_files(copy)
+
+
+def needed_files(conn: sqlite3.Connection) -> dict[str, dict]:
+    """The files the photographs' rows name, each with what the row records of it."""
+    rows = conn.execute(
+        "select run, id, sha256, bytes, record, depth_file, confidence_file from photos"
+    )
+    needed = {}
+    for run, photo, sha, size, record, depth, confidence in rows:
+        try:
+            said = json.loads(record)
+            image = said.get("file")
+        except (ValueError, AttributeError):
+            said, image = {}, None
+        for role, name, was, long in (
+            ("image", image, sha, size),
+            ("depth", depth, said.get("depth_sha256"), said.get("depth_bytes")),
+            (
+                "confidence",
+                confidence,
+                said.get("confidence_sha256"),
+                said.get("confidence_bytes"),
+            ),
+        ):
+            relative = f"runs/{run}/{name}"
+            # A row that names no file of its run is for an import to refuse, not to seek.
+            parts = relative.split("/")
+            if name and len(parts) == 4 and not {"", ".", ".."} & set(parts):
+                entry = {"run_id": run, "photo_id": photo, "role": role, "file": relative}
+                needed[relative] = entry | {"sha256": was, "bytes": long}
+    return needed
+
+
+def _record_wrong(project: "Project", lost: list[dict]) -> None:
+    """What an imported archive says it lacks, or holds damaged, is never shown as whole."""
+    gone, damaged = [], []
+    for entry in lost:
+        there = project.layout.where(entry["file"]).is_file()
+        if there and "found_sha256" not in entry:
+            continue
+        place = (entry["run_id"], entry["photo_id"], entry["role"], entry["sha256"])
+        (damaged if there else gone).append(place)
+    if gone:
+        inventory.mark_gone(project, gone, "lost before the project was exported")
+        project.log(f"{len(gone)} files were already missing when this export was made")
+    if damaged:
+        inventory.mark_damaged(project, damaged, "damaged before the backup was made")
+        project.log(f"{len(damaged)} files were already damaged when this backup was made")
 
 
 class ProjectStore:
@@ -1235,8 +1261,8 @@ class ProjectStore:
                         continue
                     if path.name.endswith(("-wal", "-shm")):
                         continue
-                    if _TEMPORARY.fullmatch(path.name):
-                        continue  # a write in progress: it is renamed away meanwhile
+                    if is_temporary(path.name):
+                        continue
                     if path.name in VIEW_COPIES and relative.startswith("recce/reconstructions/"):
                         continue
                     kind = layout.kind_of(relative)
@@ -1260,10 +1286,11 @@ class ProjectStore:
         if not self.root.is_dir():
             raise MissingCatalogError(f"{self.root} is not there")
 
-    def import_archive(self, archive: Path) -> Project:
+    def import_archive(self, archive: Path | zipfile.ZipFile, top: str | None = None) -> Project:
         """A project exported by a Studio, as a new project here: a fresh id if this Studio has
         that one already; the folder name gets a suffix if it is taken. Checked before it is
-        installed (recon.project.archive): a failing one leaves nothing behind."""
+        installed (recon.project.archive): a failing one leaves nothing behind. `top` names one
+        project's folder in an archive that holds several, such as a backup."""
         self._check_there()
         shared = layout.of_catalog(self.root)
         for kind in layout.KINDS:
@@ -1274,7 +1301,7 @@ class ProjectStore:
         staging.mkdir()
         lost: list[dict] = []
         try:
-            folder = unpack(archive, staging, apart)
+            folder = unpack(archive, staging, apart, top)
             record = folder / MISSING_RECORD
             if record.is_file():
                 lost = json.loads(record.read_bytes())["files"]
@@ -1302,11 +1329,7 @@ class ProjectStore:
                 shutil.rmtree(held, ignore_errors=True)
         project = Project(target)
         project.log(f"imported from an export as {project.id}")
-        if gone := [e for e in lost if not project.layout.where(e["file"]).is_file()]:
-            # Never as present: the Library shows each as missing.
-            places = [(e["run_id"], e["photo_id"], e["role"], e["sha256"]) for e in gone]
-            inventory.mark_gone(project, places, "lost before the project was exported")
-            project.log(f"{len(gone)} files were already missing when this export was made")
+        _record_wrong(project, lost)
         return project
 
     def _install(self, folder: Path, apart: dict[str, Path], project_id: str) -> Path:
