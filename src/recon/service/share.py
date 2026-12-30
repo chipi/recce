@@ -16,6 +16,8 @@ from pathlib import Path
 
 import trimesh
 
+from recon.service.measure_api import told_once
+
 
 class MeshError(Exception):
     """The mesh is neither a GLB nor something trimesh can turn into one."""
@@ -71,7 +73,7 @@ def about_card(datasheet: dict, photo_numbers: dict[str, int]) -> dict:
         card["coverage"] = datasheet["coverage"]
     if datasheet.get("accuracy"):
         card["accuracy"] = datasheet["accuracy"]
-    card["limits"] = [scrub(str(s)) for s in datasheet.get("limits", [])]
+    card["limits"] = [scrub(s) for s in told_once(datasheet.get("limits", []))]
     return card
 
 

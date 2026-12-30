@@ -45,7 +45,7 @@ content.** Each step shows one thing, asks one question, and leaves a result the
 | --- | --- | --- | --- |
 | 1 Photographs | Their pictures | Which belong? | The set |
 | 2 Align | Points and cameras, and where photographs are missing | Take more, or go on? | The cameras |
-| 3 Scope | A box round the subject | What is the subject? | The box, and what was taken out |
+| 3 Scope | A box round the first rough shape, which align leaves behind | What is the subject? | The box, and what was taken out |
 | 4 Shape | A grey model in light and shadow, first quick, then fine | Is the shape good? | The mesh |
 | 5 Colour | The model in its colours, or a splat | Does it look right? | The finished model |
 | 6 Finish | The model, a picture, a film, a link, a print | What is it for? | Files and links |

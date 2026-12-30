@@ -113,6 +113,29 @@ def sized_limits(limits: object) -> list[str]:
     return [str(text).replace(_UNSIZED, "") for text in limits if text != _UNCHECKED]
 
 
+# What a full pass's datasheet says about photographs to take, which "Before the next pass" says
+# (recon.next_pass): sentence as stored -> what stays of it.
+_TAKING = {
+    " These photographs all look the same way: add photographs tilted 20 to 30 degrees.": (
+        " These photographs all look the same way."
+    ),
+    " Add photographs tilted 20 to 30 degrees.": "",
+    " Add photographs that look at the subject from other angles.": "",
+}
+
+
+def told_once(limits: object) -> list[str]:
+    """A full pass's limits without their advice on what to photograph."""
+    if not isinstance(limits, list):
+        return []
+    out = []
+    for text in map(str, limits):
+        for said, kept in _TAKING.items():
+            text = text.replace(said, kept)
+        out.append(text)
+    return out
+
+
 def presented(sheet: dict, found: dict) -> dict:
     """A datasheet as the Studio shows it: the scale in force over the file's `scale`, the file's
     own kept as `scale.model`. `found` is `Scales.effective` of the sheet's reconstruction."""
@@ -131,6 +154,8 @@ def presented(sheet: dict, found: dict) -> dict:
     if by_reference:
         scale_block["state"] = found["state"]
         out["limits"] = sized_limits(sheet.get("limits"))
+    if sheet.get("kind") == "full" and "limits" in out:
+        out["limits"] = told_once(out["limits"])
     return out
 
 

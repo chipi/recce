@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adviceNote, passState, results, sourceLabel, type PassPhotographs, type PreviewCounts } from '../src/lib/results.ts';
+import { adviceNote, passState, previewAdvises, results, sourceLabel, type PassPhotographs, type PreviewCounts } from '../src/lib/results.ts';
 
 const many = (n: number) => Array.from({ length: n }, (_, i) => ({ run_id: 'run-b', photo_id: `${i}.jpg`, name: `IMG_${i}.JPG`, reason: 'no_match' }));
 const preview: PreviewCounts = {
@@ -86,13 +86,9 @@ test("a pass that matched nothing leaves the preview's numbers, and says when it
   assert.match(stale.note, /out of date: 12 photographs added since/);
 });
 
-test('the advice says it is the preview\'s, and why its counts differ beside the full pass', () => {
-  const beside = adviceNote(results(preview, pass, null, 0), pass);
-  assert.match(beside, /^From the preview, not the full pass/);
-  assert.match(beside, /The full pass placed 139 of 155 photographs\.$/);
-  assert.equal(adviceNote(results(preview, pass, 'preview', 0), pass), 'From the preview');
-  assert.equal(adviceNote(results(preview, pass, null, 3), pass), 'From the preview');
-  assert.equal(adviceNote(results(preview, null, null, 0), null), '');
+test("the advice says it is the preview's beside a full pass", () => {
+  assert.equal(adviceNote(pass), 'From the preview');
+  assert.equal(adviceNote(null), '');
 });
 
 test('where the preview placed nothing, the counts are the full pass\'s, chosen or not and out of date or not', () => {
@@ -104,4 +100,19 @@ test('where the preview placed nothing, the counts are the full pass\'s, chosen 
   assert.equal(stale.source, 'pass');
   assert.equal(stale.pass, 'stale');
   assert.match(stale.note, /2 photographs added/);
+});
+
+test("the preview advises while photographs are newer than the pass, or when its numbers are asked for", () => {
+  const said = (over: Partial<Parameters<typeof previewAdvises>[0]> = {}) =>
+    previewAdvises({ stands: true, noPreview: false, named: false, pass, arrived: 0, choice: null, ...over });
+  assert.equal(said(), false);
+  assert.equal(said({ stands: false, pass: null }), true);
+  assert.equal(said({ arrived: 1 }), true);
+  assert.equal(said({ pass: { ...pass, added: 2 } }), true);
+  assert.equal(said({ choice: 'preview' }), true);
+  // A photograph taken out makes nothing newer than the pass.
+  assert.equal(said({ pass: { ...pass, removed: 1 } }), false);
+  // No preview has no list, and an earlier pass is not being photographed for.
+  assert.equal(said({ noPreview: true, choice: 'preview', arrived: 3 }), false);
+  assert.equal(said({ named: true, choice: 'preview' }), false);
 });

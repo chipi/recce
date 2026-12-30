@@ -203,9 +203,11 @@ def solve_version(folder: Path) -> int | None:
 
 
 def _instruction(finding: dict) -> str | None:
-    if not finding["plan"]:
+    if not finding["plan"] or finding["id"] in agent_view.IN_THE_BLOCK:
         return None
     action = finding["plan"][0]
+    if action in agent_view.ASKING:
+        return None
     return finding.get("said", {}).get(action) or ACTIONS[action]["do"]
 
 
@@ -217,7 +219,9 @@ def _shown(finding: dict) -> dict:
         "because": finding["because"],
         "instruction": _instruction(finding),
         # A cause guessed for a photograph is the coach's to say, not the Studio's.
-        "evidence": [e for e in finding["evidence"] if not e.get("guessed_cause")],
+        "evidence": [
+            e for e in agent_view.explanation(finding)["evidence"] if not e.get("guessed_cause")
+        ],
         "photographs": finding["photographs"],
         "more": finding["more"],
         "weak": WEAK.get(finding["id"]),
