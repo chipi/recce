@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, nodeWords, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote, SETTING_WHY, camerasOnly } from '../src/lib/workflows.ts';
+import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, nodeWords, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote, SETTING_WHY, camerasOnly, chosenLine } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -70,6 +70,13 @@ test('the default is iphone among the system workflows, else the first of them',
   assert.equal(defaultWorkflowId([w('mine', false), w('dslr', true), w('iphone', true)]), 'iphone');
   assert.equal(defaultWorkflowId([w('mine', false), w('dslr', true)]), 'dslr');
   assert.equal(defaultWorkflowId([]), '');
+});
+
+test('an import says which workflow its photographs chose, and why', () => {
+  assert.equal(
+    chosenLine({ id: 'dslr', name: 'DSLR RAW', why: 'they are all RAW files' }),
+    'Workflow: DSLR RAW, chosen because they are all RAW files.'
+  );
 });
 
 test('only versions behind the latest that projects run are older runs', () => {

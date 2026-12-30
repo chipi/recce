@@ -20,6 +20,7 @@
   import Segmented from '#lib/ui/Segmented.svelte';
   import FolderBrowser from '#lib/FolderBrowser.svelte';
   import FromThisComputer from '#lib/FromThisComputer.svelte';
+  import { chosenLine, FROM_PHOTOGRAPHS } from '#lib/workflows.ts';
   import SkippedLine from '#lib/SkippedLine.svelte';
   import SetAside from '#lib/SetAside.svelte';
 
@@ -114,7 +115,7 @@
     {#if workflows.length}
       <label class="field">Workflow
         <select class="input" bind:value={workflow}>
-          <option value="">Follows the project{info.detail?.workflow ? ` (${info.detail.workflow.name})` : ''}</option>
+          <option value="">Follows the project{info.detail?.workflow ? ` (${info.detail.workflow.name})` : info.detail?.workflow === null ? ` (${FROM_PHOTOGRAPHS.toLowerCase()})` : ''}</option>
           {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
         </select>
       </label>
@@ -146,6 +147,9 @@
       othersCount={started.not_supported_count}
       onbringback={bringBack}
     />
+  {/if}
+  {#if started?.workflow_chosen}
+    <p class="note">{chosenLine(started.workflow_chosen)} To change it, open the project's menu on <a href="/">Projects</a> and choose Workflow.</p>
   {/if}
   {#if started && !started.runs.length}
     <Banner tone="info">Nothing new to add.</Banner>

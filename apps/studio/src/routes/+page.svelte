@@ -7,7 +7,7 @@
   import LockSimple from 'phosphor-svelte/lib/LockSimpleIcon';
   import { missingWords } from '#lib/download.ts';
   import { api, PROJECT_NAME_CHARS, type ProjectRow, type WorkflowSummary } from '#lib/api.ts';
-  import { defaultWorkflowId } from '#lib/workflows.ts';
+  import { FROM_PHOTOGRAPHS } from '#lib/workflows.ts';
   import { auth } from '#lib/auth.svelte.ts';
   import { lazyThumb, thumbCache, type ThumbCache } from '#lib/thumbs.ts';
   import { when } from '#lib/stats.ts';
@@ -43,6 +43,7 @@
   let dialog = $state<{ kind: 'rename' | 'tags' | 'delete' | 'workflow'; p: ProjectRow; value: string } | null>(null);
   let workflows = $state<WorkflowSummary[]>([]);
   let workflowError = $state('');
+  // Empty: the first photographs choose.
   let workflow = $state('');
   let busy = $state('');
   let importInput = $state<HTMLInputElement>();
@@ -113,7 +114,7 @@
     try {
       workflows = (await api.workflows()).workflows;
       workflowError = '';
-      if (!workflows.some((w) => w.id === workflow)) workflow = defaultWorkflowId(workflows);
+      if (!workflows.some((w) => w.id === workflow)) workflow = '';
     } catch (e) {
       workflowError = (e as Error).message;
     }
@@ -263,6 +264,7 @@
       {#if workflows.length}
         <label class="field">Workflow
           <select class="input" bind:value={workflow}>
+            <option value="">{FROM_PHOTOGRAPHS}</option>
             {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
           </select>
         </label>
@@ -309,7 +311,7 @@
           <span><Icon of={Images} size={14} />{p.photo_count} {p.photo_count === 1 ? 'photograph' : 'photographs'}</span>
           <span class="faint">{when(p.created_at)}</span>
         </span>
-        {#if p.workflow}<span class="flow">Workflow: {p.workflow.name}</span>{/if}
+        {#if p.workflow !== undefined}<span class="flow">Workflow: {p.workflow ? p.workflow.name : FROM_PHOTOGRAPHS}</span>{/if}
         {#if p.tags?.length || p.has_full_pass || p.archived}
           <span class="badges">
             {#if p.has_full_pass}<span class="badge ok">full pass</span>{/if}
@@ -335,6 +337,7 @@
       {:else if dialog.kind === 'workflow'}
         <label class="field">Workflow of {dialog.p.name}
           <select class="input" required bind:value={dialog.value}>
+            {#if !dialog.p.workflow}<option value="" disabled>{FROM_PHOTOGRAPHS}</option>{/if}
             {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
           </select>
         </label>
