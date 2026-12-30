@@ -188,7 +188,7 @@ def test_quality_and_datasheet_count_confirmed_flagged_and_unjudgeable(perturbed
     sheet = session.datasheet()
     assert sheet["registration"]["flagged"] == len(SHIFTED)
     assert "residual_rms_m" not in sheet["frame"]["placement"]
-    assert "px reprojection error" in sheet["scale"]["statement"]
+    assert "not checked against a reference" in sheet["scale"]["statement"]
     assert any("flagged" in line for line in sheet["limits"])
     assert "residual_rms_m" not in session.quality()["frame"]
 

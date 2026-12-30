@@ -14,6 +14,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from recon import gps as gps_words
 from recon.project import Project, measure, new_id, scale
 from recon.project.store import now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
@@ -102,8 +103,14 @@ def _sheet_scale(sheet: dict) -> tuple[str, float | None]:
 _UNSIZED = "the size is unknown until a known distance or a marker sets it, and "
 
 
+_UNCHECKED = "No accuracy check: no reference or check points were given."
+
+
 def sized_limits(limits: object) -> list[str]:
-    return [str(text).replace(_UNSIZED, "") for text in limits] if isinstance(limits, list) else []
+    """The limits of a model sized by a person's distances: a reference has been given."""
+    if not isinstance(limits, list):
+        return []
+    return [str(text).replace(_UNSIZED, "") for text in limits if text != _UNCHECKED]
 
 
 def presented(sheet: dict, found: dict) -> dict:
@@ -137,6 +144,7 @@ class Scales:
         self._snapshot: dict | None = None
         self._base: dict[str, tuple[str, float | None, str | None]] = {}
         self._gps: set[str] = set()  # those of `_base` whose own size is the files' GPS
+        self._said: dict[str, str] = {}  # what the datasheet of one of `_base` says of its size
 
     def _preview(self) -> dict:
         if self._snapshot is None:
@@ -193,6 +201,10 @@ class Scales:
             and said["gps"].get("usable")
         ):
             self._gps.add(rec)
+            if words := gps_words.statement(said["gps"]):
+                self._said[rec] = words
+        elif state == "scaled-by-markers" and isinstance(said, dict) and said.get("statement"):
+            self._said[rec] = str(said["statement"])
         frame = sheet.get("frame")
         if not isinstance(sheet.get("scale"), dict):
             snap = _json(folder / "preview.json")
@@ -217,7 +229,9 @@ class Scales:
         state, relative, _ = self.base(rec)
         found = self.estimates(measure.references(self.project, rec))
         trust = measure.trust(self.project, rec)
-        answer = scale.effective(state, relative, found, trust, gps=rec in self._gps)
+        answer = scale.effective(
+            state, relative, found, trust, gps=rec in self._gps, said=self._said.get(rec)
+        )
         return {"reconstruction": rec, **answer}
 
     def answer(self, rec: str | None = None) -> dict:

@@ -210,7 +210,7 @@ def test_markers_keep_the_size_and_gps_is_a_check_on_them():
     said = judged_stats(over_markers=0.021, uncertainty_rel=0.006)
     (limit,) = datasheet._gps_limits({"gps": said}, "scaled-by-markers")
     assert limit.startswith("GPS gives up and north, and the markers give the size.")
-    assert "2.1% larger, where GPS is good to about 0.6%." in limit
+    assert "2.1% larger." in limit
 
 
 def test_the_scale_in_force_names_gps_and_not_a_phone():
@@ -241,3 +241,14 @@ def test_the_scale_answer_says_when_its_metres_are_gps():
     assert scale.effective("metric-from-priors", 0.006, [], gps=True)["gps"] is True
     assert scale.effective("metric-from-priors", None, [])["gps"] is False
     assert scale.effective("scaled-by-markers", 0.01, [], gps=True)["gps"] is False
+
+
+def test_the_statement_says_how_far_apart_they_are_and_never_how_good_the_size_is():
+    found = {
+        "residual_m": {"horizontal": {"median": 0.8}, "vertical": {"median": 1.5}},
+        "extent_m": 250.4,
+        "uncertainty_rel": 0.008,
+    }
+    words = gps.statement(found)
+    assert "differ by 0.8 m sideways and 1.5 m in height, over 250 m" in words
+    assert words.endswith(gps.UNKNOWN_ERROR) and "%" not in words
