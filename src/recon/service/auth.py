@@ -219,6 +219,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/server"): "owner",
     ("DELETE", "/api/v1/server"): "owner",
     ("POST", "/api/v1/nodes/pair-code"): "owner",
+    ("POST", "/api/v1/this-computer/retry"): "owner",
+    ("POST", "/api/v1/this-computer/enable"): "owner",
     ("PUT", "/api/v1/studio-settings"): "owner",
     ("POST", "/api/v1/nodes/{node_id}/commands"): "owner",
     ("POST", "/api/v1/nodes/{node_id}/{action}"): "owner",
