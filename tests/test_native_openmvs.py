@@ -69,9 +69,15 @@ def _install(tools: Path, name: str, version: str, programs, **behave) -> Path:
         (bin_ / program).chmod(0o755)
     (bin_ / "behave.json").write_text(json.dumps(behave))
     trimesh.creation.box().export(bin_ / "box.glb")
-    said = {"program": name, "version": version, "platform": "any", "sha256": "0" * 64}
-    (tools / name / version / "installed.json").write_text(json.dumps(said | {"bin": "bin"}))
+    _record(tools / name / version, name, version, programs)
     return bin_
+
+
+def _record(folder: Path, name: str, version: str, programs) -> None:
+    """`installed.json` as the installer writes it: the files by path inside the folder."""
+    said = {"schema": 1, "program": name, "version": version, "platform": "any"}
+    files = {f"bin/{p}": (folder / "bin" / p).stat().st_size for p in programs}
+    (folder / "installed.json").write_text(json.dumps(said | {"sha256": "0" * 64, "files": files}))
 
 
 @pytest.fixture
@@ -120,8 +126,17 @@ def test_the_newest_finished_install_is_used(tools):
     assert capabilities.installed("openmvs").version == "2.10.0"
 
 
-@pytest.mark.parametrize("said", ["not json", "[]", '{"version": "1", "bin": "../.."}',
-                                  '{"version": "1", "bin": "/bin"}', '{"bin": "bin"}'])  # fmt: skip
+@pytest.mark.parametrize(
+    "said",
+    [
+        "not json",
+        "[]",
+        '{"version": "1", "files": {"../../DensifyPointCloud": 1}}',
+        '{"version": "1", "files": {"/bin/DensifyPointCloud": 1}}',
+        '{"version": "1", "files": {}}',
+        '{"files": {"bin/DensifyPointCloud": 1}}',
+    ],
+)
 def test_an_install_that_cannot_be_believed_is_not_used(tools, said):
     bin_ = _install(tools, "openmvs", "1", PROGRAMS)
     (bin_.parent / "installed.json").write_text(said)

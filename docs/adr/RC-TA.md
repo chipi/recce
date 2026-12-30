@@ -2561,7 +2561,7 @@ it) and `source` (`tools`, `path`, `image`). `datasheet/full` states it on the p
 
 [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md). `recon.agent.capabilities`
 takes the folder `RECCE_TOOLS_DIR` names (`<program>/<version>/`, with `installed.json`: `program`,
-`version`, `platform`, `sha256`, `bin`), then `PATH`, then OpenMVS's image, then
+`version`, `platform`, `sha256`, `files`), then `PATH`, then OpenMVS's image, then
 `$RECCE_DATA_DIR/tools`. Without the variable the folder is not looked at. A file runs natively, with
 `--max-threads` from the node's thread limit; the agent's watch of the process tree is its memory
 limit and ends it when the task is cancelled. `mesh/openmvs` turns a GLB written in the model's own

@@ -70,16 +70,22 @@ def _order(version: str) -> list[tuple[int, int, str]]:
 
 
 def _install_in(folder: Path, name: str) -> Installed | None:
+    """The install in `folder`, from the record the installer writes last: its files, by path
+    inside the folder. The programs' folder is where the one looked for is among them."""
     try:
         said = json.loads((folder / INSTALLED_FILE).read_bytes())
-        version, within = said["version"], Path(said["bin"])
+        version = said["version"]
+        listed = [Path(p) for p in said["files"]]
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
-    if not isinstance(version, str) or not version or within.is_absolute() or ".." in within.parts:
+    if not isinstance(version, str) or not version:
         return None
-    if not (folder / within / TOOLS[name][0]).is_file():
-        return None
-    return Installed(folder / within, version, str(said.get("sha256") or ""))
+    for path in listed:
+        if path.name != TOOLS[name][0] or path.is_absolute() or ".." in path.parts:
+            continue
+        if (folder / path).is_file():
+            return Installed((folder / path).parent, version, str(said.get("sha256") or ""))
+    return None
 
 
 def installed(name: str) -> Installed | None:
