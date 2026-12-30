@@ -46,9 +46,11 @@ NARROW_DEG = 10
 # Farther from every camera than this many times the usual distance is background.
 BEHIND = 3.0
 # A place is at most this far across, against the usual distance it is photographed from.
-PLACE_RADIUS = 0.35
+PLACE_RADIUS = 0.6
 # A smaller share of the subject is not worth the walk.
-PLACE_SHARE = 0.02
+PLACE_SHARE = 0.015
+# Of what lies within a place, at least this share is weak.
+WEAK_OF_BALL = 0.5
 MAX_PLACES = 5
 # A place is marked on a photograph only well inside it.
 MARGIN = 0.12
@@ -181,8 +183,9 @@ def surface_of(tracks: Tracks) -> Surface | None:
     cloud.normals = o3d.utility.Vector3dVector(normals)
     count = len(cloud.points)
     depth = 7 if count < 15_000 else 8 if count < 150_000 else 9
+    # One thread: with more, the library ends the process now and then.
     mesh, density = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-        cloud, depth=depth, linear_fit=True, n_threads=2
+        cloud, depth=depth, linear_fit=True, n_threads=1
     )
     mesh.remove_vertices_by_mask(np.asarray(density) < np.quantile(density, 0.04))
 
@@ -352,10 +355,8 @@ def _picture_of(cameras: Sequence[dict], seen_by: np.ndarray, point: np.ndarray)
 
 
 def places(surface: Surface, cameras: Sequence[dict]) -> list[dict]:
-    """The connected parts of the subject that few photographs see, or see from one side only,
-    large enough to matter; the largest need first."""
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
+    """The parts of the subject that few photographs see, or see from one side only, large enough
+    to matter; the most need first."""
     from scipy.spatial import cKDTree
 
     if not len(surface.vertices) or not cameras:
@@ -370,35 +371,34 @@ def places(surface: Surface, cameras: Sequence[dict]) -> list[dict]:
     weak = subject & ((views <= FEW_VIEWS) | (angle < NARROW_DEG))
     if not total > 0 or not weak.any():
         return []
-    edges = np.vstack([surface.triangles[:, [i, (i + 1) % 3]] for i in range(3)])
-    edges = edges[weak[edges].all(axis=1)]
-    graph = coo_matrix(
-        (np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(len(vertices),) * 2
-    )
-    _, label = connected_components(graph, directed=False)
     # What is short of enough, from 0 to 1: a part two photographs see is worse than one four see.
     short = np.maximum(
         np.clip((FEW_VIEWS + 1 - views) / FEW_VIEWS, 0, 1),
         np.clip((NARROW_DEG - angle) / NARROW_DEG, 0, 1),
     )
     radius = PLACE_RADIUS * typical
+    every = cKDTree(vertices)
     found: list[dict] = []
-    weak_at = np.flatnonzero(weak)
-    weak_at = weak_at[np.argsort(label[weak_at], kind="stable")]
-    for part in np.split(weak_at, np.flatnonzero(np.diff(label[weak_at])) + 1):
-        # A part wider than one walk is several places: balls of one radius, the fullest first.
-        left = part
-        while area[left].sum() >= PLACE_SHARE * total and len(found) < 4 * MAX_PLACES:
-            tree = cKDTree(vertices[left])
-            seeds = np.arange(0, len(left), max(1, len(left) // 200))
-            balls = tree.query_ball_point(vertices[left][seeds], radius)
-            best = max(balls, key=lambda ball: (area[left][ball] * short[left][ball]).sum())
-            own = left[np.array(best)]
-            left = np.delete(left, np.array(best))
-            if area[own].sum() >= PLACE_SHARE * total:
-                found.append(_place(surface, cameras, own, area, short))
-    found.sort(key=lambda p: -p["score"])
-    return found[:MAX_PLACES]
+    left = weak.copy()
+    # Balls of one walk's width, the one with the most need first. Holes break a weak wall into
+    # pieces, so a place is what lies together, joined by the mesh or not; a ball that is mostly
+    # well seen is the ragged edge of a good surface and no place.
+    while len(found) < MAX_PLACES and area[left].sum() >= PLACE_SHARE * total:
+        at = np.flatnonzero(left)
+        seeds = at[:: max(1, len(at) // 300)]
+        best, most = None, 0.0
+        for ball in every.query_ball_point(vertices[seeds], radius):
+            ball = np.array(ball)
+            own = ball[left[ball]]
+            worth = (area[own] * short[own]).sum()
+            enough = area[own].sum() >= max(PLACE_SHARE * total, WEAK_OF_BALL * area[ball].sum())
+            if enough and worth > most:
+                best, most = own, worth
+        if best is None:
+            break
+        left[best] = False
+        found.append(_place(surface, cameras, best, area, short))
+    return found
 
 
 def _place(

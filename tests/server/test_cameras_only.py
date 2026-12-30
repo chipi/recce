@@ -117,3 +117,23 @@ def test_adding_keeps_cameras_matched_the_faster_way(app, owner, keep, solved_ag
     _job(owner, {"products": ["splat"]} | ({"keep_cameras": True} if keep else {}))
 
     assert ("sfm/colmap" in node.run()) is solved_again
+
+
+@pytest.mark.parametrize("made", [True, False])
+def test_a_rough_surface_reaches_the_datasheet_and_the_job(app, owner, made):
+    """It is optional: a node from before it, or a solve too small for one, sends none."""
+    node = Worker(app)
+    job = _job(owner, {"products": []})
+    solve = node.lease()
+    outputs = node.outputs(solve)
+    if made:
+        outputs["rough_ply"] = scene.put(node.client, b"a rough surface")
+    assert node.complete(solve, outputs).status_code == 200
+
+    sheet = node.lease()
+    assert sheet["stage"] == "datasheet/full"
+    assert ("rough_ply" in sheet["inputs"]) is made
+    assert node.complete(sheet).status_code == 200
+    state = _state(owner, job)
+    assert state["state"] == "done", state
+    assert ("rough_ply" in state["outputs"]) is made

@@ -2934,7 +2934,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             self._after_surface(row["job_id"], spec, merged, inputs, params, texture_inputs,
                                 texture_params["poses"])  # fmt: skip
         elif row["stage"] == "sfm/colmap":
-            merged |= {k: outputs[k] for k in ("sfm_stats", "sfm_cameras")}
+            merged |= {
+                k: outputs[k] for k in ("sfm_stats", "sfm_cameras", "rough_ply") if k in outputs
+            }
             self._db.execute(
                 "UPDATE jobs SET outputs=? WHERE job_id=?", (json.dumps(merged), row["job_id"])
             )
@@ -3016,7 +3018,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         merged = json.loads(job["outputs"])
         base = merged["_datasheet"]
         inputs = dict(base["inputs"])
-        for name in ("mesh_dense_glb", "mesh_dense_stats", "splat_ply", "sfm_stats"):
+        for name in ("mesh_dense_glb", "mesh_dense_stats", "splat_ply", "sfm_stats", "rough_ply"):
             if name in merged:
                 inputs[name] = merged[name]
         spec = json.loads(job["spec"])

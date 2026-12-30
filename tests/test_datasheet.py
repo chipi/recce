@@ -464,3 +464,26 @@ def test_the_cut_of_the_dense_mesh_is_said(tmp_path):
     # What another node says is not trusted to be anything.
     for wrong in ({"crop": {"area_share": "1", "triangles": 1}}, {"crop": 3}, 3):
         assert said(wrong) == []
+
+
+def test_the_rough_surface_is_named_in_the_datasheet(tmp_path):
+    glb = tmp_path / "dense.glb"
+    glb.write_bytes(trimesh.creation.box().export(file_type="glb"))
+    ply = tmp_path / "rough.ply"
+    ply.write_bytes(b"a surface")
+    stats = tmp_path / "sfm.json"
+    stats.write_text(
+        json.dumps({"images": 3, "photos": 3, "rough": {"vertices": 7, "triangles": 9}})
+    )
+    inputs = {"mesh_dense_glb": glb, "sfm_stats": stats, "rough_ply": ply}
+    sheet = json.loads(datasheet.run(inputs, {}, tmp_path)["datasheet"].read_text())
+    assert sheet["rough"] == {
+        "file": "rough.ply",
+        "sha256": hashlib.sha256(b"a surface").hexdigest(),
+        "vertices": 7,
+        "triangles": 9,
+    }
+    assert "rough" not in [p["kind"] for p in sheet["products"]]
+    del inputs["rough_ply"]
+    sheet = json.loads(datasheet.run(inputs, {}, tmp_path)["datasheet"].read_text())
+    assert "rough" not in sheet
