@@ -18,6 +18,9 @@ struct ProjectScreen: View {
     @State private var adding: AddPhotosView.Purpose?
     @State private var settings = false
     @State private var results: ProjectSummary?
+    @StateObject private var passes = PassSender()
+    /// Counts what was asked for, so that a pass started from here is followed.
+    @State private var asked = 0
 
     private var project: ProjectSummary? {
         app.projects.first { $0.id == projectID } ?? (app.project?.id == projectID ? app.project : nil)
@@ -31,7 +34,7 @@ struct ProjectScreen: View {
         .foregroundStyle(.white)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await app.loadProjects(); await read() }
-        .task(id: "\(project?.updatedAt ?? "")|\(app.unreachable == nil)") {
+        .task(id: "\(project?.updatedAt ?? "")|\(app.unreachable == nil)|\(asked)") {
             await read()
             await follow()
         }
@@ -85,39 +88,13 @@ struct ProjectScreen: View {
 
     @ViewBuilder private func resultsBlock(_ blocks: ProjectBlocks, _ project: ProjectSummary) -> some View {
         heading("Results")
-        switch blocks.results {
-        case .noFullPass:
-            if let job = blocks.job {
-                jobLine(job)
-            } else {
-                Text(ProjectBlocks.noPassWords).font(.footnote).foregroundStyle(Ink.dim)
+        ResultsBlock(blocks: blocks, sending: passes.sending, said: passes.message,
+                     reachable: app.unreachable == nil, view: { results = project }) { wanted in
+            guard let client = app.client else { return }
+            Task {
+                if let read = await passes.send(wanted, projectID: project.id, to: client) { phone = read }
+                asked += 1
             }
-        case .view(let line, let made, let outOfDate):
-            VStack(alignment: .leading, spacing: 8) {
-                if let line { Text(line).font(.subheadline) }
-                if let mark = blocks.mark {
-                    Label(mark.words, systemImage: mark.symbol).font(.footnote.weight(.semibold))
-                        .foregroundStyle(mark.colour)
-                }
-                if let made { Text(made).font(.footnote).foregroundStyle(Ink.dim) }
-                if let outOfDate {
-                    Label(outOfDate, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Ink.warn)
-                }
-                if let job = blocks.job { jobLine(job) }
-                Button { results = project } label: {
-                    Label("View results", systemImage: "cube.transparent")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(Ink.raised, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(app.unreachable != nil)
-                .opacity(app.unreachable == nil ? 1 : 0.5)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Ink.panel, in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).stroke(Ink.line))
         }
     }
 
@@ -154,12 +131,6 @@ struct ProjectScreen: View {
             .foregroundStyle(primary ? Ink.onAccent : .white)
         }
         .buttonStyle(.plain)
-    }
-
-    private func jobLine(_ job: ProjectBlocks.Job) -> some View {
-        Label(job.text, systemImage: job.failed ? "exclamationmark.triangle" : "clock")
-            .font(.footnote.monospacedDigit())
-            .foregroundStyle(job.failed ? Ink.error : Ink.dim)
     }
 
     @ViewBuilder private func nextBlock(_ blocks: ProjectBlocks, _ project: ProjectSummary) -> some View {

@@ -407,6 +407,15 @@ struct StudioClient: Sendable {
         try json(PhoneSummary.self, try await send("projects/\(projectID)/phone", method: "GET"))
     }
 
+    /// Asks for one of the offers of `phoneSummary`, or stops the running pass (ADR-0036). The
+    /// body names the reading it was chosen from and nothing else.
+    func askPass(projectID: String, _ ask: PassAsk) async throws {
+        var body: Data?
+        if case .stop = ask.what {} else { body = try jsonBody(["seen": ask.seen.map { $0 as Any } ?? NSNull()]) }
+        _ = try await send("projects/\(projectID)/phone/\(ask.what.path)", body: body,
+                           contentType: body == nil ? nil : "application/json")
+    }
+
     func size(projectID: String) async throws -> SizeState {
         try json(SizeState.self, try await send("projects/\(projectID)/scale", method: "GET"))
     }
