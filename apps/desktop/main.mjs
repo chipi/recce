@@ -7,6 +7,7 @@ import { findWork, quitQuestion, STOP } from './lib/activity.mjs';
 import { contentSecurityPolicy, fromStudio, isStudioUrl, mayNavigate, mayOpenExternal, mayOpenWindow, originOf, tokenHeaders } from './lib/guard.mjs';
 import { pollJobs, reduceJobs, trayText } from './lib/jobs.mjs';
 import { refusedStart } from './lib/launch.mjs';
+import { STOP_MS } from './lib/limits.mjs';
 import { appMenu, phonesItems, trayItems } from './lib/menu.mjs';
 import { createPhones, NOT_CONFIRMED, phonesQuestion, SWITCH_ON } from './lib/phones.mjs';
 import { addressesOf, choosePort, isTaken, PHONE_PORT, PHONE_PORT_TAKEN } from './lib/port.mjs';
@@ -15,8 +16,6 @@ import { alreadyRunning, alreadyRunningMessage, buildArgs, childEnv, healthy, la
 import { readSettings, writeSettings } from './lib/settings.mjs';
 
 const START_MS = 60_000;
-// The service gives a running import 10 s and open requests 3 s; a second listener as much again.
-const STOP_MS = 30_000;
 const POLL_MS = 10_000;
 const ALLOWED = new Set(['clipboard-sanitized-write', 'fullscreen']);
 

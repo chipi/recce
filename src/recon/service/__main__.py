@@ -22,6 +22,7 @@ from recon.service.network import is_loopback_host, plan_addresses
 from recon.service.own_cert import OwnCertificate, OwnCertificateError, parse_public_name
 from recon.service.phone_address import host_port
 from recon.service.serving import HttpsListener
+from recon.service.stopping import REQUESTS_S
 from recon.service.tls import load_or_create
 
 
@@ -373,7 +374,7 @@ def _serve(
     if args.pair:
         print(f"Pairing code (300 s): {app.state.auth.start_pairing()}", file=sys.stderr)
     try:
-        uvicorn.run(app, host=host, port=args.port, timeout_graceful_shutdown=3)
+        uvicorn.run(app, host=host, port=args.port, timeout_graceful_shutdown=REQUESTS_S)
     finally:
         if listener:
             listener.stop()

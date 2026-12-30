@@ -44,6 +44,7 @@ from recon.service.gate import AGENT
 from recon.service.moving import Quiet
 from recon.service.photo_info import photo_info
 from recon.service.servers_api import Links
+from recon.service.stopping import COACH_S as CLOSE_S
 from recon.stages import child, external, memory
 
 log = logging.getLogger("recon.service")
@@ -348,7 +349,7 @@ class Coaching:
             jobs = list(self._running.values())
         for job in jobs:
             job.cancel()
-        finished_within(jobs, timeout=30)
+        finished_within(jobs, timeout=CLOSE_S)
         with self._lock:
             self._running.clear()
         self._stop.clear()
