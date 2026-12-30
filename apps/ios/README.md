@@ -39,7 +39,9 @@ and nothing starts.
 takes the place of Next capture: three things to do, "Show all", what changed since the pass before, then
 Capture, Photographs and, where the Studio offers it, Full pass. The Studio chooses, ranks and words; the app
 draws, stands each photograph upright and circles the place. While the Studio reads the pass the app asks
-again. A Studio without the route keeps Next capture. `NEXT_RENDER_DIR` with a `blocks.json` in it makes
+again. A Studio without the route keeps Next capture. Where the Studio serves the plan's page (`plan_page`), the block
+also shows the plan from above, drawn by the app from `map`, and opens `/phone/projects/{id}/plan` full screen;
+where up is unknown there is only the button. `NEXT_RENDER_DIR` with a `blocks.json` in it makes
 `NextPassTests` draw the blocks into that folder.
 
 **Starting, adding and stopping** (`Sources/Passes.swift`). The buttons are the `offers` of

@@ -46,8 +46,10 @@ after a first look as after a full pass.
 - It never says more than was measured. Where only the reason is known, it says no place.
 - "Fixed" is said of a place only when new photographs look at it and the new pass no longer names
   it. Otherwise it "cannot be compared".
-- The data for a plan on a map is there: places, the photographs that see them, spots a step to
-  either side (suggested), and the cameras and points seen from above.
+- The things to do are drawn in 3D, in the Studio and on the phone
+  ([the plan](../uxs/RC-IA.md#the-plan-before-the-next-pass)): the rough surface with its weak
+  parts tinted, a numbered region at each place, spots a step to either side (suggested), and the
+  photographs; on the phone's block also as a picture from above.
 
 ## What is left out
 
