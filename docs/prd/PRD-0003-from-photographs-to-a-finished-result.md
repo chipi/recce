@@ -73,10 +73,22 @@ The model stays where it is and the angle does not move; only what is drawn chan
 
 Shape and colour are one mesh, so the change is instant.
 
-## For people who do not want to stop
+## By hand, and by itself: jobs and workflows stay
 
-**Do everything** walks the same path without stopping, with a box Recce proposes, and ends at step
-6. Each step can be opened afterwards and changed. It is the same path, not a second one.
+Owner, 2026-12-30: jobs and workflows are the engine. They stay, in the background of the path, and
+are what automation is made of.
+
+- **The path is the work by hand. A workflow is the same path walked by itself.** Every step a person
+  takes runs as a job, and what they chose is what a workflow holds.
+- **Save as a workflow.** After a project walked by hand, its choices can be kept and used on the
+  next one: how fine, which look, which files at the end.
+- **Do everything** runs a workflow from the first step to the last with no stop. Each step can be
+  opened afterwards and changed by hand. It is the same path, not a second one.
+- **What only a person knows is not saved as a number.** A box belongs to one place, and so does a
+  part taken out. A workflow proposes it anew or stops there and asks: the person says which.
+- **Where help by AI comes in later**: proposing the box, telling the subject from the rest, seeing
+  what does not belong, choosing how fine. Each is a proposal in a step, made visible, and undone with
+  one press. The more of them prove right, the fewer stops a workflow needs.
 
 ## Desktop and phone
 
@@ -112,13 +124,24 @@ A person may begin on the phone and end on the desktop: a project stands at the 
 | Ground told from plants, terrain models | They need the points above, or a drone set of their own |
 | Editing a mesh by hand beyond taking parts out | Other tools do it well; export serves them |
 
-## Open questions for the owner
+## Decided by the owner
 
-1. Does the path replace today's Live page? Proposed: yes. Two ways side by side would compete again.
-2. Do Report, Jobs and Workflows stay tabs of their own? Proposed: the report becomes part of step 6,
-   jobs a line in the step that runs, workflows a setting for those who want it.
-3. Does a person ever read the word "pass"? Proposed: no; they see steps, and earlier results of one.
-4. How fine is "quick" and how long may it take? To be measured before it is promised.
+| Question | Decision (2026-12-30) |
+| --- | --- |
+| Does the path replace today's Live page? | Yes |
+| Do jobs and workflows go? | No. They stay in the background, as the engine and for automation |
+| Help with taking photographs | In step 2 only |
+| When | 0.3, after 0.2 is published. Documents and mock-ups first |
+
+## Open
+
+1. **Passes inside a step.** A person tries a step more than once and wants to keep, open and compare
+   the tries (owner: wanted; the form is open). Proposed for discussion: every step keeps its tries.
+   In step 2 a try is a *pass*, a round with its photographs, and the comparison says what the new
+   ones fixed. In steps 4 and 5 it is a *version*, of the shape or the look. One is the current one,
+   and the next step builds on it.
+2. Where the report goes. Proposed: into step 6, with what is known and not known beside the files.
+3. How fine is "quick" and how long may it take? To be measured before it is promised.
 
 ## What the mock-ups have to answer
 
