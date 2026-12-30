@@ -11,6 +11,24 @@
 **Why this is a PRD.** It argues for the order in which a person works, and what they see and decide
 at each step. How a step is computed and stored belongs to RFCs; what is on screen to a UX spec.
 
+## The vision
+
+Owner, 2026-12-30. **Recce is for explorers and people who work in the field**: a dig, a dive, a
+survey. They are at a place, with a phone, and want to go from photographs to a result quickly,
+while they can still go back for what is missing. They come to the second and the twentieth place
+of the same kind, and do not want to start from nothing each time.
+
+- **The phone is the companion.** It goes from sending photographs to seeing the result at the place.
+- **Walk it once by hand, save it as a recipe, repeat it.** The next place runs by itself.
+- **Nothing that ran by itself is closed.** Every step can be opened afterwards, changed, and what
+  comes later is made again.
+
+A diver photographs an aircraft under water and walks the six steps, choosing with care. They save
+that as a recipe. At the next wreck, in the same water, they send the photographs and the recipe
+runs. It stops once, after the first dive: *here is what the second dive has to cover.* After the
+second dive it goes on to the end. The framing was too wide: they open step 3, draw the box tighter,
+and shape, colour and files are made again.
+
 ## The problem
 
 Recce can do most of the work and offers no way through it. A person starts a pass, many things run,
@@ -73,22 +91,56 @@ The model stays where it is and the angle does not move; only what is drawn chan
 
 Shape and colour are one mesh, so the change is instant.
 
-## By hand, and by itself: jobs and workflows stay
+## By hand and by itself are one thing
 
-Owner, 2026-12-30: jobs and workflows are the engine. They stay, in the background of the path, and
-are what automation is made of.
+**A project is a set of six steps, each with its options, its result and its state.** Something moves
+it forward: the person, step by step, or a recipe. There are no two modes, only the question who
+presses "go on".
 
-- **The path is the work by hand. A workflow is the same path walked by itself.** Every step a person
-  takes runs as a job, and what they chose is what a workflow holds.
-- **Save as a workflow.** After a project walked by hand, its choices can be kept and used on the
-  next one: how fine, which look, which files at the end.
-- **Do everything** runs a workflow from the first step to the last with no stop. Each step can be
-  opened afterwards and changed by hand. It is the same path, not a second one.
-- **What only a person knows is not saved as a number.** A box belongs to one place, and so does a
-  part taken out. A workflow proposes it anew or stops there and asks: the person says which.
-- **Where help by AI comes in later**: proposing the box, telling the subject from the rest, seeing
-  what does not belong, choosing how fine. Each is a proposal in a step, made visible, and undone with
-  one press. The more of them prove right, the fewer stops a workflow needs.
+| A step is | Meaning | The person can |
+| --- | --- | --- |
+| Not yet | What it needs is not there | |
+| Running | A job works on it, on any machine | See what runs and for how long, do something else, stop it |
+| **Waiting for you** | The recipe stops here on purpose, or cannot decide | Answer, on the phone or at the desk, today or after the next dive |
+| Done | Its result stands, with the options it was made with | Look, change, go on |
+| To be made again | Something before it was changed | Make it again, or keep the old one and look |
+| Failed | It says why, and what helps | Change it, or go on without it |
+
+- **Steps are layers.** Each keeps its options and results beside the project. Changing one leaves
+  the ones before it alone and marks the ones after it. In a project that runs by itself these are
+  made again at once; by hand, when the person goes on.
+- **A recipe is a workflow** (the name is open): the options of every step, and at each step *go on*
+  or *stop and ask me*. It is what jobs and workflows are today, seen from the person's side; they
+  stay as the engine.
+- **What belongs to the kind of place is in the recipe; what belongs to this place is in the
+  project.** How fine, which lens and water, which files: the recipe. The box, a part taken out, the
+  photographs: the project. For the box the recipe holds how to propose one.
+- **A change in a project does not change the recipe.** Afterwards Recce offers it: *use this for the
+  next ones too?* A recipe keeps its versions, and a project knows which one made it, so that results
+  of different places can be compared.
+- **The usual recipe stops once, after align**: *take more, or go on?* That is the moment which
+  cannot be made up for at home.
+
+### Passes: the loop of steps 1 and 2
+
+A **pass** is one round of photographs. Photographs, align, see what is missing, take more, align
+again: that loop turns until nothing more is needed or the person has had enough. Earlier passes are
+kept and compared ("what did the second dive fix?"). Shape and colour keep versions in the same way.
+
+### A new project
+
+One question: **a recipe, or step by step?** With a recipe a person gives photographs and is told
+when they are needed. Step by step, each step opens with options that fit the kind of photographs.
+
+### Many places
+
+Whoever repeats a recipe has many projects at once. The list says for each at which step it stands,
+and puts first the ones that wait for the person.
+
+### Where AI comes in later
+
+Each is a proposal inside a step, visible, undone with one press: the box, the subject told from the
+rest, what does not belong, how fine. The more prove right, the fewer stops a recipe needs.
 
 ## Desktop and phone
 
@@ -131,15 +183,14 @@ A person may begin on the phone and end on the desktop: a project stands at the 
 | Does the path replace today's Live page? | Yes |
 | Do jobs and workflows go? | No. They stay in the background, as the engine and for automation |
 | Help with taking photographs | In step 2 only |
+| A pass | One round of steps 1 and 2; a recipe may stop there and wait for the next |
+| By hand and by itself | One thing: a recipe moves the same steps, and each stays open to change |
 | When | 0.3, after 0.2 is published. Documents and mock-ups first |
 
 ## Open
 
-1. **Passes inside a step.** A person tries a step more than once and wants to keep, open and compare
-   the tries (owner: wanted; the form is open). Proposed for discussion: every step keeps its tries.
-   In step 2 a try is a *pass*, a round with its photographs, and the comparison says what the new
-   ones fixed. In steps 4 and 5 it is a *version*, of the shape or the look. One is the current one,
-   and the next step builds on it.
+1. **At the place, what computes?** The path to a result in the field needs a machine in reach: a
+   laptop, or the network to one at home. What the phone shows without either is to be decided.
 2. Where the report goes. Proposed: into step 6, with what is known and not known beside the files.
 3. How fine is "quick" and how long may it take? To be measured before it is promised.
 
