@@ -97,16 +97,36 @@ def test_a_centre_that_moves_too_far_is_held(tmp_path, monkeypatch):
     assert found is rec and said[1]["why"] == "moved too far" and said[1]["shift"] > 0.005
 
 
-def test_each_camera_is_judged_alone(tmp_path):
-    """A second camera with few photographs keeps its lens whole: the other one's centre is
-    found."""
+def _two_cameras(second: int, off):
+    """A camera of 24 photographs and one of `second`, their true centres `OFF` and `off`."""
     poses, points = sy.orbit(24)
-    stray = sy.orbit(30, seed=5)[0][1:16:4]
-    rec = sy.model([(poses, points), (stray, points)], [OFF, OFF])
+    other = sy.orbit(24, seed=5)[0][:: 24 // second]
+    return sy.model([(poses, points), (other, points)], [OFF, off])
+
+
+def test_each_camera_is_judged_alone(tmp_path, monkeypatch):
+    """A second camera whose centre moves too far keeps its lens whole: the other's is found."""
+    monkeypatch.setattr(sfm_checks, "CENTRE_MAX_SHIFT", 0.016)
+    monkeypatch.setattr(sfm_checks, "CENTRE_MAX_STD", 0.01)
+    rec = _two_cameras(24, (30.0, -20.0))
     found, said = _refine(rec, tmp_path)
-    assert said[1]["refined"] and said[2] == {"refined": False, "why": "few photographs"}
+    assert said[1]["refined"] and said[2]["why"] == "moved too far"
     _unchanged(rec, found, 2)
-    np.testing.assert_allclose(_off(found, 1), OFF, atol=2.0)
+    assert np.linalg.norm(_off(found, 1)) > 10
+
+
+@pytest.mark.parametrize("second", [1, 4])
+def test_the_count_of_photographs_is_the_models_not_the_cameras(tmp_path, second):
+    """A camera of few photographs in a larger model is judged by what its covariance says."""
+    rec = _two_cameras(second, OFF)
+    found, said = _refine(rec, tmp_path)
+    assert said[1]["refined"]
+    np.testing.assert_allclose(_off(found, 1), OFF, atol=3.0)
+    if said[2]["refined"]:
+        np.testing.assert_allclose(_off(found, 2), OFF, atol=6.0)
+    else:
+        assert said[2]["why"] in ("not told", "moved too far")
+        _unchanged(rec, found, 2)
 
 
 def test_the_stats_say_what_became_of_each_centre():

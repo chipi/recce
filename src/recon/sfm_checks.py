@@ -73,16 +73,22 @@ SAMPLE_PER_PHOTO = 30
 MAJOR_SHARE, MAJOR_IMAGES = 0.1, 3
 
 # When a camera's principal point is freed (ADR-0041). The deviation and the shift are shares of
-# the photograph's long side. 340 parts of ETH3D sets and 288 made-up models (2026-12-30): a full
-# set's deviation was at most 0.00045, a made-up weak one's (a flight straight down, a walk along or
-# into a wall, an arc) at least 0.0036. Among parts under 0.001, a camera of 8 photographs or more
-# was at worst 1.25 times further from the truth for it, one of 3 to 5 up to 1.9 times. The
-# furthest a freed centre moved was 0.0052; the limit is a guard past that.
+# the photograph's long side. Measured 2026-12-30: a full ETH3D set's deviation was at most
+# 0.00045, a made-up weak one's (a flight straight down, a walk along or into a wall, an arc) at
+# least 0.0036. Of parts of the sets under 0.001, a model of 8 photographs or more was at worst
+# 1.25 times further from the truth for it, one of 3 to 5 up to 1.9 times. A camera of 1 to 6
+# photographs in a larger model was never further for it, and nearer than with it held whole: the
+# count is the model's, not the camera's. The furthest a freed centre moved was 0.0058; the limit
+# is a guard past that.
 CENTRE_MIN_PHOTOS = 8
 CENTRE_MAX_STD = 0.001
 CENTRE_MAX_SHIFT = 0.02
 # Iterations and gradient tolerance of the mapper's global adjustment.
 _AS_THE_MAPPER = (50, 1.0)
+# Up to this many photographs the adjustment is solved directly; past 1,000 the adjuster's own
+# choice is iterative, which on 1,294 photographs had not ended after 30 minutes where the direct
+# one took 4 (5 GB). Past this many, a dense factor alone would pass 7 GB.
+_DIRECT_UP_TO = 5000
 
 
 @dataclass
@@ -282,6 +288,7 @@ def _adjuster(
     solver.num_threads = threads
     if stop:
         solver.max_num_iterations, solver.gradient_tolerance = stop
+        options.ceres.max_num_images_direct_sparse_cpu_solver = _DIRECT_UP_TO
     config = pycolmap.BundleAdjustmentConfig()
     for image_id in rec.reg_image_ids():
         config.add_image(image_id)
@@ -507,7 +514,8 @@ def _freed(
 def _held_because(
     camera: pycolmap.Camera, photographs: int, focal_state: str, port: str | None
 ) -> str | None:
-    """Why a camera's principal point is left as it was without trying; None to try."""
+    """Why a camera's principal point is left as it was without trying, in a model of
+    `photographs`; None to try."""
     if port:
         return "behind a housing's port"
     if "FISHEYE" in camera.model.name:
@@ -555,14 +563,15 @@ def refine_centres(
     `std` and `shift` (shares of the long side) that were found.
 
     A camera is left as it was behind a housing's port and with a fisheye (neither measured),
-    where the photographs do not tell the focal length, with under CENTRE_MIN_PHOTOS photographs,
-    where the covariance does not hold the centre to CENTRE_MAX_STD, and where it moves further
-    than CENTRE_MAX_SHIFT. Where one is refused, the others are adjusted again without it."""
+    where the photographs do not tell the focal length, in a model of under CENTRE_MIN_PHOTOS
+    photographs, where the covariance does not hold its centre to CENTRE_MAX_STD, and where it
+    moves further than CENTRE_MAX_SHIFT. Where one is refused, the others are adjusted again with
+    its lens held whole."""
     used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
     said: dict[int, dict] = {}
     free = []
     for camera_id, camera in rec.cameras.items():
-        if why := _held_because(camera, used.count(camera_id), focal_state, port):
+        if why := _held_because(camera, len(used), focal_state, port):
             said[camera_id] = {"refined": False, "why": why}
         else:
             free.append(camera_id)
