@@ -1,5 +1,5 @@
 import CryptoKit
-import UIKit
+import SwiftUI
 
 enum ProjectName {
     /// The Studio refuses a longer one: a name is one line on its card.
@@ -87,20 +87,34 @@ enum OpenProject {
 
 /// What one project card says.
 struct ProjectCard: Equatable {
-    /// apps/studio/src/lib/placement.ts, LOW_SHARE.
-    static let lowShare = 0.8
-
     enum Mark: Equatable {
         case fullPass
         case placed(percent: Int)
-        case low(percent: Int)
+        case complete, partial, poor
 
+        /// The engine judges a pass; the app has no line of its own. Nil from an older Studio, which
+        /// says nothing, and for a state this app does not know.
+        init?(_ outcome: Outcome?) {
+            switch outcome?.state {
+            case "complete": self = .complete
+            case "partial": self = outcome?.poor == true ? .poor : .partial
+            default: return nil
+            }
+        }
+
+        /// As apps/studio/src/lib/passes.ts `outcomeWords` says them.
         var words: String {
             switch self {
             case .fullPass: return "Full pass"
-            case .placed(let p), .low(let p): return "\(p)% placed"
+            case .placed(let p): return "\(p)% placed"
+            case .complete: return "Complete"
+            case .partial: return "Partial result"
+            case .poor: return "Poor result"
             }
         }
+
+        var symbol: String { self == .partial || self == .poor ? "exclamationmark.triangle" : "cube" }
+        var colour: Color { self == .poor ? Ink.error : self == .partial ? Ink.warn : Ink.truth }
     }
 
     let name: String
@@ -117,9 +131,10 @@ struct ProjectCard: Equatable {
         photographs = count
         if project.hasFullPass != true {
             mark = nil
+        } else if let judged = Mark(project.outcome) {
+            mark = judged
         } else if let share = project.placedShare {
-            let percent = Int((share * 100).rounded())
-            mark = share < Self.lowShare ? .low(percent: percent) : .placed(percent: percent)
+            mark = .placed(percent: Int((share * 100).rounded()))
         } else {
             mark = .fullPass
         }
@@ -129,7 +144,9 @@ struct ProjectCard: Equatable {
         switch mark {
         case .fullPass: said = "full pass"
         case .placed(let p): said = "\(p) percent placed"
-        case .low(let p): said = "warning, only \(p) percent placed"
+        case .complete: said = "complete"
+        case .partial: said = "warning, partial result"
+        case .poor: said = "warning, poor result"
         case nil: said = nil
         }
         spoken = [name, count, said, project.archived == true ? "archived" : nil].compactMap { $0 }.joined(separator: ", ")
@@ -253,8 +270,20 @@ struct ProjectDetail: Decodable, Equatable {
     let runs: [Run]
 }
 
+/// A full pass's outcome, as the Studio states it.
+struct Outcome: Codable, Hashable {
+    let state: String
+    var poor: Bool? = nil
+}
+
 /// GET /projects/{id}/phone, the part the project screen shows (recon.service.phone_copies).
 struct PhoneSummary: Decodable, Equatable {
+    /// The newest full pass asked for, while it waits or runs, or after it failed.
+    struct Job: Decodable, Equatable {
+        let state: String
+        var progress: Double? = nil
+        var error: String? = nil
+    }
     struct Pass: Decodable, Equatable {
         let madeAt: String?
     }
@@ -268,12 +297,19 @@ struct PhoneSummary: Decodable, Equatable {
     let pass: Pass?
     var photographs: Photographs? = nil
     var line: String? = nil
+    var running: Bool? = nil
+    /// Absent from an older Studio, which says `running` alone.
+    var latestJob: Job? = nil
+    var outcome: Outcome? = nil
+    var offers: PhoneOffers? = nil
 }
 
 /// GET /projects/{id}/scale, what the size rests on.
 struct SizeState: Decodable, Equatable {
     var state: String? = nil
     var checked: Bool? = nil
+    /// Whether the model's own metres are the photographs' GPS; absent from an older Studio.
+    var gps: Bool? = nil
 
     /// As apps/studio/src/lib/phone/results.ts `sizeWords` says it.
     var words: String {
@@ -281,7 +317,9 @@ struct SizeState: Decodable, Equatable {
         if state == "scaled-by-markers" { return "sized from markers" }
         if checked == true || state == "metric-checked" { return "size checked" }
         if state == "from-reference" { return "size from a given distance" }
-        if state == "metric-from-priors" { return "size from the phone's positions" }
+        if state == "metric-from-priors" {
+            return gps == true ? "size from the photographs' GPS" : "size from the phone's positions"
+        }
         return "size unknown"
     }
 }
@@ -293,6 +331,12 @@ struct ProjectBlocks: Equatable {
         case noFullPass
     }
 
+    /// A pass under way, or that the last one failed.
+    struct Job: Equatable {
+        let text: String
+        let failed: Bool
+    }
+
     struct Line: Equatable, Identifiable {
         enum Opens: Equatable { case send, settings }
         let id: String
@@ -302,8 +346,18 @@ struct ProjectBlocks: Equatable {
 
     let header: String
     let results: Results
+    let mark: ProjectCard.Mark?
+    let job: Job?
     let onThisPhone: [Line]
     let canStart: Bool
+    /// What the Studio offers, as it says it; nothing from a Studio that offers nothing.
+    let starts: [PhoneOffers.Offer]
+    let additions: [PhoneOffers.Offer]
+    let stop: String?
+    let seen: String?
+
+    /// The words for a project without a pass: the Studio is named only where the phone cannot start one.
+    var noPass: String { starts.isEmpty && stop == nil ? Self.noPassWords : "No full pass yet." }
 
     static let noPassWords = "No full pass yet. Start one in the Studio."
 
@@ -334,6 +388,9 @@ struct ProjectBlocks: Equatable {
         } else {
             results = .noFullPass
         }
+        // The phone's own answer where there is one; the list's before it has come.
+        mark = hasPass ? ProjectCard.Mark(phone.map { $0.outcome } ?? project.outcome) : nil
+        job = Self.said(phone)
 
         var lines: [Line] = []
         if let send, send.projectID == project.id { lines.append(Line(id: "send", text: send.line, opens: .send)) }
@@ -347,6 +404,25 @@ struct ProjectBlocks: Equatable {
         }
         onThisPhone = lines
         canStart = reachable && !busy
+        starts = phone?.offers?.starts ?? []
+        additions = hasPass ? phone?.offers?.additions ?? [] : []
+        stop = phone?.offers?.stop
+        seen = phone?.offers?.seen
+    }
+
+    private static func said(_ phone: PhoneSummary?) -> Job? {
+        switch phone?.latestJob?.state {
+        case "failed":
+            let why = phone?.latestJob?.error.flatMap { $0.isEmpty ? nil : $0 } ?? "no reason given"
+            return Job(text: "The last full pass failed: \(why)", failed: true)
+        case "queued":
+            return Job(text: "A full pass is waiting to start.", failed: false)
+        case "running":
+            let share = phone?.latestJob?.progress.map { " · \(Int(($0 * 100).rounded()))%" }
+            return Job(text: "A full pass is running" + (share ?? "."), failed: false)
+        default:
+            return phone?.running == true ? Job(text: "A full pass is running.", failed: false) : nil
+        }
     }
 
     static func date(_ text: String?) -> Date? {
@@ -356,7 +432,7 @@ struct ProjectBlocks: Equatable {
         return ISO8601DateFormatter().date(from: whole)
     }
 
-    private static func words(_ date: Date, _ format: String, _ zone: TimeZone) -> String {
+    static func words(_ date: Date, _ format: String, _ zone: TimeZone) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_GB")
         f.timeZone = zone

@@ -67,6 +67,8 @@ struct ProjectSummary: Codable, Identifiable, Hashable {
     var hasFullPass: Bool? = nil
     /// The share of the photographs the latest full pass placed.
     var placedShare: Double? = nil
+    /// The latest full pass's outcome; absent from an older Studio.
+    var outcome: Outcome? = nil
     /// When the Studio took the project's picture; nil when there is none.
     var thumbnail: String? = nil
     /// The newest photograph, the picture of a project that has none of its own.
@@ -350,6 +352,12 @@ struct StudioClient: Sendable {
         try json(Advice.self, try await send("projects/\(projectID)/advice", method: "GET"))
     }
 
+    func nextPass(projectID: String) async throws -> NextPass {
+        // With the view from above; an older Studio leaves it out.
+        try json(NextPass.self, try await send("projects/\(projectID)/next-pass",
+                                               query: [URLQueryItem(name: "map", value: "true")], method: "GET"))
+    }
+
     /// The project's gap list now, as JSON; the same records `gaps_updated` carries.
     func gaps(projectID: String) async throws -> Data {
         try await send("projects/\(projectID)/gaps", method: "GET")
@@ -403,6 +411,15 @@ struct StudioClient: Sendable {
 
     func phoneSummary(projectID: String) async throws -> PhoneSummary {
         try json(PhoneSummary.self, try await send("projects/\(projectID)/phone", method: "GET"))
+    }
+
+    /// Asks for one of the offers of `phoneSummary`, or stops the running pass (ADR-0036). The
+    /// body names the reading it was chosen from and nothing else.
+    func askPass(projectID: String, _ ask: PassAsk) async throws {
+        var body: Data?
+        if case .stop = ask.what {} else { body = try jsonBody(["seen": ask.seen.map { $0 as Any } ?? NSNull()]) }
+        _ = try await send("projects/\(projectID)/phone/\(ask.what.path)", body: body,
+                           contentType: body == nil ? nil : "application/json")
     }
 
     func size(projectID: String) async throws -> SizeState {
@@ -577,4 +594,6 @@ struct Advice: Decodable, Equatable {
     let kind: String
     let summary: String
     let items: [Item]
+    /// How many photographs of the preview it was worked out from.
+    var photos: Int? = nil
 }

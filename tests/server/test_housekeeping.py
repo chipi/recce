@@ -527,3 +527,29 @@ def test_a_node_from_before_says_nothing_of_diagnosis_folders(app, studio):
     _ask(node, holds=HOLDS | {"diagnosis": 2, "diagnosis_bytes": 7})
     said = _listed(studio, node)["holds"]
     assert (said["diagnosis"], said["diagnosis_bytes"]) == (2, 7)
+
+
+@pytest.mark.parametrize("features", [None, ["cameras_only"], ["cameras_only", "rough_surface"]])
+def test_an_older_server_gets_the_solve_without_the_rough_surface_it_would_refuse(
+    tmp_path, monkeypatch, features
+):
+    sent = []
+
+    def answer(request):
+        if request.url.path.endswith("/complete"):
+            sent.append(sorted(json.loads(request.content)["outputs"]))
+        health = {} if features is None else {"features": features}
+        return httpx.Response(200, json={"protocol": 2, "agent_id": "a"} | health)
+
+    agent = _agent(tmp_path, monkeypatch, answer)
+    folder = _result(agent, "tsk-1")
+    (folder / "1-rough.ply").write_bytes(b"r")
+    record = json.loads((folder / "result.json").read_text())
+    record["files"]["rough_ply"] = "1-rough.ply"
+    (folder / "result.json").write_text(json.dumps(record))
+
+    agent.deliver()
+
+    knows = "rough_surface" in (features or ())
+    assert sent == [["mesh_ply", "rough_ply"] if knows else ["mesh_ply"]]
+    assert not folder.exists()

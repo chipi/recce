@@ -188,8 +188,15 @@ class Coaching:
         self._lock = threading.Lock()
         self._running: dict[str, Future] = {}
 
-    def of(self, folder: Path, runs_of: Callable[[], object], photos: list[str]) -> dict | None:
-        """The analysis of the reconstruction in `folder`, or None while it is being computed.
+    def of(
+        self,
+        folder: Path,
+        runs_of: Callable[[], object],
+        photos: list[str],
+        wait: float | None = None,
+    ) -> dict | None:
+        """The analysis of the reconstruction in `folder`, or None while it is being computed,
+        after `wait` seconds (COACH_WAIT_S when not given).
 
         The kept copy is named by the coach's version and by what was read: the reconstruction,
         its datasheet and the project's `photos`. A copy of anything else is left where it is."""
@@ -209,7 +216,7 @@ class Coaching:
             if job is None:
                 job = self._running[key] = self._pool.submit(self._analyse, folder, runs_of())
         try:
-            found = job.result(timeout=COACH_WAIT_S)
+            found = job.result(timeout=COACH_WAIT_S if wait is None else wait)
         except StillRunning:
             return None
         except Exception:

@@ -1,0 +1,62 @@
+[
+  {
+    "name": "a dense pass is offered a splat",
+    "kinds": ["mesh_dense", "points"],
+    "nodes": [{"name": "x3", "stages": ["mesh/openmvs"], "state": "idle", "behind": []}, {"name": "mbp", "stages": ["splat/brush"], "state": "busy", "behind": []}],
+    "named": {},
+    "solved": true,
+    "failed": [],
+    "offers": [{"step": "splat", "label": "Splat", "product": "splat", "reason": null, "confirm": "Train a splat from this pass's cameras · runs on mbp"}]
+  },
+  {
+    "name": "a pass of cameras alone is offered the dense mesh by its name, then the splat",
+    "kinds": [],
+    "nodes": [{"name": "x3", "stages": ["mesh/openmvs", "splat/brush"], "state": "idle", "behind": []}, {"name": "dgx", "stages": ["mesh/openmvs"], "state": "idle", "behind": []}],
+    "named": {},
+    "solved": true,
+    "failed": [],
+    "offers": [
+      {"step": "dense", "label": "Dense mesh", "product": "mesh_dense", "reason": null, "confirm": "Build the dense mesh and point cloud from the photographs · runs on x3 or dgx"},
+      {"step": "splat", "label": "Splat", "product": "splat", "reason": null, "confirm": "Train a splat from this pass's cameras · runs on x3"}
+    ]
+  },
+  {
+    "name": "a node that is offline, behind or not the named one is a reason",
+    "kinds": ["splat"],
+    "nodes": [{"name": "x3", "stages": ["mesh/openmvs"], "state": "offline", "behind": []}, {"name": "dgx", "stages": ["mesh/openmvs"], "state": "idle", "behind": ["mesh/openmvs"]}, {"name": "mbp", "stages": ["mesh/openmvs"], "state": "idle", "behind": []}],
+    "named": {"dense": ["x3", "dgx"]},
+    "solved": true,
+    "failed": [],
+    "offers": [{"step": "dense", "label": "Points", "product": "points", "reason": "No render node here can build a point cloud", "confirm": "Build the point cloud: the dense mesh step runs again from the photographs, and gives a dense mesh with it"}]
+  },
+  {
+    "name": "nodes not yet said give no reason",
+    "kinds": ["points"],
+    "nodes": null,
+    "named": {},
+    "solved": false,
+    "failed": [],
+    "offers": [{"step": "splat", "label": "Splat", "product": "splat", "reason": null, "confirm": "Solve the cameras from the photographs, then train a splat"}]
+  },
+  {
+    "name": "what the pass tried and lost is made again",
+    "kinds": ["points", "mesh"],
+    "nodes": [{"name": "x", "stages": ["mesh/tsdf"], "state": "idle", "behind": []}],
+    "named": {},
+    "solved": true,
+    "failed": [{"step": "textured", "error": "broke"}, {"step": "splat", "error": "no memory"}],
+    "offers": [
+      {"step": "fused", "label": "Make the textured mesh again", "product": "textured", "reason": null, "confirm": "Fuse the mesh from the phone's depth and texture it · runs on x", "failed": "Textured mesh failed: broke"},
+      {"step": "splat", "label": "Make the splat again", "product": "splat", "reason": "No render node here can train a splat", "confirm": "Train a splat from this pass's cameras", "failed": "Splat failed: no memory"}
+    ]
+  },
+  {
+    "name": "a dense mesh that failed",
+    "kinds": ["points", "splat"],
+    "nodes": [{"name": "x3", "stages": ["mesh/openmvs"], "state": "idle", "behind": []}],
+    "named": {},
+    "solved": true,
+    "failed": [{"step": "dense", "error": "no memory"}],
+    "offers": [{"step": "dense", "label": "Make the dense mesh again", "product": "dense", "reason": null, "confirm": "Build the point cloud: the dense mesh step runs again from the photographs, and gives a dense mesh with it · runs on x3", "failed": "Dense mesh failed: no memory"}]
+  }
+]

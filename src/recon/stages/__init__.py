@@ -265,6 +265,8 @@ STAGES: dict[str, Stage] = {
             # `match_minutes` alone may be 12 hours.
             time_limit_s=24 * 3600,
             outputs=("sfm_tar", "sfm_stats", "sfm_cameras"),
+            # Not under a new version, which would solve every stored set again (ADR-0037).
+            optional=("rough_ply",),
             params={
                 "poses": _POSES,
                 "features": Param(int, 100, 50_000),

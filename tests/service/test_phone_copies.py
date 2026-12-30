@@ -281,6 +281,80 @@ def test_a_failed_extra_is_listed_and_said(studio):
     assert got["warnings"] == ["Splat failed: out of memory"]
 
 
+def test_each_failed_step_is_named(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    failed = [
+        {"step": s, "error": "out of memory"} for s in ("fused", "textured", "dense", "splat")
+    ]
+    finished_pass(app, pid, kinds=(), failed=failed)
+    got = client.get(f"{API}/projects/{pid}/phone").json()
+    assert got["warnings"] == [
+        "Mesh failed: out of memory",
+        "Textured mesh failed: out of memory",
+        "Dense mesh failed: out of memory",
+        "Splat failed: out of memory",
+    ]
+    assert [(p["id"], p["step"]) for p in got["products"]] == [
+        ("mesh", "fused"),
+        ("points", "dense"),
+        ("splat", "splat"),
+    ]
+
+
+def test_a_product_says_its_kind_its_viewing_copy_and_that_it_was_carried(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    carried = [{"step": "dense", "state": "carried"}, {"step": "splat", "state": "made"}]
+    _, _, folder = finished_pass(app, pid, kinds=("points", "splat"), product_states=carried)
+    textured_glb(folder / "products" / "mesh_dense.glb")
+    textured_glb(folder / "products" / "mesh_dense_view.glb")
+    sheet = json.loads((folder / "datasheet.json").read_text())
+    sheet["products"].insert(
+        0,
+        {
+            "kind": "mesh_dense",
+            "file": "products/mesh_dense.glb",
+            "view_file": "products/mesh_dense_view.glb",
+        },
+    )
+    (folder / "datasheet.json").write_text(json.dumps(sheet))
+
+    got = client.get(f"{API}/projects/{pid}/phone").json()
+    mesh, points, splat = got["products"]
+    assert mesh["viewing"] is True and mesh["path"].endswith("mesh_dense_view.glb")
+    # The mesh.glb a photographs pass keeps beside its dense mesh stands in for it.
+    assert mesh["kind"] in ("mesh", "mesh_dense") and mesh["carried"] is True
+    assert points["kind"] == "points" and points["carried"] is True and "viewing" not in points
+    assert splat["kind"] == "splat" and "carried" not in splat
+
+
+def test_the_summary_says_a_pass_is_running_or_that_the_last_one_failed(studio):
+    client, app = studio
+    pid = new_project(client, app)
+    project = app.state.store.get(pid)
+    phone = phone_token(client)
+
+    def said():
+        return client.get(f"{API}/projects/{pid}/phone", headers=phone).json()
+
+    assert "latest_job" not in said()
+    job = project.create_job("full_pass", "http://node")
+    assert said()["latest_job"] == {"state": "queued", "progress": 0.0}
+    project.update_job(job, "running", 0.4)
+    assert said()["latest_job"] == {"state": "running", "progress": 0.4}
+    project.update_job(job, "failed", 0.4, error="x" * 400)
+    assert said()["latest_job"] == {"state": "failed", "error": "x" * 300}
+    assert said()["running"] is False
+
+    finished_pass(app, pid, kinds=("points",))
+    assert said()["latest_job"]["state"] == "failed"
+    project.update_job(project.create_job("full_pass", "http://node"), "done", 1.0)
+    assert "latest_job" not in said()
+    project.update_job(project.create_job("full_pass", "http://node"), "cancelled", 0.1)
+    assert "latest_job" not in said()
+
+
 def test_another_projects_id_no_pass_and_no_such_product_are_404(studio):
     client, app = studio
     pid = new_project(client, app)

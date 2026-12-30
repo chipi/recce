@@ -64,6 +64,32 @@ def narrow_arc(rng):
     return orbit(rng, np.zeros(10), arc=25, tilt=35)
 
 
+def held_every_which_way(rng, n=75, arc=360.0):
+    """Round a table by hand: heights, tilts and rolls all differ, more rolled than level."""
+    cams, centres = [], []
+    for az in np.radians(np.linspace(0, arc, n, endpoint=False)):
+        tilt = np.radians(rng.uniform(15, 65))
+        c = 4 * np.array([np.cos(az) * np.cos(tilt), np.sin(az) * np.cos(tilt), np.sin(tilt)])
+        cams.append(camera(-c, roll=rng.normal(0, 30)))
+        centres.append(c)
+    return cams, centres
+
+
+def relief(rng, n=18):
+    """A relief on a wall, the camera level and carried up and down in front of it: the level line
+    along the wall is as square to every photograph's side axis or up axis as the vertical is."""
+    cams, centres = [], []
+    for i in range(n):
+        a = np.radians(rng.uniform(35, 75)) * (1 if i % 3 else 0)
+        side = rng.choice([-1, 1])
+        c = np.array([side * np.sin(a) * 2, -np.cos(a) * 2, 0.0]) if i % 2 else (
+            np.array([0.0, -np.cos(a) * 2, np.sin(a) * 2]))  # fmt: skip
+        c = c + rng.normal(0, 0.01, 3)
+        cams.append(camera(-c, roll=rng.normal(0, 1.5)))
+        centres.append(c)
+    return cams, centres
+
+
 CASES = {
     "level orbit": lambda rng: orbit(rng, np.zeros(36), tilt=0),
     "60% rolled 90": rolled_90,
@@ -72,6 +98,11 @@ CASES = {
     "60% rolled 90 on an arc": rolled_90_on_an_arc,
     "lawnmower, one heading": lambda rng: survey(rng, alternate=False),
     "oblique survey": lambda rng: survey(rng, pitch=40),
+    "a relief on a wall": relief,
+    "held every which way round a table": held_every_which_way,
+    "held every which way, two thirds of the way round": lambda rng: held_every_which_way(
+        rng, 150, 240
+    ),
 }
 # Nothing in these tells a level camera from a pitched one.
 UNDECIDABLE = {"a walk along a wall": wall_walk, "a narrow arc": narrow_arc}

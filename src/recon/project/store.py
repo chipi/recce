@@ -134,6 +134,9 @@ def projects_root() -> Path:
 
 
 _TEMPORARY = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
+# The copies made only to be drawn, of the dense mesh and the splat: made again when asked for, so
+# an export does not carry them.
+VIEW_COPIES = ("mesh_dense_view.glb", "splat_view.ply")
 
 
 def atomic_write(path: Path, data: bytes, mode: int = 0o666) -> None:
@@ -422,10 +425,19 @@ class Project:
     def thumbnail_path(self) -> Path:
         return self.recce_dir / "thumbnail.jpg"
 
+    @property
+    def card_path(self) -> Path:
+        """The picture the project's card shows: a pass without a product does not take the
+        place of one with a product, unless a person pinned theirs."""
+        from recon.project import placement  # it is built on this module
+
+        kept = None if self.picture_pinned else placement.kept_picture(self)
+        return kept or self.thumbnail_path
+
     def thumbnail_at(self) -> str | None:
-        """When the Studio last took the project's picture from its 3D view; None if never."""
+        """When the card's picture was taken; None if there is none."""
         try:
-            stamp = self.thumbnail_path.stat().st_mtime
+            stamp = self.card_path.stat().st_mtime
         except OSError:
             return None
         return datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1205,7 +1217,7 @@ class ProjectStore:
         that goes while the export runs fails it."""
         project = self.get(project_id)
         kinds = ["originals", "caches"] + (["results"] if results else [])
-        # Renditions are caches the recipes make again.
+        # Renditions are caches the recipes make again; viewing copies are skipped below.
         skip = ["recce/renditions", ".trash"] + ([] if results else ["recce/reconstructions"])
         snapshot = out.with_name(f"{out.name}.catalog")
         try:
@@ -1225,6 +1237,8 @@ class ProjectStore:
                         continue
                     if _TEMPORARY.fullmatch(path.name):
                         continue  # a write in progress: it is renamed away meanwhile
+                    if path.name in VIEW_COPIES and relative.startswith("recce/reconstructions/"):
+                        continue
                     kind = layout.kind_of(relative)
                     home = project.layout.root(kind).resolve()
                     if home not in path.resolve().parents:

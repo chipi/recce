@@ -1207,6 +1207,11 @@ def parallel_views(f: Facts) -> list[dict]:
     ]
 
 
+_NAMES = ("camera", "lens", "focal_mm", "body")
+# Two solved focal lengths this close are one lens at one setting.
+_SAME_FOCAL = 0.03
+
+
 def _pixel_size(camera: dict) -> tuple[int, ...] | None:
     """The two sides of a solved camera's photographs, the shorter first: the solve does not move
     the principal point from the middle."""
@@ -1217,20 +1222,39 @@ def _pixel_size(camera: dict) -> tuple[int, ...] | None:
     return tuple(sorted(round(2 * c) for c in params[at : at + 2]))
 
 
+def _same_lens_unnamed(camera: dict, named: dict) -> bool:
+    """Whether photographs whose files name nothing solved as `named` did: the same size and
+    nearly the same focal length in pixels."""
+    if any(camera.get(k) for k in _NAMES) or not any(named.get(k) for k in _NAMES):
+        return False
+    size = _pixel_size(camera)
+    one, other = ((c.get("params") or [None])[0] for c in (camera, named))
+    if not size or size != _pixel_size(named) or not one or not other:
+        return False
+    return abs(one / other - 1) <= _SAME_FOCAL
+
+
 def _lenses(cameras: list[dict]) -> list[dict]:
     """`datasheet.sfm.cameras` with a camera turned on end counted once: the camera step groups
     photographs by their size once upright, also those of a camera the files do not name."""
     found: dict = {}
     for i, c in enumerate(cameras):
         size = _pixel_size(c)
-        same = tuple(c.get(k) for k in ("camera", "lens", "focal_mm", "body"))
+        same = tuple(c.get(k) for k in _NAMES)
         key = (*same, size) if size else i
         if key in found:
             images = (found[key].get("images") or 0) + (c.get("images") or 0)
             found[key] = found[key] | {"images": images}
         else:
-            found[key] = c
-    return list(found.values())
+            found[key] = dict(c)
+    kept = list(found.values())
+    for one in list(kept):
+        for other in kept:
+            if other is not one and _same_lens_unnamed(one, other):
+                other["images"] = (other.get("images") or 0) + (one.get("images") or 0)
+                kept.remove(one)
+                break
+    return kept
 
 
 def focal_lengths(f: Facts) -> list[dict]:

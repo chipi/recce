@@ -867,10 +867,10 @@ def run_full_pass(
     )
 
 
-def nodes_view(client: httpx.Client) -> dict | None:
+def nodes_view(client: httpx.Client, timeout: tuple | None = None) -> dict | None:
     """The server's render nodes; None when it cannot say."""
     try:
-        resp = client.get("nodes")
+        resp = client.get("nodes", **({"timeout": timeout} if timeout else {}))
         view = resp.json() if resp.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return None
@@ -1114,6 +1114,22 @@ def _cameras(
         return pass_cameras.parse(data)
     except ValueError as exc:
         raise ServerError(f"the pass's cameras cannot be used: {exc}"[:500]) from exc
+
+
+def _keep_rough(client: httpx.Client, outputs: dict, datasheet: dict, products: Path) -> None:
+    """The solve's rough surface (ADR-0037) beside the products, where it is the one the datasheet
+    names. A drawing and advice are made of it, so no pass fails for want of it."""
+    if not (sha := outputs.get("rough_ply")):
+        return
+    named = datasheet.get("rough")
+    listed = named.get("sha256") if isinstance(named, dict) else None
+    if listed not in (None, sha):
+        log.warning("the rough surface is not the one the datasheet names; not kept")
+        return
+    try:
+        (products / "rough.ply").write_bytes(get_blob(client, sha))
+    except (ServerError, httpx.HTTPError, OSError):
+        log.warning("the rough surface was not kept", exc_info=True)
 
 
 def _say_strays(project: Project, job_id: str | None, datasheet: dict) -> bool:
@@ -1375,6 +1391,7 @@ def _store_outputs(
         if outputs.get(key):
             _keep(products / name, got[key], mesh, result)
             result[key.removesuffix("_glb").removesuffix("_ply")] = (base / name).as_posix()
+    _keep_rough(client, outputs, datasheet, products)
     _describe(
         project, client, outputs, folder, datasheet, job_id, asked, result, job, previous_pass
     )

@@ -51,7 +51,7 @@ final class GapWordingTests: XCTestCase {
 
     func testTheOldShapeIsReadWholeAndItsTitleIsTheShortLine() throws {
         let gap = try item(oldShape)
-        XCTAssertEqual(gap.tag, "not seen")
+        XCTAssertEqual(gap.tag, "Hidden side")
         XCTAssertEqual(gap.short, "Only one photograph saw past this edge: 1.6 m of edge")
         XCTAssertEqual(gap.lines.instruction, "Take 2 more photographs of it, from a step to either side.")
         XCTAssertNotNil(gap.lines.place)

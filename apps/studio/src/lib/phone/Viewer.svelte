@@ -4,21 +4,28 @@
   import { onMount } from 'svelte';
   import { StudioScene } from '../scene.ts';
   import { camKey } from '../model.ts';
-  import { passCamera, type PassCamera } from '../pass.ts';
-  import { framing, glbBox, isDoubleTap, plyBox, type Box, type ProductId } from './results.ts';
+  import { drawnPoints, passCamera, type PassCamera, type PassView } from '../pass.ts';
+  import { emptyPoints } from '../reducer.ts';
+  import { framing, glbBox, isDoubleTap, openFrom, plyBox, type Box, type ProductId } from './results.ts';
+
+  // A page that draws more than a product takes the scene, and says what a double tap frames.
+  let { onready, refit }: { onready?: (scene: StudioScene) => void; refit?: () => void } = $props();
 
   let host: HTMLElement;
   let scene: StudioScene | undefined;
   let meshPath = '';
   let box: Box | null = null;
-  let shown: ProductId | null = null;
+  let shown: ProductId | 'cameras' | null = null;
+  let taken: PassCamera[] = [];
+  let upKnown = false;
   let viewpoint: { camera: PassCamera; up: boolean } | null = null;
 
   export function fit() {
     if (!scene) return;
+    if (refit) return refit();
     if (!box) return scene.fit(true);
     scene.level();
-    scene.viewFrom([0.9, -1.3, 1.2]);
+    scene.viewFrom(openFrom(taken, box, upKnown));
     scene.frameSegment(...framing(box));
   }
 
@@ -31,6 +38,23 @@
 
   export function setViewpoint(camera: PassCamera | null | undefined, up: boolean) {
     viewpoint = camera ? { camera, up } : null;
+  }
+
+  /** The pass's cameras: what its models open from. */
+  export function setCameras(cameras: PassCamera[], up: boolean) {
+    taken = cameras;
+    upKnown = up;
+    if (scene) scene.upKnown = up;
+  }
+
+  /** A pass with nothing else to draw: its cameras and their points. */
+  export function showCameras(pass: PassView) {
+    if (!scene) return;
+    scene.setLayers({ surface: false, cameras: true, gaps: false, points: true });
+    scene.syncCameras(pass.cameras.map(passCamera), () => 0, null);
+    scene.syncPoints(drawnPoints({ ...pass, own_frame: true }, emptyPoints()));
+    shown = 'cameras';
+    scene.fit(true);
   }
 
   function stand() {
@@ -73,6 +97,7 @@
     scene = s;
     // For automated screenshots.
     (window as unknown as { recceScene?: StudioScene }).recceScene = s;
+    onready?.(s);
 
     let last: { x: number; y: number; t: number } | null = null;
     let down: { x: number; y: number } | null = null;

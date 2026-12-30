@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, StrictBool, model_validator
 
 from recon.project.store import atomic_write
 
@@ -17,7 +17,15 @@ FILE = "studio_settings.json"
 class SettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    rented_nodes: StrictBool
+    # A setting that is not sent stays as it is.
+    rented_nodes: StrictBool | None = None
+    phones_run_passes: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def something(self) -> SettingsBody:
+        if self.rented_nodes is None and self.phones_run_passes is None:
+            raise ValueError("name a setting")
+        return self
 
 
 def read(home: Path) -> dict:
@@ -27,7 +35,7 @@ def read(home: Path) -> dict:
     except (OSError, ValueError):
         found = None
     held = found if isinstance(found, dict) else {}
-    return {"rented_nodes": held.get("rented_nodes") is True}
+    return {key: held.get(key) is True for key in ("rented_nodes", "phones_run_passes")}
 
 
 def add_routes(api: APIRouter, home: Path, owner: list) -> None:
@@ -37,5 +45,6 @@ def add_routes(api: APIRouter, home: Path, owner: list) -> None:
 
     @api.put("/studio-settings", dependencies=owner)
     def save(body: SettingsBody) -> dict:
-        atomic_write(home / FILE, json.dumps(body.model_dump()).encode())
+        said = read(home) | body.model_dump(exclude_none=True)
+        atomic_write(home / FILE, json.dumps(said).encode())
         return read(home)

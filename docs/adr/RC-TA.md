@@ -123,7 +123,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /pairing/addresses` | | `{"addresses": [{"host", "url", "kind", "works", "reason"}], "recommended": {the same, "why"} or null, "blockers": [{"id": "loopback", "tls_off" or "no_network", "text"}], "warnings": []}`: [which addresses a phone can use](#which-addresses-a-phone-can-reach-a-studio-at), loopback left out; starts no pairing code |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
 | `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again); `damaged` (`{"kept", "message"}`) is there while the copy of a [damaged `catalogs.json`](#what-a-studio-cannot-read) is |
-| `GET`, `PUT /studio-settings` | `{"rented_nodes": bool}` | What is set for the Studio as a whole, kept in `studio_settings.json` in its home; a file that is missing or cannot be read leaves each off. `PUT` takes the Studio's own token only; `422` for anything but the boolean |
+| `GET`, `PUT /studio-settings` | `{"rented_nodes"?: bool, "phones_run_passes"?: bool}`; a setting not sent stays | What is set for the Studio as a whole, kept in `studio_settings.json` in its home; a file that is missing or cannot be read leaves each off. `PUT` takes the Studio's own token only; `422` for anything but booleans and for a body that names none |
 | `POST /catalogs` | `{"name", "path"?, "existing"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters. With `existing: true` only a folder that holds projects is taken in, and nothing is made: `409` for one that is gone or holds none. The Studio's **Add** beside a folder found during the [repair of a damaged list](#what-a-studio-cannot-read) sends it, with the folder's name as the catalog's |
 | `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, when a move of either catalog runs, or when the folder is missing |
 | `PATCH /catalogs/{id}` | `{"name"?, "to"?: Target, "check"?}` | As `GET /catalogs`; `to` [moves the catalog](#moving-a-catalog-and-its-locations): `200` with the check, or `202` with the Move |
@@ -173,7 +173,8 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
 | `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
-| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference` and no `previous` in `product_states`; a full pass's carries `outcome`, also where it was stored before outcomes, and, not for a paired phone, `job` where its `made_with.json` has one. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh among them also `bytes`, the full file's size; while a [missing one](#the-point-cloud-and-the-extras) is being made, `view_making` and `bytes`, not for a paired phone. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
+| `GET /projects/{id}/next-pass` | `?map=true` | phones may read; what to do before the next pass ([RC-IA](../uxs/RC-IA.md#before-the-next-pass)), from the newest finished full pass, the one before it that was given other photographs, the pass's rough surface ([ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)) and the coach's analysis of both passes; nothing is computed on a node and no new record is stored. It does not wait for the coach. `{"state": "none"}` without a pass; else `{"state": "ready", "reconstruction", "title", "change", "added", "headline", "things", "fixed", "top", "note", "cannot_tell", "rough"}`, with `"more": {"state": "computing", "retry_after_s"}` while the coach still reads, every sentence worded by the service (`recon.next_pass`), no name and no path of this machine. `rough` is `{"url", "few_views", "narrow_deg"}`, the address of `rough.ply` among the pass's files and the limits of a weak part, or null. A thing is `{"id", "number", "state": "new" or "open", "source": "pass", "do", "why", "where", "picture": {"run_id", "photo_id", "turn", "mark": {"x", "y"} or null} or null, "place": {"centre", "radius"} or null, "seen_by": [{"run_id", "photo_id"}], "stand": [{"position", "toward", "suggested": true}], "gap_id": null, "places": [{"place", "picture", "seen_by", "stand"}]}`; places that take one sentence are one thing, whose own `place` and `picture` are the first's. At most one thing is the side never photographed ([ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md)): it has `"kind": "side"`, `"arc": {"centre", "radius", "from_deg", "to_deg", "mid"}` (degrees counterclockwise from +x seen from above; `from_deg` in [0, 360), `to_deg` and `mid` above it and possibly past 360), `"between"`, the two photographs at the edges with their `number` in the order of capture, `stand` spots along the arc, and no `place`. `fixed` holds `{"id", "number", "do", "why", "state": "fixed"}`. A place is in the pass's frame. `why` is measured; `do` and `stand` are suggested. `seen_by` goes by each camera's position and lens, not by what stands in between. `map=true` adds `frame` and `map`: `{"cameras": [[x, y]], "points": [[x, y, r, g, b]]}`, at most 3,000 points, null where up is not known; also `plan_page: true`, this Studio serves the plan's page, and `cameras`: `[{"run_id", "photo_id", "position": [x, y, z]}]`. Each entry of `fixed` also has `places`: `[{"place": {"centre", "radius"}}]` in this pass's frame, empty where the two frames are not fitted or the task had no place. `503` when the project's files are not there |
+| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference` and no `previous` in `product_states`; a full pass's carries `outcome`, also where it was stored before outcomes, and, not for a paired phone, `job` where its `made_with.json` has one. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh or a splat among them also `bytes`, the full file's size; while a [missing one](#the-point-cloud-and-the-extras) is being made, `view_making` and `bytes`, not for a paired phone. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
 | `GET /projects/{id}/findings` | | the Studio's own token; `{"reconstruction", "state", "measured", "unchecked", "possible", "not_computed", "rerun"}`: the coach's findings of the latest full pass, with no model; `measured` holds the measured findings shown by default (a named list), `unchecked` the other measured ones, none with a cause guessed for one photograph in its evidence, `possible` what is not measured; `not_computed` says in plain words what was not assessed; a focal-length finding of a pass made with `sfm/colmap` before 19, or with no record, is left out and `rerun` says so, else it is null; the analysis and its kept copy are those of the coach's route below; while it runs the answer is `state: "computing"` with `retry_after_s`; 404 without a finished full pass |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
@@ -215,8 +216,10 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/passes/{reconstruction}/picture` | | the JPEG, with an `ETag` of the file's time and `Cache-Control: private, no-cache` (`304` on a matching `If-None-Match`); `404` without one, or for anything but a finished full pass of the project; the Studio's own token only |
 | `GET /projects/{id}/passes/alignment?a={reconstruction}&b={reconstruction}` | | how pass `b` lies in pass `a`'s frame, by the camera centres of the photographs both placed, matched by run and photograph: `{"a", "b", "fit", "why", "shared", "placed": {"a", "b"}, "error_share", "error_limit", "same_frame", "up"}`; `fit` is `{scale, rotation, translation, rms, matched}` with `a = scale * rotation * b + translation`, or null with `why` `no_cameras`, `few_shared`, `on_a_line` or `disagree`; two passes at the phone's poses that cannot be fitted share its frame (`same_frame`); `up` is in `a`'s frame, or null; reads only; `404` for anything but two finished full passes of the project; the Studio's own token only ([ADR-0034](ADR-0034-two-passes-share-a-frame-by-their-cameras.md)) |
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
-| `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "error"?}], "photographs", "line", "viewpoint", "up", "warnings", "outcome"}`; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read; `photographs` of a pass at the device's poses, which brings no cameras home, has `sent`, `added` and `removed` and no `placed`, in all or per run, and `line` is then given too |
+| `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "latest_job"?: {"state", "progress"?, "error"?}, "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "kind"?, "viewing"?, "carried"?, "step"?, "error"?}], "photographs", "line", "viewpoint", "up", "warnings", "outcome"}`; `latest_job` is there while the newest full pass asked for is `queued` or `running` (with `progress`, 0 to 1) or `failed` (with `error`), with or without a finished pass; a ready product has `kind` (the datasheet's), `viewing` where `path` is the viewing copy and `carried` where it comes from an earlier pass, and a failed one `step` (`fused`, `textured`, `dense` or `splat`); a client takes an absent field as not said; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read; `photographs` of a pass at the device's poses, which brings no cameras home, has `sent`, `added` and `removed` and no `placed`, in all or per run, and `line` is then given too |
 | `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, or `202` `{"state": "making"}` while it is made (the page asks again), with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
+| `POST /projects/{id}/phone/start/{first-look or full-pass}`, `POST /projects/{id}/phone/add/{fused, dense or splat}` | `{"seen": job or null}` and nothing else (`422`) | As `full-pass` answers: `{"job_id", "redo"?}`. [A phone's offers](#what-a-phone-may-start) only; `403` with the switch off; `404` for another name; `409` when `seen` is not the newest full pass, a job runs, it is not offered now, or with the offer's own reason |
+| `POST /projects/{id}/phone/stop/{job_id}` | | `{"job_id", "state"}`, as `cancel` answers; `403` with the switch off; `404` for a job of another project or another kind |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; a finished full pass also has `outcome` (as in `GET /projects`, null when its reconstruction cannot be read), and, where a product of it failed, was carried or skipped, or the pass before had one it lacks, `product_states` (as in the [datasheet](#the-point-cloud-and-the-extras)) and `registration` (`photos`, `registered`); `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
@@ -243,7 +246,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/trash` | | `{"batches": [{"id", "at", "photos", "bytes"}]}`, newest first; the Studio's own token only |
 | `POST /projects/{id}/trash/{batch}/restore` | | `{"restored", "skipped"}`; `404` for an unknown batch; the Studio's own token only |
 | `DELETE /projects/{id}/trash/{batch}` | | `{"removed", "bytes"}`: the batch is removed for good; the Studio's own token only |
-| `PUT /projects/{id}/thumbnail?pinned=` | a JPEG of at most 2 MiB | `{"thumbnail", "picture_pinned"}`; `pinned=true` keeps a picture a person chose, and a later unpinned `PUT` answers `409`; the Studio's own token only |
+| `PUT /projects/{id}/thumbnail?pinned=&of=` | a JPEG of at most 2 MiB | `{"thumbnail", "picture_pinned"}`; `pinned=true` keeps a picture a person chose, and a later unpinned `PUT` answers `409`; `of=preview` says the view shows no product, and answers `409` where the project has a picture and a pass of it has a product; the Studio's own token only |
 | `DELETE /projects/{id}/thumbnail` | | `{"thumbnail": null, "picture_pinned": false}`: takes the picture and its pin off; the Studio's own token only |
 | `PATCH /projects/{id}` | `{"name"?, "tags"?, "archived"?, "workflow"?: {"id", "version"?}, "protected"?}` | The project's row; a `version` left out is the latest; an unknown workflow or version is `422`; `protected` is the [protection switch](#protected-projects); the Studio's own token only |
 | `GET /workflows` | | `{"catalogue": {"phases", "steps"}, "workflows": [{"id", "name", "system", "version", "description", "used_by": {"<version>": [{"id", "name"}]}, "used_elsewhere": n}]}`; `used_by` is the open catalog's projects, `used_elsewhere` counts those of other catalogs |
@@ -400,11 +403,34 @@ pose whose model is in a frame of its own and is not drawn; and, with a model, `
 The phone talks to this API (pair, read the open catalog, start a run, send photos, end the run) and
 shows one page of the web UI, [its results page](#a-phones-results-page).
 
+#### What a phone may start
+
+A paired phone may start a pass, add a product and stop a pass while the Studio's setting
+`phones_run_passes` is on; it is off until the owner turns it on, on the Pair a phone page
+([ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md)). `GET /projects/{id}/phone` then
+carries `offers`; without the setting, and from an older Studio, it does not.
+
+| Field | Holds |
+|---|---|
+| `seen` | The newest full pass asked for, or null; sent back with a request |
+| `stop` | The full pass queued or running, or null |
+| `starts` | `{"id", "label", "confirm", "reason"}`: `first-look` (not with depth) and `full-pass`, while there is no finished pass or photographs were added since it, and no job runs |
+| `additions` | The same, and `failed`, for each product the latest pass does not have: what the Studio's "+ product" entries offer, in their order and words (`tests/fixtures/additions.json`). `confirm` says it when the pass is out of date and all of it is made again |
+
+A `reason` says why an offer cannot be taken: no server linked, no node, or a set too large for
+every node. A first look runs the Cameras only workflow with the lens, housing and working size of
+the project's workflow. An addition makes the product named and again what the pass holds, not the
+workflow's other products. The switch is read once a start or an addition has its turn, and the
+project's history says which paired phone started or stopped a pass, by its name (`who` `phone`,
+`client` the pairing).
+
 #### A phone's results page
 
 `/phone/projects/{id}` is a page of the Studio's web UI with none of its bars: the 3D view (the
 Studio's own scene) over a sheet with the product switch, the pass in one line, the readiness stamps
-and the photographs not placed. The phone app opens it in a web view that pins the Studio's key as
+and the photographs not placed. It reads the pass's cameras (`GET /full-pass/cameras`) to open the
+view from the side they were taken from, and draws them with their points where the pass has no
+product to show. The phone app opens it in a web view that pins the Studio's key as
 its requests do, puts the phone's token in the page's storage before any script runs (in a web view
 that keeps nothing), and goes nowhere but `/phone/` and the API of the paired Studio. A Studio
 without `--ui` has no such page.
@@ -462,7 +488,9 @@ for a ticket (`POST /downloads`) and fetches the address without a token. A tick
 export request writes a file of its own under the catalog's `.exports`, removed when the answer
 ends; what a killed Studio left is removed before the next export.
 
-A project's export copies the catalog first and lists the files after it, so a photograph that
+A project's export leaves out the viewing copies of the [dense mesh and the
+splat](#the-point-cloud-and-the-extras) (`mesh_dense_view.glb`, `splat_view.ply`): an imported
+project makes them again when the Studio first asks for the pass. It copies the catalog first and lists the files after it, so a photograph that
 arrives meanwhile makes no row without its file, and a capture is never made to wait. A file that
 goes while the export runs fails it (`409`). A file that was gone already does not: the archive
 records each in `recce/missing.json` with the row's size and hash, the answer counts them
@@ -489,7 +517,7 @@ where they start with `/projects` or a name under it.
 | Uploads and folder import | | Start an upload, send its files, finish it, cancel it | `POST /projects/{id}/import`, `GET /import/places`, `GET /import/browse`, `GET /import/thumbnail`, `GET` and `POST /import/permissions` |
 | Setup after the first start | | | `GET /setup`, `POST /setup/{step}`, `POST /setup/reset`, `GET /setup/server-line` |
 | Views of a project | | Preview, gaps, advice, datasheet, a full pass's cameras, a phone's results page and its light copies, the project's picture, the newest full pass's product files, model export, events; `GET /events` | |
-| Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
+| Jobs and shares | | Read jobs, one job, its inventory; read shares; with `phones_run_passes` on, [start a first look or a full pass, add a product, stop a pass](#what-a-phone-may-start) | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
 | Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; clear or finish staging |
@@ -961,6 +989,29 @@ spread. A pass at the phone's poses is in the preview's frame, and `from_preview
 the 14 `pipes` RAW files the fit has scale 2.288 from 10 shared cameras and an RMS of 4.6% of the
 cameras' spread.
 
+**The rough surface** ([ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)).
+Where a solve has at least 500 points seen by two cameras and three cameras, `sfm/colmap` also emits
+`rough_ply`, made by `recon.rough` in a process of its own: points with a reprojection error up to 2
+px, outliers and the farthest 2% removed, normals towards the cameras that see each, Poisson at
+depth 7 to 9, cut back where the fourth nearest point is farther than 12 times the points' spacing
+(1.2% to 3% of their size), at most 120,000 triangles. A binary PLY: per vertex `x y z`, `red green
+blue`, `views` (cameras that see the eight points around it, at most 255), `angle` (the widest angle
+between their rays, degrees) and `photo` (one of them, an index into `cameras.json`). The datasheet
+names it in `rough` (`file`, `sha256`, `vertices`, `triangles`); the Studio keeps it as
+`products/rough.ply`, which is no product. A failure to make it leaves the pass without it.
+
+Measured on 2026-12-30 on a 32-thread x86 machine under a load of 20 to 40, reading the model
+included: 3 to 6 s, at most 0.44 GB and 1.6 to 2.6 MB for 38 to 143 photographs (35,000 to 58,000
+points); 37 s, 1.0 GB and 2.7 MB for 1,294 photographs (707,000 points). The places take under 0.4
+s, and `next-pass` answers in under 0.5 s before the coach, which took 30 to 80 s on the same sets.
+
+The places of a surface (`recon.rough.places`, computed by the Studio on request) are balls, at most
+0.6 of the usual camera distance in radius, of the subject (within 3 usual distances of a camera)
+where at most 4 photographs see a part or their rays are within 10 degrees, weak over at least half
+of the ball; a part of few photographs is at least 1.5% of the subject's area, one seen from one
+direction at least 3%; at most 5, the most need first. The angle is held against the distance: what
+is twice the usual distance away is weak under 5 degrees.
+
 **What a pass left out.** The photographs a pass was given are the datasheet's `inputs.photos`; the
 ones it placed are those in its `cameras.json` (`project/placement.py`). A pass without cameras
 says nothing, and `placed` is null. `GET /projects` gives each project `placed_share`, the latest
@@ -1092,6 +1143,17 @@ not rewritten, so shares, exports, the phone's results page and carry-over read 
 copy that cannot be made is not tried again while the Studio runs, and the view loads the full
 file. No export, share or measurement of the files reads the copy.
 
+**The splat's viewing copy.** A splat whose file is above 84 MB (1,500,000 splats of 14 numbers)
+gets `products/splat_view.ply`: at most 1,500,000 splats, those with the largest opacity times mean
+size, each with position, base colour, opacity, scales and rotation. The higher colour terms are left
+out; the Studio's viewer draws none of them. It is made as the missing copy of a dense mesh is: when
+the Studio itself reads the datasheet, one copy at a time, outside the catalog, stopped while a pass
+is stored, and named in the served datasheet alone (`view_making`, then `view_file` and
+`view_path`, with `bytes`). The pass does not wait for it and `splat.ply` is not changed; the stored
+datasheet, the phone's light copy and the full file a phone is offered read the splat itself. Of a
+splat of 4,600,000 splats and 1,093 MB the copy takes 2 s to make on a laptop, and the view draws it
+2.6 s after its bytes arrive (generated data).
+
 **Extras are not waited for.** As it posts the job, the Studio reads `GET /nodes`. A splat, or a
 dense mesh where a fused mesh remains, is left out of the job, with its settings and targets, when
 no live node (of the named ones, where the workflow names them) offers its stage at the server's
@@ -1142,7 +1204,8 @@ one that pass, and `404` "no such full pass of this project" for anything that i
 full pass in the project's own catalog with its folder there. The name only selects a catalog row;
 no path is made from it. A named pass is never answered with the preview's datasheet. A paired phone
 is answered `403` when it names a pass on the datasheet, the cameras or the scale: what the phone, a share, an
-export and the project's card follow is the newest, and their routes take no name. In
+export and the project's card follow is the newest, and their routes take no name (the card's
+[picture](#which-pass-a-route-reads) is the exception). In
 `full-pass/cameras` of a named pass `photographs` holds the project's photographs as they are now
 against that pass.
 
@@ -1152,12 +1215,20 @@ phone's copies and `GET /projects/{id}/files/` read `products/` or names listed 
 them carries it. It counts in the pass's `bytes`, and a project's backup archive holds it with the
 rest of the folder.
 
-**Adding to a pass.** `add` runs the project's workflow with those steps switched on for one job.
+**The card's picture** (`GET /projects/{id}/thumbnail`, and `thumbnail` in the project's row) is the
+project's `thumbnail.jpg`. When the newest finished full pass holds no product and an earlier one
+with a product has a picture, it is that pass's picture instead, unless a person pinned one; nothing
+is written.
+
+**Adding to a pass.** `add` runs the project's workflow for one job with its product steps
+switched off (the fused mesh and its texture stay as the workflow has them when the photographs have
+depth), then with the named steps and those the last pass holds switched on: the workflow's other
+products are not made.
 Where the last pass's photographs, settings and stage versions still hold, the job says
 `keep_cameras` and stands on that pass's camera solve. A pass of
 [cameras only](ADR-0033-a-pass-may-make-only-cameras.md) is added to in the same way.
-What the last pass holds is asked for again where a node offers it, and linked over from the last
-pass otherwise, when both solved the same cameras; when they differ, the datasheet says the old
+What the last pass holds is asked for again, and where the server's nodes are listed and none can
+make it, linked over from the last pass, when both solved the same cameras; when they differ, the datasheet says the old
 products are not kept. **An added product that is not made** (it failed, or was left out) leaves the
 pass as it was: nothing is stored and the Studio's job fails with "The splat was not made: ... The
 pass is as it was." A pass that is not an addition carries nothing over. The job is sent the last pass's snapshot (`snapshot.json` beside its
@@ -2205,7 +2276,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 25 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras` | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 25 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 26 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2611,6 +2682,9 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0033](ADR-0033-a-pass-may-make-only-cameras.md) | A pass may make only cameras | Accepted; built, not yet run on a node; amends ADR-0023 |
 | [ADR-0034](ADR-0034-two-passes-share-a-frame-by-their-cameras.md) | Two passes are brought into one frame by their cameras, in the Studio's service | Accepted; built, not yet run on a real project |
 | [ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md) | Each phase of the camera solve has its own threads and memory need | Accepted; built, run on ETH3D sets outside a node |
+| [ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md) | A paired phone may start and stop passes | Accepted; built, not yet tried from a phone |
+| [ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md) | A pass brings a rough surface with its evidence | Accepted; built, not yet drawn |
+| [ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md) | A side never photographed is told from the cameras | Accepted; built, tried on stored solves, not at a place |
 
 ### Decisions awaiting an ADR
 
@@ -2627,6 +2701,19 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** `next-pass` gives a fixed task's places, and with `map=true` the photographs'
+  positions in 3D and `plan_page`, for the plan drawn before the next pass
+  ([RC-IA](../uxs/RC-IA.md#the-plan-before-the-next-pass)).
+- **2026-12-30.** `next-pass` may hold a thing of `kind` `side`, a side of the subject never
+  photographed, told from the cameras
+  ([ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md)).
+- **2026-12-30.** The engine API gains `GET /projects/{id}/next-pass`, which a paired phone may
+  read ([PRD-0002](../prd/PRD-0002-the-phone-in-the-field.md)).
+- **2026-12-30.** A camera solve brings a rough surface with its evidence, the optional output
+  `rough_ply`, under the same stage version; the datasheet names it in `rough`; `next-pass` answers
+  from it without waiting for the coach and no longer reads the live preview
+  ([ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)). Coach 0.7 counts
+  photographs that lost their camera's name, at the same size and focal length, as the named lens.
 - **v0.1, 2026-12-23.** First version. Components from the code at the head of 2026-12-23;
   contracts 2 to 4 moved here from the build plan, as they stood on main, with the build plan's
   amendments that bear on them folded in as "Rules that hold across the contracts"; constraints
@@ -2867,3 +2954,17 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** A full pass hashes, prepares and uploads several photographs at once, up to four
   by cores and memory; the inputs, their order and their bytes are as before (no schema, protocol
   or stage version changes).
+- **2026-12-30.** `GET /projects/{id}/phone` gains `latest_job`, and `kind`, `viewing`, `carried`
+  and `step` on a product; a failed dense mesh is named as such. The phone app reads the advice and
+  the gaps on a project's screen. No route changes its caller.
+- **2026-12-30.** A splat above 84 MB gets a viewing copy when the Studio asks for its pass, served
+  as the dense mesh's is (no schema, protocol or stage version changes).
+- **2026-12-30.** A paired phone may start, add to and stop a pass, off until the owner turns it on
+  (ADR-0036): three `POST /projects/{id}/phone/...` routes, `offers` on `GET /projects/{id}/phone`,
+  and `phones_run_passes` in the Studio's settings, whose `PUT` now takes either setting alone.
+- **2026-12-30.** `add` on the full pass route makes the named product and what the pass holds, not
+  the workflow's other products, from the Studio as from a phone.
+- **2026-12-30.** The card's picture keeps the best there is: `of=preview` on the thumbnail route,
+  and the picture of the newest pass with a product after a pass without one.
+- **2026-12-30.** The project's history names the paired phone that started or stopped a pass.
+- **2026-12-30.** A project's export leaves out the viewing copies of the dense mesh and the splat.

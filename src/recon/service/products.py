@@ -18,6 +18,7 @@ from pathlib import Path
 
 from recon import pointcloud
 from recon.project import Project, library
+from recon.project.store import VIEW_COPIES
 from recon.service import phone_copies, renditions
 from recon.stages import STAGES
 
@@ -61,7 +62,7 @@ PRODUCT_STEPS = {
 # The step a pass's product came from, by the datasheet's kind.
 _STEP_OF_KIND = {"mesh_dense": "dense", "points": "dense", "splat": "splat"}
 VIEW_FILE = "points_view.ply"
-MESH_VIEW_FILE = "mesh_dense_view.glb"
+MESH_VIEW_FILE, SPLAT_VIEW_FILE = VIEW_COPIES
 _VIEWS = {"points": VIEW_FILE, "mesh_dense": MESH_VIEW_FILE}
 MADE_WITH = "made_with.json"
 

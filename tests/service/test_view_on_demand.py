@@ -1,16 +1,20 @@
 """A pass stored without a viewing copy gets one when the Studio is asked for it."""
 
+import io
 import json
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, make_app
 from test_mesh_view import FACES, TexturedFarm, loaded, small_target  # noqa: F401
+from test_phone_copies import splat_ply
 from test_points import API, PHOTOS_ONLY, full, products_of, project, sheet_of
 
+from recon import pointcloud
 from recon.service import passes, phone_copies, view_copies
 from recon.stages import external
 
@@ -55,9 +59,19 @@ def no_copy_left():
     view_copies._making.clear()
 
 
+class SplatFarm(TexturedFarm):
+    splat = b"a splat"
+
+    def _outputs(self, task):
+        made = super()._outputs(task)
+        if task["stage"] == "splat/brush":
+            made["splat_ply"] = self.splat
+        return made
+
+
 @pytest.fixture
 def farm(tmp_path):
-    return TexturedFarm(tmp_path)
+    return SplatFarm(tmp_path)
 
 
 @pytest.fixture
@@ -87,12 +101,12 @@ def use(monkeypatch, maker):
     monkeypatch.setattr(phone_copies, "view_mesh", maker)
 
 
-def settled(studio, pid) -> dict:
-    """The dense mesh as listed once no copy of it is being made."""
+def settled(studio, pid, kind="mesh_dense") -> dict:
+    """The product as listed once no copy of it is being made."""
     for _ in range(600):
-        dense = products_of(sheet_of(studio, pid))["mesh_dense"]
-        if not dense.get("view_making"):
-            return dense
+        listed = products_of(sheet_of(studio, pid))[kind]
+        if not listed.get("view_making"):
+            return listed
         time.sleep(0.05)
     raise AssertionError("still making")
 
@@ -319,3 +333,88 @@ def test_a_copy_that_ends_after_it_was_stopped_leaves_nothing(tmp_path, monkeypa
 
     assert job.done.wait(20)
     assert not job.work.exists()
+
+
+def splat_pass(studio, farm, monkeypatch, tmp_path, count=1000) -> str:
+    """A finished pass with a splat of `count` gaussians."""
+    splat_ply(tmp_path / "splat.ply", count)
+    farm.splat = (tmp_path / "splat.ply").read_bytes()
+    farm.node("x3", PHOTOS_ONLY)
+    farm.node("mbp", ["splat/brush"])
+    monkeypatch.setattr(phone_copies, "view_mesh", lambda *_: False)
+    pid, _ = project(studio)
+    full(studio, farm, pid)
+    monkeypatch.setattr(phone_copies, "view_mesh", REAL)
+    return pid
+
+
+def test_a_large_splat_gets_a_viewing_copy_and_stays_what_it_was(
+    studio, farm, monkeypatch, tmp_path
+):
+    pid = splat_pass(studio, farm, monkeypatch, tmp_path)
+    monkeypatch.setattr(phone_copies, "STUDIO_SPLATS", 100)
+    rec = stored(studio, pid)
+    record = (rec / "datasheet.json").read_bytes()
+    passes.keep_picture(rec, b"jpeg")
+
+    first = products_of(sheet_of(studio, pid))["splat"]
+    assert first["view_making"] is True and "view_path" not in first
+    assert first["bytes"] == len(farm.splat)
+    splat = settled(studio, pid, "splat")
+    assert splat["view_file"] == "products/splat_view.ply"
+    assert splat["view_path"].endswith("products/splat_view.ply")
+    assert splat["path"].endswith("products/splat.ply") and splat["bytes"] == len(farm.splat)
+
+    head = pointcloud.header(rec / "products" / "splat_view.ply")
+    assert head.count == 100
+    assert list(head.dtype.names) == list(phone_copies._SPLAT_FIELDS)
+    served = studio.get(f"{API}/projects/{pid}/files/{splat['view_path']}").content
+    assert served == (rec / "products" / "splat_view.ply").read_bytes()
+    assert (rec / "products" / "splat.ply").read_bytes() == farm.splat
+    assert (rec / "datasheet.json").read_bytes() == record
+    assert passes.picture_of(rec)["picture_stale"] is False
+    listed = studio.get(f"{API}/projects/{pid}/phone").json()["products"]
+    [phone] = [p for p in listed if p["id"] == "splat"]
+    assert phone["path"].endswith("products/splat.ply") and phone["full_bytes"] == len(farm.splat)
+    assert not list(phone_copies._staging_base().glob("recce-phone-*"))
+
+
+def test_a_splat_that_loads_quickly_as_it_is_gets_no_copy(studio, farm, monkeypatch, tmp_path):
+    pid = splat_pass(studio, farm, monkeypatch, tmp_path)
+    splat = products_of(sheet_of(studio, pid))["splat"]
+    assert "view_making" not in splat and "view_path" not in splat
+    assert not (stored(studio, pid) / "products" / "splat_view.ply").exists()
+
+
+def test_an_export_leaves_the_viewing_copies_out_and_an_import_makes_them_again(
+    studio, farm, monkeypatch, tmp_path
+):
+    # A pass stored with its mesh's copy, and a splat whose copy was asked for since.
+    splat_ply(tmp_path / "splat.ply", 1000)
+    farm.splat = (tmp_path / "splat.ply").read_bytes()
+    farm.node("x3", PHOTOS_ONLY)
+    farm.node("mbp", ["splat/brush"])
+    monkeypatch.setattr(phone_copies, "STUDIO_SPLATS", 100)
+    pid, _ = project(studio)
+    full(studio, farm, pid)
+    for kind in ("mesh_dense", "splat"):
+        assert settled(studio, pid, kind)["view_path"]
+    copies = {"mesh_dense_view.glb", "splat_view.ply"}
+    assert copies <= {p.name for p in (stored(studio, pid) / "products").iterdir()}
+
+    archive = studio.get(f"{API}/projects/{pid}/export?results=true")
+    assert archive.status_code == 200, archive.text
+    held = {Path(n).name for n in zipfile.ZipFile(io.BytesIO(archive.content)).namelist()}
+    assert not copies & held
+    assert {"mesh_dense.glb", "splat.ply", "datasheet.json"} <= held
+
+    other = make_app(tmp_path / "other")
+    with TestClient(other, headers=AUTH) as there:
+        sent = {"file": ("p.zip", archive.content, "application/zip")}
+        r = there.post(f"{API}/projects/import-archive", files=sent)
+        assert r.status_code == 200, r.text
+        copy = r.json()["id"]
+        for kind in ("mesh_dense", "splat"):
+            product = settled(there, copy, kind)
+            got = there.get(f"{API}/projects/{copy}/files/{product['view_path']}")
+            assert got.status_code == 200, got.text

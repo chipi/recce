@@ -94,11 +94,13 @@ from recon.service import (
     library_api,
     login,
     measure_api,
+    next_pass,
     pass_cameras,
     passes,
     pending,
     phone_address,
     phone_copies,
+    phone_passes,
     renditions,
     servers,
     servers_api,
@@ -857,15 +859,18 @@ def _from_workflow(
     ref: dict,
     add: tuple[str, ...] | list[str] = (),
     project: Project | None = None,
+    off: tuple[str, ...] = (),
 ) -> tuple[list[str], dict, dict]:
     """A full pass's products and job params from the project's workflow at its version, with the
-    steps of `add` switched on; and the workflow as resolved."""
+    steps of `off` switched off and then those of `add` on; and the workflow as resolved."""
     try:
         resolved = wf.resolve(workflows.get(ref["id"], ref["version"]))
     except wf.WorkflowError as exc:
         raise HTTPException(
             409, f"the project's workflow cannot be used ({exc}): choose another"
         ) from exc
+    for step in off:
+        resolved[step]["on"] = False
     for step in add:
         resolved[step]["on"] = True
     products, targets = wf.products_and_targets(resolved)
@@ -892,6 +897,17 @@ def _from_workflow(
         photos = project.photos() if size == wf.FULL_SIZE and project else []
         params["working_size"] = full_side(photos) if size == wf.FULL_SIZE else int(size)
     return products, params | ({"targets": targets} if targets else {}), resolved
+
+
+def _recorded_as(
+    workflows: wf.WorkflowStore, workflow_id: str | None, ref: dict, params: dict
+) -> tuple[dict, dict]:
+    """A job's workflow and params; those of `workflow_id` where the job is recorded as its."""
+    if workflow_id is None:
+        return ref, params
+    found = workflows.get(workflow_id)
+    ref = {"id": found["id"], "version": found["version"]}
+    return ref, {**params, "workflow": ref}
 
 
 def _num(d: dict, key: str) -> float:
@@ -1764,7 +1780,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     thumbnail_max = 2 << 20
 
     @protected.put("/projects/{project_id}/thumbnail", dependencies=owner)
-    async def thumbnail_put(project_id: str, request: Request, pinned: bool = False) -> dict:
+    async def thumbnail_put(
+        project_id: str, request: Request, pinned: bool = False, of: str = ""
+    ) -> dict:
+        """`of=preview`: the view shows no product, and does not replace a picture where a
+        pass of the project has one."""
         project = project_of(project_id)
         body = bytearray()
         async for chunk in request.stream():
@@ -1773,6 +1793,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 break
         if not body.startswith(b"\xff\xd8") or len(body) > thumbnail_max:
             raise HTTPException(422, "a JPEG of at most 2 MB")
+        if of == "preview" and project.card_path.is_file() and placement.holds_products(project):
+            raise HTTPException(409, "the project's picture shows a product: it stays")
         try:
             await run_in_threadpool(project.set_thumbnail, bytes(body), pinned)
         except ProjectError as exc:
@@ -1788,9 +1810,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.get("/projects/{project_id}/thumbnail")
     def thumbnail_get(project_id: str) -> FileResponse:
         project = project_of(project_id)
-        if not project.thumbnail_path.is_file():
+        path = project.card_path
+        if not path.is_file():
             raise HTTPException(404, "no picture yet")
-        return FileResponse(project.thumbnail_path, media_type="image/jpeg")
+        return FileResponse(path, media_type="image/jpeg")
 
     # The model for other tools and for a printer (recon.export): a zip of the asked formats.
     model_files = {
@@ -4188,7 +4211,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         with switch_lock:
             return start_full_pass(project_id, body)
 
-    def start_full_pass(project_id: str, body: FullPassBody) -> dict:
+    def start_full_pass(
+        project_id: str,
+        body: FullPassBody,
+        off: tuple[str, ...] = (),
+        recorded: str | None = None,
+    ) -> dict:
+        """`off`: product steps of the project's workflow this job goes without; an addition
+        sets its own. `recorded`: the shipped workflow the job is of, where that is not the
+        project's."""
         project = project_of(project_id)
         if project.photo_count() == 0:
             raise HTTPException(409, "the project has no photographs")
@@ -4201,13 +4232,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         _refuse_forgotten(project)
         ref = dict(project.workflow)
         add = _added(body)
-        products, params, _ = _from_workflow(workflows, ref, project=project)
+        # An addition makes what was named and what the pass holds, not all the workflow has on.
+        has_depth = any(p["depth_file"] for p in project.photos())
+        off = phone_passes.base_off(has_depth) if add else off
+        products, params, _ = _from_workflow(workflows, ref, project=project, off=off)
         link, gone = server_of(ref)
         check_answers(link)
         check_computes_from_scratch(body, link)
-        adding = _adding(project, ref, add, link) if add else {}
+        adding = _adding(project, ref, add, link, off) if add else {}
         if add:
-            products, params, _ = _from_workflow(workflows, ref, adding["steps"], project)
+            products, params, _ = _from_workflow(workflows, ref, adding["steps"], project, off)
+        ref, params = _recorded_as(workflows, recorded, ref, params)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
         check_fits(project, link, wanted, params, adding=bool(add))
@@ -4245,10 +4280,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return {"job_id": job_id}
         return {"job_id": job_id, "redo": adding["redo"]}
 
-    def nodes_of(link: dict) -> dict | None:
+    def nodes_of(link: dict, timeout: tuple | None = None) -> dict | None:
         client = client_factory(link["server"], link["token"])
         try:
-            return nodes_view(client)
+            return nodes_view(client, timeout)
         finally:
             client.close()
 
@@ -4267,10 +4302,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if why := products_mod.too_large(wanted, has_depth, params, view, size, adding):
             raise HTTPException(409, why)
 
-    def _adding(project: Project, ref: dict, add: list[str], link: dict) -> dict:
+    def _adding(
+        project: Project, ref: dict, add: list[str], link: dict, off: tuple[str, ...]
+    ) -> dict:
         """What a job that adds products to the last pass runs with; 409 when what was asked
         for cannot be made."""
-        _, params, resolved = _from_workflow(workflows, ref, add, project)
+        # With steps switched off, what the pass holds is switched on again: it is compared too.
+        held_on = products_mod.held_steps(products_mod.latest_sheet(project)[1])
+        _, params, resolved = _from_workflow(workflows, ref, [*add, *held_on], project, off)
         if "fused" in add and not any(p["depth_file"] for p in project.photos()):
             raise HTTPException(409, "The fused mesh needs depth; these photographs have none")
         view = nodes_of(link)
@@ -4278,12 +4317,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if view is not None and (why := products_mod.refusal(add, resolved, view, **of)):
             raise HTTPException(409, why)
         previous, sheet = products_mod.latest_sheet(project)
-        # What the pass holds is asked for again (a cache hit) where a node is there to be
-        # named; the rest is carried over as it is stored.
+        # What the pass holds is asked for again (a cache hit), except where the server's nodes
+        # are listed and none can make it: that is carried over as it is stored.
         held = [
             s
             for s in products_mod.held_steps(sheet)
-            if view and not products_mod.refusal([s], resolved, view, **of)
+            if view is None or not products_mod.refusal([s], resolved, view, **of)
         ]
         steps = [*add, *held]
         if previous is None:
@@ -4298,6 +4337,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "snapshot": products_mod.kept_snapshot(previous),
             "previous": previous.name,
         }
+
+    def phone_start(project_id: str, what: str | None = None, add: str | None = None) -> dict:
+        if add:
+            return start_full_pass(project_id, FullPassBody(add=[add]))
+        if what == phone_passes.FIRST_LOOK:
+            return start_full_pass(
+                project_id,
+                FullPassBody(),
+                off=phone_passes.PRODUCT_STEPS,
+                recorded=phone_passes.CAMERAS_WORKFLOW,
+            )
+        return start_full_pass(project_id, FullPassBody())
+
+    def phone_nodes(project: Project) -> dict | None:
+        link, _ = server_of(dict(project.workflow))
+        return nodes_of(link, SHORT)
 
     def with_label(job: dict) -> dict:
         link = servers.find(catalogs.home, job["server"])
@@ -4853,7 +4908,29 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner, named_pass)
-    phone_copies.add_routes(protected, project_of, runtime, catalogs.home / "phone-staging")
+    passes_of_phones = phone_passes.Studio(
+        home=catalogs.home,
+        project_of=project_of,
+        sheet_of=lambda project: runtime(project).full_datasheet(),
+        from_workflow=lambda project, add, off: _from_workflow(
+            workflows, dict(project.workflow), add, project, off
+        ),
+        workflow_name=lambda project: workflows.get(
+            project.workflow["id"], project.workflow["version"]
+        )["name"],
+        nodes=phone_nodes,
+        start=phone_start,
+        stop=cancel_job,
+        pairings=auth.pairings,
+    )
+    phone_passes.add_routes(protected, passes_of_phones, switch_lock, phone_of)
+    phone_copies.add_routes(
+        protected,
+        project_of,
+        runtime,
+        catalogs.home / "phone-staging",
+        partial(phone_passes.offered, passes_of_phones),
+    )
     studio_settings.add_routes(protected, catalogs.home, owner)
     setup_api.add_routes(
         protected,
@@ -4888,6 +4965,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     coaching = agent_view.Coaching()
     findings_view.add_routes(protected, owner=owner, project_of=project_of, coaching=coaching)
+    next_pass.add_routes(protected, project_of=project_of, coaching=coaching)
     passes.add_routes(protected, owner=owner, project_of=project_of, workflows=workflows)
     agent_view.add_routes(
         api,

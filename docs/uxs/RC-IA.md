@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.26 · 2026-12-30
+> Status · v0.30 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -38,6 +38,7 @@ model" card.
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
 | §surfaces/phone-capture | [The phone app](#the-phone-app): pair, projects, a project, capture, add photographs and video, settings | `apps/ios/` | Built |
 | §surfaces/phone-results | [A project's results on the phone](#a-projects-results-on-the-phone) | The app's Results, showing `/phone/projects/{id}` | Built |
+| §surfaces/plan | [The plan before the next pass](#the-plan-before-the-next-pass) | The Live view's Plan switch; the app's `/phone/projects/{id}/plan` | Built ([UXS-0002](UXS-0002-the-plan-before-the-next-pass.md)) |
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
 | §surfaces/station | A robot operator's station | none | Planned |
@@ -113,7 +114,8 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
 - **A focal-length finding of an older camera solve** (`sfm/colmap` before 19, or a pass that does
   not record its version) is left out. One line stands in its place: "This pass was made with an
   older camera solve: run it again to see whether its focal length is determined."
-- **Live page, "Next capture":** only for a project with no live preview, at most three findings from
+- **Live page, "Next capture":** where [Before the next pass](#before-the-next-pass) has no answer
+  (an opened earlier pass, an older service), and only for a project with no live preview, at most three findings from
   the list, each with its instruction and one line of evidence, and a link to the report. With none
   of them it says "The report lists what was found" and links there. It never shows an unchecked
   finding or a possible cause. A project with a preview shows the preview's advice alone. A pass
@@ -133,14 +135,25 @@ What the scene (§surfaces/live) shows follows what the project has.
   Plain, apart from the Layers list's "Matched points", the sparse set. A splat or a point cloud the
   pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
   on which node, the entry shows the job's progress and leads to Jobs, and where no node can make it
-  the entry is off and a note says why.
+  the entry is off and a note says why. It makes what it names and again what the pass holds, not
+  the workflow's other products.
 - A large dense mesh is drawn from its viewing copy. **Viewing copy · Full detail (461 MB)** says
   which is on screen and loads the other; choosing another product starts with its copy again. A
   mesh without a copy has no such control. For an earlier pass stored without one, the view says
   **Making a viewing copy of the dense mesh**, offers **Load full detail (461 MB)**, and loads the
   copy when it is ready; where none can be made it loads the full mesh.
-- A splat is looked at from the photograph the timeline is on, where the cameras drawn are in the
-  splat's frame.
+- A large splat is drawn from its viewing copy too, with the same **Viewing copy · Full detail**
+  control and the same words while the copy is made. The copy holds at most 1,500,000 splats, those
+  that cover the most, without the higher colour terms, which the view does not draw.
+- While a splat loads or its copy is made, a mesh of the pass is in view where it has one.
+- A splat is looked at from a photograph, where the cameras drawn are in the splat's frame. At first
+  it is one that holds much of the subject near the middle of its picture, from no farther than is
+  usual, among its neighbours; it is chosen once for the splat that is loaded, so that photographs
+  arriving do not move the view; once the timeline is on a photograph, it is that one.
+- A pass that placed cameras and holds no product is drawn with its cameras and their points, and one
+  line says so: "This pass holds 38 cameras and 40,204 points. A dense mesh or a splat can be added
+  above." The cameras are drawn at a size read in the whole. The person's own choice for the camera
+  layer stands.
 - A project of photographs alone, without the phone's poses or depth, shows no depth surface
   layer and no "Placed by the phone" count.
 
@@ -160,6 +173,9 @@ photographs spread over up to about 217 degrees.
 | All lower than the model and looking up: a ceiling, an underside | From below |
 | Fewer than three | From the usual direction |
 | Up is not known | From the side the photographs name, with no rule about the horizon |
+
+A pass that solved its cameras in a frame of its own is framed again as a whole when it arrives:
+what was framed before, the preview's, is elsewhere.
 
 The usual direction is from the front, a little to the right and above. **Fit** and F return to the
 opening angle. Top, Front and Side are fixed directions. The phone's model view keeps the usual
@@ -191,17 +207,16 @@ pieces the bed cuts it into, are said before the export.
 
 Where a full pass placed fewer photographs than it was given, the Report and the datasheet panel
 say so in one line, "135 of 149 photographs placed; 14 were not", warn-coloured, error-coloured
-under 80%, which opens the Library on those photographs. A stage's warning stands under the stage
-on the job's card, and in the notifications. A project's card on Projects carries a warn mark when
-its latest pass placed under 80%.
+where the pass is poor, which opens the Library on those photographs. A stage's warning stands under
+the stage on the job's card, and in the notifications. A project's card on Projects, in the Studio
+and on the phone, carries "Partial result" or "Poor result" after its latest pass.
 
 The engine judges a pass otherwise: it fails a solve from the photographs alone with no model or
 a handful of the photographs, and calls a pass partial under 95% placed, in more than one part or
 with a focal length it cannot check, marked poor under 65%
 ([RC-TA](../adr/RC-TA.md#the-outcome-of-a-pass)). The datasheet of a partial pass says so first
-among its limits, and a failed pass is a failed job with its reason. The 80% of the line and the
-mark is the Studio's and the phone app's own constant, which is to follow the engine; neither
-shows the outcome as such.
+among its limits, and a failed pass is a failed job with its reason. Neither the Studio nor the
+phone app has a threshold of its own.
 
 ## A pass with a failed product
 
@@ -232,7 +247,10 @@ of options changed.
   captures it from the 3D view, once, a moment after the pass's model is on screen and framed: not
   while a pointer is down, not after the view was moved, not while the window is hidden. The newest
   pass's picture and the project's card come from one capture, so both show the opening angle unless
-  the view was moved. A pass keeps its first picture until
+  the view was moved. **The card keeps the best there is:** a view of the preview or of a pass
+  without a product does not replace a picture where a pass has one, and after such a pass the card
+  shows the picture of the newest pass with a product, unless a person pinned one. A project with no
+  product keeps the picture of its cameras. A pass keeps its first picture until
   a product newer than it is in the pass. A pass that was never on screen has no picture, and its
   row is as it was: no picture is rendered in the background.
 - **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
@@ -262,11 +280,121 @@ in; a capture in progress opens first.
 | Surface | What it holds |
 |---|---|
 | Projects | The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged |
-| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; "89% placed" after a full pass, with a warn mark under 80% |
+| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Complete", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
 | New project | A name of at most 30 characters; left empty, the project is named for today |
-| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, date and "View results", or "No full pass yet. Start one in the Studio."); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held |
+| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason; with the Studio's switch on, [the buttons that start, add and stop](#starting-a-pass-from-the-phone)); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; [**Before the next pass**](#before-the-next-pass), or **Next capture** without a finished pass |
+
+**Next capture** on a project's screen, where there is no finished full pass or the Studio is older,
+is what to photograph next, for a person standing at the
+place: the first two items of advice and the two worst open gaps, as the end of a run shows them,
+and "Show all". Under the heading it says where this comes from, the preview (beside a full pass,
+"not the full pass") and when photographs were last added. With nothing to say there is no block.
 
 The workflow is chosen where an upload is reviewed (Add photographs, Add video).
+
+### Before the next pass
+
+The phone is a field device: at the place, the person sends photographs, runs a pass, looks, and
+is told what to do better ([PRD-0002](../prd/PRD-0002-the-phone-in-the-field.md)). The Studio
+chooses, ranks and words; the app and the Studio draw (`GET /projects/{id}/next-pass`).
+
+| Part | What it says |
+|---|---|
+| Against the pass before | "Since the pass before: +14 placed, 2 of 3 places fixed." and, where a place cannot be judged, "1 place cannot be compared" |
+| Added since | "6 photographs added since this pass. A full pass will count them." |
+| Things to do | Three, each with a number, what to do, why as measured, a photograph with the place circled where it is known, and "Still to do since the pass before.". "Show all" opens the rest. Places that take one sentence are one thing with several places |
+| Nothing left | "Nothing more is needed for this result, as far as this pass can tell."; after a pass without a surface, "Nothing to shoot again was found. Make a full pass to look for holes." |
+| Cannot tell | What this pass cannot see, always what was never photographed |
+| Buttons | Capture, Photographs, and Full pass where [the Studio offers it](#starting-a-pass-from-the-phone) |
+
+The order, most useful first: parts that do not connect; a focal length the pass could not tell;
+stretches not placed, when a fifth or more of the set is missing; a side of the subject never
+photographed, 90 degrees wide or more; the places of the rough surface
+([ADR-0037](../adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)) that few
+photographs see, then those whose photographs were all taken from almost one direction; places
+located but not on the mesh; smaller
+stretches; scattered photographs; photographs that could not be read; several lenses. A handful is
+no task: fewer than three scattered photographs, or under 5% of the set; a short stretch under 1% of
+the set.
+
+**A side never photographed**
+([ADR-0038](../adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md)). Where the
+photographs clearly go round a subject and leave 75 degrees or more out: "You have not photographed
+it from this side. If you can get there, take 8 to 10 photographs in small steps.", why ("No
+photograph was taken from about 130 degrees of the circle round it."), and the two photographs it
+lies between. Where something stands there, the sentence says "Something seems to stand there" and
+the task ranks below the parts, as a gap under 90 degrees does. A wall, a room seen from inside and
+a flight straight down get no such task.
+
+A part well above or below the cameras is said to be so ("It is high up, above where you
+photographed from."); no sentence names left or right. A place far behind the subject is left out. A
+measured finding that is not shown by default elsewhere ([the findings](#the-full-passs-findings))
+is not used here. The size is a line, not a thing to do. Once a full pass stands, the live preview
+says nothing in this block.
+
+The block is answered from what the pass brought along and does not wait for the coach: what the
+coach finds joins a later answer, and until then "Nothing found so far. The pass is still being
+read." stands where nothing is found. A pass that kept no rough surface says so.
+
+In the Studio the same words stand in the Live page's "Next capture" panel once a pass stands. An
+opened earlier pass, and an older service, keep that panel's earlier forms.
+
+### The plan before the next pass
+
+The same things to do, drawn on the pass's model. Its look is
+[UXS-0002](UXS-0002-the-plan-before-the-next-pass.md).
+
+| Drawn | From | What it claims |
+|---|---|---|
+| The rough surface in its own colours, weak parts tinted amber | `rough.ply` and its `views` and `angle` against `few_views` and `narrow_deg` | Measured |
+| A numbered region at each place, the card's number | `things[].places[].place` | Measured: a region, not a point |
+| A side never photographed: an open amber arc at the height the camera was held, its number at the middle | `arc` | Measured from the cameras alone |
+| The photographs as small blue dots; those that see the chosen task apart | the pass's cameras | Measured |
+| Green "stand here" spots with a direction | `stand`, only where the answer has it | Suggested |
+| Fixed places in green with a tick | `fixed[].places` | Measured against the pass before |
+
+While the plan is open the view holds it alone: the rough surface takes the place of any product,
+also of a better one, and cameras, coverage and measuring are off. Choosing a product, Cameras or
+Coverage closes the plan. A pass without a rough surface keeps what the view draws and gets the
+marks. A task about the whole set, or about photographs the pass did not place, has no mark.
+
+**Studio.** A **Plan** switch in the view's toolbar (key `P`, and a command). It is on by itself
+after a pass of cameras only that has things to do, and off otherwise. With more than three tasks,
+the first three are marked until "Show all", which the panel and the view share. Pointing at a card,
+or reaching it with the keyboard, lifts its mark. A click on a card or a mark flies the view to the
+place from the side of the photographs that see it, and shows those photographs; a click on one
+opens it.
+
+**Phone.** The block [Before the next pass](#before-the-next-pass) shows the plan from above, from
+`map`, and opens `/phone/projects/{id}/plan` full screen: the same surface, marks and spots, turned
+with one finger. A card stands under it for one task (what to do, why as measured, the photograph
+with the place marked, or a side's two edge photographs), with numbers to pick a task and **Next**.
+The cards are there before the drawing, and a line says what is loading. A rough surface is under
+3 MB, so the page stays under 5 MB. Where up is not known there is no view from above, and the block
+keeps a button into the model. An older Studio serves no such page (`plan_page` is absent) and the
+app shows the cards alone; an older app ignores what is new.
+
+### Starting a pass from the phone
+
+Only while the Studio's "Phones may start and stop passes" is on; it sits on the Pair a phone page,
+above the paired phones, and is off until turned on
+([ADR-0036](../adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md)). The Studio says what is
+offered; the app draws it, in the Results block of a project's screen. The project's history says
+which paired phone started or stopped a pass. After a lost connection the app asks what became of the
+request until it knows, the screen is left, or 5 minutes have passed; then it says "Could not tell
+whether it started. Look again when the Studio is back."
+
+| When | Buttons |
+|---|---|
+| Photographs and no pass, or photographs added since the last | **Make a first look** (the cameras only; not with a phone's depth) and beside it **Full pass** (the project's workflow) |
+| A pass waits or runs | **Stop** |
+| A pass is done | Under "View results", "+ Dense mesh", "+ Splat", "+ Points" or "Make the splat again": the Studio's "+ product" entries, in their order and words |
+
+Every button asks once, in a line: what will run and on which node, and, where the pass is out of
+date, that all of it is made again. An offer that cannot be taken is greyed with the reason under
+it. After a lost connection the screen says so and asks the Studio until it knows whether the pass
+started; a second tap, or a screen read before another pass, starts nothing. The list of earlier
+passes, settings, the choice of nodes and the crop stay in the Studio.
 
 **Capturing.** The NEXT strip names one gap in the Studio's few words; a tap opens all of it. The
 gap stands in the room as a frame with its distance, with a ring on the floor to stand in; out of
@@ -291,13 +419,18 @@ At a site the question is whether the pass gave what the person came for.
   full screen with **Close**, the project's name and **Reload**. The screen stays awake. On low
   memory the results are unloaded and the screen says so.
 - **The view.** The model fills the screen. One finger orbits, two pan and pinch, **Fit** or a
-  double tap frames it. A splat is first seen from where a photograph was taken.
-- **The sheet.** The switch **Model · Points · Splat** holds what the pass has; a product still
-  being made or failed stays in it and says so. Under it: "139 of 155 photographs placed · size
-  unknown" and the pass's date, the first warning (out of date, a failed or skipped extra), and
-  **Light copy · load the full splat, 387 MB** for the product shown. A copy not made yet reads
+  double tap frames it. A model and its points are first seen from the side the photographs were
+  taken from, as in the Studio's views; a splat from where one photograph was taken.
+- **The sheet.** The switch holds what the pass has, under the Studio's names (**Mesh**, **Textured
+  mesh** or **Dense mesh**, **Points**, **Splat**); a product still being made or failed stays in it
+  and says so, a failed one by the step that failed. Under it: "139 of 155 photographs placed · size
+  unknown" and the pass's date, "Splat from an earlier pass" for a carried product, the first
+  warning (out of date, a failed or skipped extra), and **Light copy · load the full splat, 387 MB**
+  for the product shown, or "load the viewing copy of the dense mesh" where that is what loads. A copy not made yet reads
   **Preparing a light copy…**; one that cannot be made says why and offers the full file. A tap opens what the model is fit for,
   in the Report's words, and **Not placed: 16**, each photograph with its one sentence.
+- **A pass of cameras only** shows where the photographs were taken and the points they share, and
+  says that no mesh or splat was made.
 - **Without a full pass** the page says so, with the preview's count, and nothing else.
 
 ## Words that guide a capture
@@ -433,7 +566,7 @@ on a narrow window.
 | Permissions | Only on a Mac with the browser on the Studio's computer: the question of §surfaces/import |
 | Rendering | One segmented bar: "Join someone's server" (the invitation line), "Run your own" ("On this computer": two commands to copy; "On another machine": its address, then the install line; both end in address, pairing code and pin) and "Not now", which says what works without a server |
 | Render nodes | Once a server is linked. An owner sees its nodes, live, and "This computer", "Another machine" or "Later", with the install line to copy; a member is told the nodes are the owner's |
-| Phone | The pairing QR code and who has paired |
+| Phone | The pairing QR code, who has paired, and whether phones may start and stop passes |
 
 The summary lists each step as done, skipped or not yet, with the place that changes it.
 
@@ -485,6 +618,7 @@ The summary lists each step as done, skipped or not yet, with the place that cha
 | `/projects/{id}?pass=`, `/projects/{id}/report?pass=` | [An earlier pass](#the-passes-of-a-project), read-only |
 | `/projects/{id}/report`, `/jobs`, `/shares`, `/import`, `/library`, `/develop` | A project's other pages |
 | `/phone/projects/{id}` | A project's results for the phone app, without the Studio's bars |
+| `/phone/projects/{id}/plan` | The plan before the next pass for the phone app, without the Studio's bars |
 
 The app is a single-page build with a fallback page, because project ids are runtime data. The API
 sits beside it at `/api/v1` ([RC-TA](../adr/RC-TA.md#contracts)).
@@ -583,12 +717,31 @@ flowchart LR
 
 A UXS specifies one surface's static appearance: tokens, layout, component states and
 accessibility. Behaviour belongs to an RFC. The first is
-[UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) (Draft). The mock-ups are the visual
+[UXS-0001 Compare two passes](UXS-0001-compare-two-passes.md) (Draft); then
+[UXS-0002 The plan before the next pass](UXS-0002-the-plan-before-the-next-pass.md) (Draft). The mock-ups are the visual
 ground truth, so a first UXS carries "Verified against prototype" only once checked against the running
 Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.30, 2026-12-30.** The plan before the next pass is drawn in 3D, on the Live page behind a
+  Plan switch and on the phone as a picture from above that opens a page of its own (owner).
+- **v0.29, 2026-12-30.** With a finished pass, the phone's project screen and the Live page say
+  "Before the next pass": what to do, why, where, and what changed (owner). "+ Splat" and the other additions make only what they name and what the
+  pass holds, not every product the workflow has on (owner). A project's card keeps the picture of
+  its best result: a preview or a pass without a product does not take its place. The photograph a
+  splat is first seen from no longer changes as photographs arrive. The project's history names the
+  phone that started or stopped a pass, and the phone stops asking about a lost request after 5 minutes. An export leaves out the
+  viewing copies, which the Studio makes again.
+- **v0.28, 2026-12-30.** A project's screen on the phone can start a first look or a full pass, add a
+  product and stop a pass, behind a switch on the Pair a phone page (ADR-0036).
+- **v0.27, 2026-12-30.** The phone follows the Studio (owner). A card and a project's screen carry
+  the pass's outcome, and the app's 80% line goes. The screen says a running or failed pass, sizes
+  from GPS, and what to photograph next. The results page shows a cameras-only pass, opens from the
+  photographed side, and names each product and step as the Studio does. The Live view frames the whole of a pass with cameras of its own when it
+  arrives; a pass of cameras only is drawn with them and says what it holds; a large splat is drawn
+  from a viewing copy, with the dense mesh in view while it loads; a splat is first seen from a
+  photograph that sees much of the subject (owner).
 - **v0.26, 2026-12-30.** The Live view and Compare in 3D open from the side the photographs were
   taken from, and Fit returns there (owner). While photographs arrive the view makes room for them
   and does not turn.

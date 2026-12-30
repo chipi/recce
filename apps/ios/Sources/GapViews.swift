@@ -174,11 +174,28 @@ struct GapSection: View {
     }
 
     private func card(_ number: Int, _ g: GapItem) -> some View {
+        GapCard(projectID: projectID, number: number, gap: g, preview: preview, you: you)
+    }
+}
+
+/// One open gap with the photograph it was seen in and "Show me".
+struct GapCard: View {
+    let projectID: String
+    let number: Int
+    let gap: GapItem
+    let preview: PreviewData?
+    var you: Standing? = nil
+    /// False while nothing can start: "Show me" is then dimmed.
+    var canShow = true
+    @EnvironmentObject var app: AppState
+
+    var body: some View {
+        let g = gap
         let away = you.flatMap { here in
             g.studioCentre.map { hypot($0.x - here.at.x, $0.y - here.at.y) }
         }
         let camera = preview.flatMap { GapGeometry.camera(for: g, among: $0.cameras) }
-        return GapCardText(number: number, gap: g, away: away) {
+        GapCardText(number: number, gap: g, away: away) {
             if let camera, let centre = g.studioCentre {
                 GapPicture(projectID: projectID, camera: camera, centre: centre, radius: Double(g.radius),
                            outline: g.outline, closes: g.outlineCloses)
@@ -193,8 +210,40 @@ struct GapSection: View {
                 Button { Task { await app.startCapture(guided: true, gap: g.id) } } label: {
                     Label("Show me", systemImage: "scope").font(.footnote.weight(.semibold)).frame(minHeight: 44)
                 }
+                .disabled(!canShow)
             }
         }
+    }
+}
+
+/// The project screen's "Next capture": the first few things to photograph, and where that comes from.
+struct NextCapture: Equatable {
+    static let few = 2
+
+    let advice: [Advice.Item]
+    let gaps: [GapItem]
+    /// Everything there is to show, shown or not.
+    let total: Int
+    let cut: Bool
+    let source: String
+
+    /// Nil when there is nothing to say.
+    init?(advice: Advice?, gaps: [GapItem], hasPass: Bool, lastAdded: Date?, all: Bool,
+          timeZone: TimeZone = .current) {
+        let items = advice?.items ?? []
+        guard !items.isEmpty || !gaps.isEmpty else { return nil }
+        self.advice = all ? items : Array(items.prefix(Self.few))
+        self.gaps = all ? gaps : Array(gaps.prefix(Self.few))
+        total = items.count + gaps.count
+        cut = items.count > Self.few || gaps.count > Self.few
+        // As the Studio's Live page: the advice and the gaps are the preview's, also beside a full pass.
+        var from = hasPass ? "From the preview, not the full pass" : "From the preview"
+        if gaps.isEmpty, advice?.photos == 0 {
+            from = "From the full pass"
+        } else if let lastAdded {
+            from += " · photographs last added " + ProjectBlocks.words(lastAdded, "d MMM HH:mm", timeZone)
+        }
+        source = from
     }
 }
 

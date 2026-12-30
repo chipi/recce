@@ -27,7 +27,7 @@ log = logging.getLogger("recon.service")
 _REFUSED = "no such full pass of this project"
 # The view of a pass's model, as the Studio took it: beside the datasheet, not under `products`, so
 # that nothing that reads products finds it.
-PICTURE = "picture.jpg"
+PICTURE = placement.CARD_VIEW
 PICTURE_MAX = 2 << 20
 # The products a pass from before `product_states` says it made, by the datasheet's kinds.
 _STEP_OF_KIND = {
@@ -76,7 +76,7 @@ def _newest_product(folder: Path) -> int:
             for entry in entries:
                 # A viewing copy made later is not a new product.
                 made = entry.name.endswith((".glb", ".ply")) and entry.is_file()
-                if made and entry.name != products.MESH_VIEW_FILE:
+                if made and entry.name not in (products.MESH_VIEW_FILE, products.SPLAT_VIEW_FILE):
                     newest = max(newest, entry.stat().st_mtime_ns)
     except OSError:
         pass

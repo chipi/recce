@@ -20,6 +20,8 @@ uncompressed tar,
 the rule for photographs on few points did), and
 `sfm_cameras` (JSON): the model's cameras by run and photograph and at most 20,000 of its
 points, in the frame the dense products are made in (recon.sfm.model_cameras states the axes).
+Output `rough_ply`, where the points are enough for one: the rough surface in that frame with its
+evidence (recon.rough); the solve never fails for want of it.
 
 From photographs alone, the node may keep the matching database and a later solve start from it
 (recon.sfm_matching); `matching.database` in the stats says `reused` or `made`.
@@ -40,6 +42,7 @@ from recon import (
     limits,
     pass_outcome,
     photo_reason,
+    rough,
     sfm,
     sfm_diagnosis,
     sfm_matching,
@@ -283,6 +286,15 @@ def _compare_preview(result: dict, preview: dict | None, registered: int) -> Non
     result["warning"] = f"{before.rstrip('.')}. {said}" if before else said
 
 
+def _rough(model: Path, workdir: Path, result: dict) -> dict[str, Path]:
+    """The `rough_ply` output, where one was made, noted in the stats."""
+    surface = workdir / "rough.ply"
+    if not (said := rough.make(model, surface)):
+        return {}
+    result["rough"] = said
+    return {"rough_ply": surface}
+
+
 def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     features = int(params.get("features", 8000))
     document = dict(_load(inputs, "preview"))
@@ -381,11 +393,12 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     tar = workdir / "sfm.tar"
     with tarfile.open(tar, "w") as t:
         t.add(undistorted, arcname="undistorted")
-    out = workdir / "sfm.json"
-    out.write_text(json.dumps(result))
     cameras = workdir / "cameras.json"
     cameras.write_text(json.dumps(_cameras_document(undistorted / "sparse", names)))
-    return {"sfm_tar": tar, "sfm_stats": out, "sfm_cameras": cameras}
+    made = _rough(undistorted / "sparse", workdir, result)
+    out = workdir / "sfm.json"
+    out.write_text(json.dumps(result))
+    return {"sfm_tar": tar, "sfm_stats": out, "sfm_cameras": cameras} | made
 
 
 def unpack(tar: Path, into: Path) -> Path:

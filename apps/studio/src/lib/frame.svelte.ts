@@ -115,6 +115,7 @@ export function sceneTheme(): SceneTheme {
     pinStroke: cssVar('--pin-stroke'),
     pinText: cssVar('--pin-text'),
     runs: RUN_TOKENS.map(cssVar),
-    gap: (kind) => gaps[kind] ?? other
+    gap: (kind) => gaps[kind] ?? other,
+    plan: { weak: cssVar('--plan-weak'), stand: cssVar('--plan-stand'), photo: cssVar('--plan-photo'), seen: cssVar('--plan-seen') }
   };
 }

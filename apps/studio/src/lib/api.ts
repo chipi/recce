@@ -4,6 +4,7 @@
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
 import type { Findings } from './findings.ts';
+import type { NextPassAnswer } from './nextPass.ts';
 import type { PassRow } from './passes.ts';
 import type { Alignment } from './compare.ts';
 import { readBytes, type Progress } from './products.ts';
@@ -105,7 +106,8 @@ export type ServerNodes = {
 };
 export type NodesView = { servers: ServerNodes[]; studio_build?: string | null };
 /** What is set for the Studio as a whole, kept in its home and not in a browser. */
-export type StudioSettings = { rented_nodes: boolean };
+/** `phones_run_passes` is absent from an older Studio. */
+export type StudioSettings = { rented_nodes: boolean; phones_run_passes?: boolean };
 export type SetupStepId = 'catalog' | 'permissions' | 'rendering' | 'nodes' | 'phone';
 export type SetupStep = { id: SetupStepId; state: 'todo' | 'done' | 'skipped' | 'not_applicable'; detail: string };
 /** The setup after the first start; `role` is null while no server is linked. */
@@ -851,8 +853,9 @@ export const api = {
       throw e;
     }
   },
-  setThumbnail: (id: string, jpeg: Blob, pinned = false) =>
-    fetch(`${API_BASE}/projects/${id}/thumbnail${pinned ? '?pinned=true' : ''}`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
+  /** `of` 'preview': the view shows no product, and the Studio keeps a picture that does. */
+  setThumbnail: (id: string, jpeg: Blob, pinned = false, of?: 'preview') =>
+    fetch(`${API_BASE}/projects/${id}/thumbnail${pinned ? '?pinned=true' : of ? `?of=${of}` : ''}`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
   clearThumbnail: (id: string) => request<{ thumbnail: null }>(`/projects/${id}/thumbnail`, { method: 'DELETE' }),
   /** The project's picture as an object URL (the bearer header rules out a plain img src). */
   async thumbnailUrl(id: string, signal?: AbortSignal): Promise<string | null> {
@@ -964,7 +967,7 @@ export const api = {
   removeMember: (id: string, member: string, name: string) =>
     request<Deleted>(`/servers/${enc(id)}/members/${enc(member)}?confirm=${enc(name)}`, { method: 'DELETE' }),
   studioSettings: () => request<StudioSettings>('/studio-settings'),
-  setStudioSettings: (settings: StudioSettings) => request<StudioSettings>('/studio-settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  setStudioSettings: (settings: Partial<StudioSettings>) => request<StudioSettings>('/studio-settings', { method: 'PUT', body: JSON.stringify(settings) }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
   nodeAction: (server: string, id: string, action: 'pause' | 'resume') =>
     request<unknown>(`/nodes/${enc(id)}/${action}?server=${enc(server)}`, { method: 'POST' }),
@@ -976,6 +979,7 @@ export const api = {
     ),
   advice: (id: string, kind?: CaptureKind, signal?: AbortSignal) =>
     request<Advice>(`/projects/${id}/advice${kind ? `?kind=${kind}` : ''}`, { signal }),
+  nextPass: (id: string, signal?: AbortSignal, map = false) => request<NextPassAnswer>(`/projects/${id}/next-pass${map ? '?map=true' : ''}`, { signal }),
   findings: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Findings>(`/projects/${id}/findings${ofPass(pass)}`, { signal }),
   /** The products and node targets come from the project's workflow unless `products` is given. */
   fullPass: (id: string, products?: string[]) =>

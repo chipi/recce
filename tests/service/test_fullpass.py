@@ -65,6 +65,7 @@ class FakeServer:
         self.sheet: dict | None = None  # None: DATASHEET
         # What sfm/colmap brought home, made from the job's body; None: no such output.
         self.cameras: Callable[[dict], bytes] | None = None
+        self.rough: bytes | None = None
 
     def client(self, server: str, token: str) -> httpx.Client:
         return httpx.Client(
@@ -98,6 +99,7 @@ class FakeServer:
         made = {
             "mesh_textured": self.textured,
             "sfm_cameras": None if self.cameras is None else self.cameras(self.jobs[0]),
+            "rough_ply": self.rough,
         }
         out = {name: sha(data) for name, data in made.items() if data is not None}
         self.blobs |= {sha(data): data for data in made.values() if data is not None}
@@ -764,3 +766,21 @@ def test_a_stored_pass_records_the_jobs_and_the_server_that_made_it(fclient, fil
     path.write_text(json.dumps(made))
     got = fclient.get(f"{API}/projects/{filled}/datasheet")
     assert got.status_code == 200 and "job" not in got.json()
+
+
+@pytest.mark.parametrize("named", ["its own", "another's", None])
+def test_a_rough_surface_is_kept_when_it_is_the_one_the_datasheet_names(
+    tmp_path, fclient, filled, fake, named
+):
+    """It is no product: a pass without one, or with one that is not the one named, stands."""
+    surface = b"a rough surface"
+    fake.rough = surface
+    listed = {"its own": sha(surface), "another's": sha(b"another"), None: None}[named]
+    fake.sheet = DATASHEET | ({"rough": {"file": "rough.ply", "sha256": listed}} if listed else {})
+    job = wait_for(fclient, filled, start(fclient, filled))
+    assert job["state"] == "done", job
+    kept = list(tmp_path.rglob("products/rough.ply"))
+    if named == "another's":
+        assert kept == []
+    else:
+        assert [p.read_bytes() for p in kept] == [surface]

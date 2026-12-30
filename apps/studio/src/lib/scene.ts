@@ -3,7 +3,7 @@
 // Every setter is idempotent: the caller pushes the whole current value and the scene works out
 // what changed. Whatever the scene removes it disposes.
 import * as THREE from 'three';
-import { fitDistance, trimmedBox, viewDirection, FROM, type Shot } from './sceneFit.ts';
+import { cameraSize, fitDistance, trimmedBox, viewDirection, FROM, type Shot } from './sceneFit.ts';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -13,9 +13,14 @@ import { camKey, gridShown, isConfirmed } from './model.ts';
 import { textureCorners } from './pass.ts';
 import { clipNear, isClick, pickSurface, type Pick, type Point2 } from './measure.ts';
 import { prepare } from './raycast.ts';
+import { PlanLayer, type PlanColours, type WeakRule } from './planLayer.ts';
+import { openingDirection, type PlanDrawing } from './plan.ts';
+import type { V3 } from './nextPass.ts';
 
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const FOV = 50;
+/** A camera's drawn depth per unit of `scale`. */
+const FRUSTUM = 0.4;
 
 /** Colours from the theme's tokens; three.js cannot read CSS variables. */
 export interface SceneTheme {
@@ -29,6 +34,7 @@ export interface SceneTheme {
   pinText: string;
   runs: string[];
   gap: (kind: string) => string;
+  plan?: PlanColours;
 }
 
 export interface Layers {
@@ -155,6 +161,8 @@ export class StudioScene {
   private frustumTextures = new Map<string, THREE.Texture>();
   private frustumSig = '';
   private gapGroup = new THREE.Group();
+  private planLayer = new PlanLayer();
+  private flying: { from: THREE.Vector3; to: THREE.Vector3; aim: THREE.Vector3; at: THREE.Vector3; start: number } | null = null;
   private grid: THREE.GridHelper;
   private floorKnown = false;
   private surface: THREE.Object3D | null = null;
@@ -173,6 +181,7 @@ export class StudioScene {
   private fitted = false;
   private surfaceFramed = false;
   private scale = 0.25;
+  private isBare = false;
   private latest: string | null = null;
   private picked: string | null = null;
   private cursorKey: string | null = null;
@@ -227,7 +236,7 @@ export class StudioScene {
     this.grid.visible = false; // until a floor is set
     this.scene.add(this.grid);
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.0));
-    this.scene.add(this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup, this.frustumGroup);
+    this.scene.add(this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup, this.frustumGroup, this.planLayer.group);
 
     const geo = new THREE.BufferGeometry();
     this.posAttr = new THREE.BufferAttribute(new Float32Array(0), 3);
@@ -272,6 +281,7 @@ export class StudioScene {
       this.raf = requestAnimationFrame(loop);
       if (this.paused) return;
       if (this.pathsDirty) this.redrawPaths();
+      this.fly();
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
       if (this.onFrame) {
@@ -291,8 +301,18 @@ export class StudioScene {
     // Exploring a model: the wheel zooms toward what is under the pointer, not the orbit centre.
     controls.zoomToCursor = true;
     controls.addEventListener('change', () => this.onViewChange?.());
-    controls.addEventListener('start', () => (this.moved = true));
+    controls.addEventListener('start', () => {
+      this.moved = true;
+      this.flying = null;
+    });
     return controls;
+  }
+
+  /** Cameras and points are all there is to see: the cameras are drawn to be read in the whole. */
+  set bare(on: boolean) {
+    if (on === this.isBare) return;
+    this.isBare = on;
+    this.sizeTo();
   }
 
   private setUp(up: THREE.Vector3) {
@@ -388,6 +408,7 @@ export class StudioScene {
     colour.needsUpdate = true;
     for (const m of this.markers.values()) this.styleMarker(m);
     this.pathsDirty = true;
+    if (t.plan) this.planLayer.setColours(t.plan);
     this.restyle();
   }
 
@@ -467,6 +488,107 @@ export class StudioScene {
     this.showGrid();
     if (l.frusta) this.redrawFrusta();
     this.applyCursor();
+    this.applyPlan();
+  }
+
+  // The plan before the next pass
+
+  /** While the plan is open the view holds it alone: the rough surface in place of any product,
+      and none of the coverage's or the cameras' drawings. */
+  private applyPlan() {
+    const on = this.planLayer.on;
+    if (this.splat) this.splat.object.visible = !this.covered;
+    if (this.covered) {
+      this.points.visible = false;
+      if (this.surface) this.surface.visible = false;
+      if (this.mesh) this.mesh.visible = false;
+    }
+    if (on) for (const g of [this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup, this.frustumGroup]) g.visible = false;
+  }
+
+  /** The rough surface lies where a product would. */
+  private get covered() {
+    return this.planLayer.on && !!this.planLayer.rough;
+  }
+
+  setPlan(drawing: PlanDrawing | null) {
+    this.planLayer.show(drawing);
+    this.setLayers(this.layers);
+  }
+
+  setRough(buf: ArrayBuffer | null, rule: WeakRule | null) {
+    this.planLayer.setRough(buf, rule);
+    this.setLayers(this.layers);
+  }
+
+  /** Where a point of the model is drawn, in the view's pixels; null when behind the camera. */
+  projectPoint(at: V3): { x: number; y: number } | null {
+    this.camera.updateMatrixWorld();
+    const p = new THREE.Vector3(...at).applyMatrix4(this.camera.matrixWorldInverse);
+    if (p.z > -this.camera.near) return null;
+    p.applyMatrix4(this.camera.projectionMatrix);
+    const { clientWidth: w, clientHeight: h } = this.renderer.domElement;
+    return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h };
+  }
+
+  /** The direction the view looks from, away from what it turns around. */
+  viewingFrom(): V3 {
+    return this.camera.position.clone().sub(this.controls.target).normalize().toArray() as V3;
+  }
+
+  flyTo(target: V3, position: V3, animate = true) {
+    this.level();
+    const aim = new THREE.Vector3(...target);
+    const to = new THREE.Vector3(...position);
+    const d = to.distanceTo(aim);
+    this.camera.near = d / 200;
+    this.camera.far = d * 500;
+    this.camera.updateProjectionMatrix();
+    this.flying = { from: this.camera.position.clone(), to, aim: this.controls.target.clone(), at: aim, start: animate ? performance.now() : -Infinity };
+    this.fitted = true;
+    this.moved = true;
+  }
+
+  private fly() {
+    const f = this.flying;
+    if (!f) return;
+    const t = Math.min(1, (performance.now() - f.start) / 600);
+    const eased = t * t * (3 - 2 * t);
+    this.camera.position.lerpVectors(f.from, f.to, eased);
+    this.controls.target.lerpVectors(f.aim, f.at, eased);
+    if (t === 1) {
+      this.flying = null;
+      this.onViewChange?.();
+    }
+  }
+
+  /** Frames the plan from the photographs' side, well above: with the rough surface where there is
+      one. Round a subject the photographs' ring alone: the room behind would make it a speck. */
+  framePlan(photos: V3[], also: V3[], upKnown: boolean, round = false) {
+    const box = this.planLayer.rough && !round ? modelBox(this.planLayer.rough) : null;
+    const all = box?.clone() ?? new THREE.Box3();
+    for (const p of [...photos, ...also]) all.expandByPoint(new THREE.Vector3(...p));
+    if (all.isEmpty()) return;
+    this.level();
+    const centre = all.getCenter(new THREE.Vector3());
+    const from = new THREE.Vector3(...openingDirection(photos, (box ?? all).getCenter(new THREE.Vector3()).toArray() as V3, upKnown));
+    const d = Math.max(
+      0.3,
+      fitDistance(
+        { min: all.min.toArray() as V3, max: all.max.toArray() as V3 },
+        from.toArray() as V3,
+        this.camera.up.toArray() as V3,
+        (this.camera.fov * Math.PI) / 180,
+        this.camera.aspect
+      )
+    );
+    this.controls.target.copy(centre);
+    this.camera.position.copy(centre).addScaledVector(from, d);
+    this.camera.near = d / 500;
+    this.camera.far = d * 100;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+    this.fitted = true;
   }
 
   // Cameras
@@ -523,7 +645,7 @@ export class StudioScene {
     if (sig === this.frustumSig) return;
     this.frustumSig = sig;
     clearGroup(this.frustumGroup, new Set(this.frustumTextures.values()));
-    const depth = this.scale * 0.4;
+    const depth = this.scale * FRUSTUM;
     // Thumbnails come a few at a time; the cameras nearest the view's centre get theirs first.
     const target = this.controls.target;
     const order = [...this.markers].sort(
@@ -723,7 +845,7 @@ export class StudioScene {
   private applyCursor() {
     for (const [k, m] of this.markers) m.mesh.visible = this.visibleKeys === null || this.visibleKeys.has(k);
     // The whole walk would give away what the cursor has not reached yet.
-    this.pathGroup.visible = this.layers.cameras && this.visibleKeys === null;
+    this.pathGroup.visible = this.layers.cameras && this.visibleKeys === null && !this.planLayer.on;
   }
 
   private pickAt(x: number, y: number) {
@@ -747,15 +869,25 @@ export class StudioScene {
   private sizeTo() {
     const b = new THREE.Box3();
     for (const m of this.markers.values()) b.expandByPoint(m.mesh.position);
-    let diag = b.isEmpty() ? 0 : b.getSize(new THREE.Vector3()).length() * 2;
-    if (this.surface) diag = Math.max(diag, new THREE.Box3().setFromObject(this.surface).getSize(new THREE.Vector3()).length());
-    if (!(diag > 0)) return;
-    const scale = Math.min(0.5, Math.max(0.08, diag * 0.04));
+    let scale: number;
+    if (this.isBare) {
+      // A pass of photographs is in units of its own, often far larger than a room.
+      const whole = this.cloudBox()?.union(b) ?? b;
+      const diag = whole.isEmpty() ? 0 : whole.getSize(new THREE.Vector3()).length();
+      if (!(diag > 0)) return;
+      scale = cameraSize([...this.markers.values()].map((m) => m.mesh.position.toArray() as [number, number, number]), diag) / FRUSTUM;
+    } else {
+      let diag = b.isEmpty() ? 0 : b.getSize(new THREE.Vector3()).length() * 2;
+      if (this.surface) diag = Math.max(diag, new THREE.Box3().setFromObject(this.surface).getSize(new THREE.Vector3()).length());
+      if (!(diag > 0)) return;
+      scale = Math.min(0.5, Math.max(0.08, diag * 0.04));
+    }
     // Only a real change redraws: the walk grows a little with every photograph.
     if (Math.abs(scale - this.scale) / this.scale < 0.1) return;
     this.scale = scale;
     for (const m of this.markers.values()) this.styleMarker(m);
     this.restyle();
+    if (this.layers.frusta) this.redrawFrusta();
   }
 
   setFloor(z: number | null | undefined) {
@@ -849,6 +981,8 @@ export class StudioScene {
 
   /** The surface a point can be picked on: the mesh shown, or the loaded one under a splat. */
   private get pickable(): THREE.Object3D | null {
+    // Nothing is measured on a surface this rough.
+    if (this.covered) return null;
     if (this.splat) return this.mesh;
     return this.layers.surface ? (this.mesh ?? this.surface) : null;
   }
@@ -902,7 +1036,7 @@ export class StudioScene {
 
   /** Turn around the model's point under the pointer from now on. */
   orbitAround(clientX: number, clientY: number) {
-    const root = this.mesh ?? this.surface;
+    const root = this.covered ? this.planLayer.rough : (this.mesh ?? this.surface);
     if (!root) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
@@ -1069,6 +1203,7 @@ export class StudioScene {
     }
     if (this.mesh) this.mesh.visible = this.layers.surface;
     this.showGrid();
+    this.applyPlan();
     if (!buf) return;
     const GS = await import('@mkkellogg/gaussian-splats-3d');
     const url = URL.createObjectURL(new Blob([buf]));
@@ -1089,6 +1224,7 @@ export class StudioScene {
       }
     };
     this.showGrid();
+    this.applyPlan();
   }
 
   /** Shows the dense point cloud (.ply bytes, z up) in place of the mesh. */
@@ -1105,6 +1241,7 @@ export class StudioScene {
       }
     };
     this.showGrid();
+    this.applyPlan();
   }
 
   /** Replaces the mesh shown (another product of the same pass). */
@@ -1137,6 +1274,8 @@ export class StudioScene {
   }
 
   dispose() {
+    this.scene.remove(this.planLayer.group);
+    this.planLayer.dispose();
     this.splat?.remove();
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();

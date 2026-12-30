@@ -85,10 +85,12 @@ nav:
       - prd/index.md
       - RC-PA Product reference: prd/RC-PA.md
       - PRD-0001 Large sets: prd/PRD-0001-large-sets.md
+      - PRD-0002 The phone in the field: prd/PRD-0002-the-phone-in-the-field.md
   - UX:
       - uxs/index.md
       - RC-IA Information architecture: uxs/RC-IA.md
       - UXS-0001 Compare two passes: uxs/UXS-0001-compare-two-passes.md
+      - UXS-0002 The plan before the next pass: uxs/UXS-0002-the-plan-before-the-next-pass.md
   - Technical reference and decisions:
       - RC-TA Technical architecture: adr/RC-TA.md
       - ADR-0001 Preview poses from the device: adr/ADR-0001-preview-poses-from-the-device.md
@@ -126,6 +128,9 @@ nav:
       - ADR-0033 A pass may make only cameras: adr/ADR-0033-a-pass-may-make-only-cameras.md
       - ADR-0034 Two passes are brought into one frame by their cameras: adr/ADR-0034-two-passes-share-a-frame-by-their-cameras.md
       - ADR-0035 Each phase of the camera solve has its own threads: adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md
+      - ADR-0036 A paired phone may start and stop passes: adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md
+      - ADR-0037 A pass brings a rough surface with its evidence: adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md
+      - ADR-0038 A side never photographed is told from the cameras: adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
