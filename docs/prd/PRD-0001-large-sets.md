@@ -48,7 +48,7 @@ without depth.
 | What a pass makes | Photographs without depth get a dense mesh by default. They can ask for a splat, or for no product | `_products` in `src/recon/server/app.py` |
 | Matching pairs | Every pair while the estimate fits 30 minutes, and never above 200,000 pairs. At 8,000 features that is up to about 330 photographs | `src/recon/sfm_pairs.py` |
 | Above that | Each photograph is matched with its neighbours in capture order and with the 40 that look most like it | `src/recon/sfm_pairs.py` |
-| Memory of the camera solve | Its largest phase. Placing the cameras grows with the set: 1.4 GB plus 0.01 GB a photograph. Extraction and guided matching take as many threads as fit. Only 85% of the node's memory counts | `sfm_gb` in `src/recon/stages/memory.py`, [ADR-0035](../adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md) |
+| Memory of the camera solve | Its largest phase. Placing the cameras grows with the set: 1.1 GB plus 0.0075 GB a photograph. Extraction and guided matching take as many threads as fit. Only 85% of the node's memory counts | `sfm_gb` in `src/recon/stages/memory.py`, [ADR-0035](../adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md) |
 | A set no node can hold | The job is refused before it starts, with the GB needed and the largest node's GB | `too_large` in `src/recon/service/products.py` |
 | Dense mesh or splat does not fit | It is left out with a sentence, when the pass still has a mesh without it | `leave_out`, same file |
 | A product fails | The pass keeps what succeeded. A failed camera solve fails the job | [ADR-0022](../adr/ADR-0022-a-pass-delivers-what-succeeded.md) |

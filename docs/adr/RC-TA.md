@@ -2464,7 +2464,7 @@ raises `NotThisNodeError`, which it reports as `retryable` and `not_this_node`.
 | `mesh/tsdf` | 1.0 + 0.004 per photograph |
 | `datasheet/full` | 0.5 |
 | `mesh/textured` | 1.0 + 0.01 per photograph, scaled by area above 1600 px |
-| `sfm/colmap` | The largest of its phases, each / 0.85: extraction on one thread, 0.3 + pixels x 320 / 10^9; mapping, 1.4 + 0.01 per photograph; with `guided` `required`, matching on one thread, 0.8 + the largest pair's scores ([ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md)) |
+| `sfm/colmap` | The largest of its phases, each / 0.85: extraction on one thread, 0.3 + pixels x 320 / 10^9; mapping, 1.1 + 0.0075 per photograph (measured 2026-12-30 on 38 to 1,294 photographs); with `guided` `required`, matching on one thread, 0.8 + the largest pair's scores ([ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md)) |
 | `mesh/openmvs` | The largest of 4.0 and the steps' needs, / 0.85; [below](#the-dense-meshs-memory) |
 | `splat/brush` | 4.0 + 0.02 per photograph, scaled by the trained area above 1280 px |
 
