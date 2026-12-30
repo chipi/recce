@@ -133,7 +133,8 @@ What the scene (§surfaces/live) shows follows what the project has.
   Plain, apart from the Layers list's "Matched points", the sparse set. A splat or a point cloud the
   pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
   on which node, the entry shows the job's progress and leads to Jobs, and where no node can make it
-  the entry is off and a note says why.
+  the entry is off and a note says why. It makes what it names and again what the pass holds, not
+  the workflow's other products.
 - A large dense mesh is drawn from its viewing copy. **Viewing copy · Full detail (461 MB)** says
   which is on screen and loads the other; choosing another product starts with its copy again. A
   mesh without a copy has no such control. For an earlier pass stored without one, the view says
@@ -629,6 +630,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.29, 2026-12-30.** "+ Splat" and the other additions make only what they name and what the
+  pass holds, not every product the workflow has on (owner).
 - **v0.28, 2026-12-30.** A project's screen on the phone can start a first look or a full pass, add a
   product and stop a pass, behind a switch on the Pair a phone page (ADR-0036).
 - **v0.27, 2026-12-30.** The phone follows the Studio (owner). A card and a project's screen carry

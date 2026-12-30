@@ -1186,12 +1186,15 @@ phone's copies and `GET /projects/{id}/files/` read `products/` or names listed 
 them carries it. It counts in the pass's `bytes`, and a project's backup archive holds it with the
 rest of the folder.
 
-**Adding to a pass.** `add` runs the project's workflow with those steps switched on for one job.
+**Adding to a pass.** `add` runs the project's workflow for one job with its product steps
+switched off (the fused mesh and its texture stay as the workflow has them when the photographs have
+depth), then with the named steps and those the last pass holds switched on: the workflow's other
+products are not made.
 Where the last pass's photographs, settings and stage versions still hold, the job says
 `keep_cameras` and stands on that pass's camera solve. A pass of
 [cameras only](ADR-0033-a-pass-may-make-only-cameras.md) is added to in the same way.
-What the last pass holds is asked for again where a node offers it, and linked over from the last
-pass otherwise, when both solved the same cameras; when they differ, the datasheet says the old
+What the last pass holds is asked for again, and where the server's nodes are listed and none can
+make it, linked over from the last pass, when both solved the same cameras; when they differ, the datasheet says the old
 products are not kept. **An added product that is not made** (it failed, or was left out) leaves the
 pass as it was: nothing is stored and the Studio's job fails with "The splat was not made: ... The
 pass is as it was." A pass that is not an addition carries nothing over. The job is sent the last pass's snapshot (`snapshot.json` beside its
@@ -2910,3 +2913,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** A paired phone may start, add to and stop a pass, off until the owner turns it on
   (ADR-0036): three `POST /projects/{id}/phone/...` routes, `offers` on `GET /projects/{id}/phone`,
   and `phones_run_passes` in the Studio's settings, whose `PUT` now takes either setting alone.
+- **2026-12-30.** `add` on the full pass route makes the named product and what the pass holds, not
+  the workflow's other products, from the Studio as from a phone.

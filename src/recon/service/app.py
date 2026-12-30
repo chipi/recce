@@ -4209,8 +4209,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         off: tuple[str, ...] = (),
         recorded: str | None = None,
     ) -> dict:
-        """`off`: product steps of the project's workflow this job goes without. `recorded`:
-        the shipped workflow the job is of, where that is not the project's."""
+        """`off`: product steps of the project's workflow this job goes without; an addition
+        sets its own. `recorded`: the shipped workflow the job is of, where that is not the
+        project's."""
         project = project_of(project_id)
         if project.photo_count() == 0:
             raise HTTPException(409, "the project has no photographs")
@@ -4223,6 +4224,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         _refuse_forgotten(project)
         ref = dict(project.workflow)
         add = _added(body)
+        # An addition makes what was named and what the pass holds, not all the workflow has on.
+        has_depth = any(p["depth_file"] for p in project.photos())
+        off = phone_passes.base_off(has_depth) if add else off
         products, params, _ = _from_workflow(workflows, ref, project=project, off=off)
         link, gone = server_of(ref)
         check_answers(link)
@@ -4291,12 +4295,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             raise HTTPException(409, why)
 
     def _adding(
-        project: Project, ref: dict, add: list[str], link: dict, off: tuple[str, ...] = ()
+        project: Project, ref: dict, add: list[str], link: dict, off: tuple[str, ...]
     ) -> dict:
         """What a job that adds products to the last pass runs with; 409 when what was asked
         for cannot be made."""
         # With steps switched off, what the pass holds is switched on again: it is compared too.
-        held_on = products_mod.held_steps(products_mod.latest_sheet(project)[1]) if off else []
+        held_on = products_mod.held_steps(products_mod.latest_sheet(project)[1])
         _, params, resolved = _from_workflow(workflows, ref, [*add, *held_on], project, off)
         if "fused" in add and not any(p["depth_file"] for p in project.photos()):
             raise HTTPException(409, "The fused mesh needs depth; these photographs have none")
@@ -4305,12 +4309,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if view is not None and (why := products_mod.refusal(add, resolved, view, **of)):
             raise HTTPException(409, why)
         previous, sheet = products_mod.latest_sheet(project)
-        # What the pass holds is asked for again (a cache hit) where a node is there to be
-        # named; the rest is carried over as it is stored.
+        # What the pass holds is asked for again (a cache hit), except where the server's nodes
+        # are listed and none can make it: that is carried over as it is stored.
         held = [
             s
             for s in products_mod.held_steps(sheet)
-            if view and not products_mod.refusal([s], resolved, view, **of)
+            if view is None or not products_mod.refusal([s], resolved, view, **of)
         ]
         steps = [*add, *held]
         if previous is None:
@@ -4327,11 +4331,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         }
 
     def phone_start(project_id: str, what: str | None = None, add: str | None = None) -> dict:
-        project = project_of(project_id)
-        has_depth = any(p["depth_file"] for p in project.photos())
         if add:
-            off = phone_passes.base_off(has_depth)
-            return start_full_pass(project_id, FullPassBody(add=[add]), off=off)
+            return start_full_pass(project_id, FullPassBody(add=[add]))
         if what == phone_passes.FIRST_LOOK:
             return start_full_pass(
                 project_id,
