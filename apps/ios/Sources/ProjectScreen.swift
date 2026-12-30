@@ -39,6 +39,7 @@ struct ProjectScreen: View {
             await follow()
         }
         .onAppear { if let project { app.choose(project) } }
+        .onDisappear { passes.cancel() }
         .sheet(isPresented: $settings) { SettingsView().environmentObject(app) }
         .sheet(item: $adding, onDismiss: { Task { await app.refreshProject() } }) {
             AddPhotosView(purpose: $0).environmentObject(app).environmentObject(sends)
@@ -91,8 +92,8 @@ struct ProjectScreen: View {
         ResultsBlock(blocks: blocks, sending: passes.sending, said: passes.message,
                      reachable: app.unreachable == nil, view: { results = project }) { wanted in
             guard let client = app.client else { return }
-            Task {
-                if let read = await passes.send(wanted, projectID: project.id, to: client) { phone = read }
+            passes.begin(wanted, projectID: project.id, to: client) { read in
+                if let read { phone = read }
                 asked += 1
             }
         }
