@@ -7,7 +7,12 @@ names, no paths on this machine and no words from a node or a file."""
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import logging
+import threading
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 
@@ -34,6 +39,15 @@ _SIZE = {"size-unknown": "unknown", "size-not-checked": "not checked"}
 _NO_VIEWS = "how many photographs see each part"
 _UNREAD = {"findings": [], "not_assessed": []}
 _SURFACE = Path("products") / "rough.ply"
+# What decides which parts of a surface are places (recon.rough).
+_LIMITS = (
+    "FEW_VIEWS NARROW_DEG BEHIND PLACE_RADIUS PLACE_SHARE ONE_SIDE_SHARE WEAK_OF_BALL"
+    " MAX_PLACES MARGIN"
+).split()
+# Surfaces whose places are kept: the two passes of the projects somebody is looking at.
+MOST_KEPT = 16
+_places: OrderedDict[tuple, list[dict] | None] = OrderedDict()
+_lock = threading.Lock()
 
 
 def _points(finding: dict) -> list[list[float]]:
@@ -73,21 +87,41 @@ def _solved(project: Project, folder: Path, sheet: dict) -> tuple[list[dict], li
 
 def _rough_places(folder: Path, cameras: list[dict]) -> list[dict] | None:
     """The places of the pass's rough surface, each photograph named; None where the pass kept no
-    surface that can be read, or no cameras to hold it against."""
+    surface that can be read, or no cameras to hold it against.
+
+    A phone and a Studio ask every few seconds, so what was worked out is kept by what was read:
+    the surface's file and its time, the cameras and the limits."""
     if not cameras:
         return None
+    path = folder / _SURFACE
     try:
-        surface = rough.read(folder / _SURFACE)
+        was = path.stat()
+        limits = tuple(getattr(rough, name) for name in _LIMITS)
+        read = hashlib.sha256(json.dumps(cameras, sort_keys=True).encode()).digest()
+        key = (str(path), was.st_dev, was.st_ino, was.st_size, was.st_mtime_ns, read, limits)
+        with _lock:
+            if key in _places:
+                _places.move_to_end(key)
+                return copy.deepcopy(_places[key])
+        surface = rough.read(path)
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
+    except OSError:
         log.warning("%s: its rough surface is not used", folder.name, exc_info=True)
         return None
-    found = rough.places(surface, cameras)
-    for place in found:
-        if (index := place["photo"]) is not None:
-            place["photo"] = cameras[index]["run_id"], cameras[index]["photo_id"]
-    return found
+    except ValueError:
+        log.warning("%s: its rough surface is not used", folder.name, exc_info=True)
+        found = None
+    else:
+        found = rough.places(surface, cameras)
+        for place in found:
+            if (index := place["photo"]) is not None:
+                place["photo"] = cameras[index]["run_id"], cameras[index]["photo_id"]
+    with _lock:
+        _places[key] = found
+        while len(_places) > MOST_KEPT:
+            _places.popitem(last=False)
+    return copy.deepcopy(found)
 
 
 def _given(sheet: dict) -> set[tuple[str, str]]:

@@ -1005,7 +1005,7 @@ included: 3 to 6 s, at most 0.44 GB and 1.6 to 2.6 MB for 38 to 143 photographs 
 points); 37 s, 1.0 GB and 2.7 MB for 1,294 photographs (707,000 points). The places take under 0.4
 s, and `next-pass` answers in under 0.5 s before the coach, which took 30 to 80 s on the same sets.
 
-The places of a surface (`recon.rough.places`, computed by the Studio on request) are balls, at most
+The places of a surface (`recon.rough.places`, computed by the Studio on request and kept, for the 16 surfaces asked about last, by the file and its time, the cameras and the limits) are balls, at most
 0.6 of the usual camera distance in radius, of the subject (within 3 usual distances of a camera)
 where at most 4 photographs see a part or their rays are within 10 degrees, weak over at least half
 of the ball; a part of few photographs is at least 1.5% of the subject's area, one seen from one
