@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bestStand, cameraSize, fitDistance, keptStand, refit, trimmedBox, viewDirection, FILL, LOW, POLE, type Shot, type Stand } from '../src/lib/sceneFit.ts';
+import { bestStand, cameraSize, fitDistance, keptStand, photoFov, refit, trimmedBox, viewDirection, FILL, LOW, POLE, type Shot, type Stand } from '../src/lib/sceneFit.ts';
 import { passCamera, standOf } from '../src/lib/pass.ts';
 
 type V3 = [number, number, number];
@@ -254,4 +254,23 @@ test('the photograph to look from is chosen once for a product that is loaded', 
   assert.equal(kept('rec-a', choose('better, of the photographs since')), 'first');
   assert.equal(kept('rec-b', choose('other')), 'other');
   assert.deepEqual(asked, ['null', 'first', 'other']);
+});
+
+test('a view from a photograph holds all of it where the principal point is off the middle', () => {
+  // The middle of an 800 x 600 photograph is (400, 300).
+  const k = { fx: 1000, fy: 1000, cx: 480, cy: 260, width: 800, height: 600 };
+  for (const aspect of [0.5, 16 / 9]) {
+    for (const turned of [false, true]) {
+      const half = Math.tan(photoFov(k, aspect, turned) / 2);
+      for (const u of [0, k.width]) {
+        for (const v of [0, k.height]) {
+          const [x, y] = [Math.abs(u - k.cx) / k.fx, Math.abs(v - k.cy) / k.fy];
+          const [across, up] = turned ? [y, x] : [x, y];
+          assert.ok(up <= half + 1e-12 && across <= half * aspect + 1e-12, `${u},${v} ${aspect} ${turned}`);
+        }
+      }
+    }
+  }
+  const middle = { ...k, cx: 400, cy: 300 };
+  assert.ok(Math.abs(Math.tan(photoFov(middle, 4, false) / 2) - 0.3) < 1e-12);
 });

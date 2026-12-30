@@ -1215,8 +1215,10 @@ _SAME_FOCAL = 0.03
 
 
 def _pixel_size(camera: dict) -> tuple[int, ...] | None:
-    """The two sides of a solved camera's photographs, the shorter first: the solve does not move
-    the principal point from the middle."""
+    """The two sides of a solved camera's photographs, the shorter first. A pass that does not
+    record them held the principal point in the middle."""
+    if camera.get("width") and camera.get("height"):
+        return tuple(sorted((camera["width"], camera["height"])))
     model, params = str(camera.get("model")), camera.get("params") or []
     at = 1 if model.startswith(("SIMPLE_", "RADIAL")) else 2
     if len(params) < at + 2:
