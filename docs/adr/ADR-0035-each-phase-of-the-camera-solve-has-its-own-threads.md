@@ -64,7 +64,9 @@ name, since the database numbers them in the order the threads finish.
 ## Consequences
 
 - The need of a large set is lower by the extraction thread and the guided pair that were added to
-  it, so some nodes take sets they refused. The mapping terms are still not measured.
+  it, so some nodes take sets they refused. The mapping terms were not measured
+  then; they were on 2026-12-30, on ten sets of 38 to 1,294 photographs, and are lower since
+  (`recon.stages.memory`).
 - On a node with a few extraction threads the mapping runs on more threads than before. Two runs
   may differ, as with any threaded solve; the accuracy test bounds the result.
 - A stored camera solve of version 24 is not served again. The next pass on its photographs solves

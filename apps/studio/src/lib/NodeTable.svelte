@@ -2,7 +2,7 @@
   // One server's nodes, a row each, sorted and filtered here; a row opens the node's detail.
   import { agoWords, COLUMNS, doingWords, filterNodes, isBehind, NO_NODE_FILTER, nextSort, PIPELINE, sortNodes, squares, squaresWords, type NodeFilter, type Sort } from './nodeTable.ts';
   import { formatBytes } from './catalogs.ts';
-  import { stateWords } from './workflows.ts';
+  import { nodeDot, nodeWords, stateWords } from './workflows.ts';
   import type { WarnedNode } from './usage.ts';
   import ProductIcon from './ProductIcon.svelte';
 
@@ -63,15 +63,15 @@
     <tbody>
       {#each rows as n (n.id)}
         <tr data-node={n.id} tabindex="0" class={[selected === n.id && 'sel']} aria-current={selected === n.id ? 'true' : undefined} onclick={() => onselect(n.id, false)} onkeydown={(e) => keys(e, n.id)}>
-          <th scope="row"><span class={['dot', n.state]} aria-hidden="true"></span>{n.name}</th>
-          <td>{stateWords[n.state]}</td>
+          <th scope="row"><span class={['dot', nodeDot(n)]} aria-hidden="true"></span>{n.name}</th>
+          <td>{nodeWords(n)}</td>
           <td class={['doing', !n.task && 'faint']}>{#if n.task}<span class="now"><ProductIcon name={n.task.stage} size={14} /></span>{/if}{doingWords(n) || '—'}</td>
           <td>
             <span class="squares" role="img" aria-label={squaresWords(n)}>
               {#each squares(n) as s (s.stage)}<i class={s.kind} title={s.title}><ProductIcon name={s.stage} size={16} on={s.kind === 'running'} /></i>{/each}
             </span>
           </td>
-          <td class="r" title={n.machine.memory_total_gb ? `allowed of ${n.machine.memory_total_gb} GB` : 'allowed'}>{n.memory_gb ?? '?'} GB</td>
+          <td class="r" title={`${n.machine.memory_total_gb ? `allowed of ${n.machine.memory_total_gb} GB` : 'allowed'}${n.machine.defaults?.includes('memory') ? ', the default for this machine' : ''}`}>{n.memory_gb ?? '?'} GB</td>
           <td class="r">{#if n.holds}{formatBytes(n.holds.disk_free_bytes)}{:else}<span class="faint" title="Not told">—</span>{/if}</td>
           <td><span class="mono">{n.machine.build ?? 'checkout'}</span>{#if isBehind(n, studioBuild)} <span class="tag">behind</span>{/if}</td>
           <td class="r">{agoWords(n.last_seen_s)}</td>

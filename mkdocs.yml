@@ -131,6 +131,7 @@ nav:
       - ADR-0036 A paired phone may start and stop passes: adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md
       - ADR-0037 A pass brings a rough surface with its evidence: adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md
       - ADR-0038 A side never photographed is told from the cameras: adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md
+      - ADR-0039 A render node fits the laptop it is on: adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
@@ -204,5 +205,4 @@ nav:
       - Research, drone and phone datasets: wip/research-drone-phone-datasets-2026-11-26.md
       - "Plan: version 2": wip/v2-plan-2026-12-26.md
       - "Review: pipeline and nodes (2026-12-28)": wip/review-pipeline-and-nodes-2026-12-28.md
-      - "The DGX as a render node: a plan": wip/dgx-node-plan-2026-12-29.md
       - "Plan: version 3, rough": wip/v3-plan-2026-12-26.md

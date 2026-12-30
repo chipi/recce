@@ -57,7 +57,7 @@
 
 <style>
   .wrap { position: relative; }
-  .badge { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-fill); font-size: 10px; line-height: 16px; text-align: center; }
+  .badge { position: absolute; top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--button); color: var(--on-button); font-size: 10px; line-height: 16px; text-align: center; }
   .pop { position: absolute; right: 0; top: calc(100% + 6px); width: min(380px, calc(100vw - 32px)); max-height: 70vh; overflow: auto; background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-3); box-shadow: var(--shadow-pop); padding: var(--sp-2); z-index: 50; }
   .head { display: flex; justify-content: space-between; align-items: center; padding: var(--sp-2); }
   .item { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: var(--sp-2); align-items: start; padding: var(--sp-2); border-radius: var(--r-2); color: var(--text); text-decoration: none; }

@@ -89,7 +89,9 @@ def test_a_size_given_since_the_pass_takes_back_what_said_there_is_none(
     assert [f["id"] for f in found["unchecked"]] == ["blurred-photographs"]
 
 
-def test_a_real_pass_is_analysed_once_and_an_agent_reads_the_same(app, studio, passed):
+def test_a_real_pass_is_analysed_once_and_an_agent_reads_the_same(app, studio, passed, monkeypatch):
+    # What is found, not how soon: the analysis starts a process of its own.
+    monkeypatch.setattr(agent_view, "COACH_WAIT_S", 60.0)
     pid = passed[0]
     found = get(studio, pid)
     assert found["state"] == "ready" and found["not_computed"]

@@ -29,9 +29,33 @@ def test_the_photographs_do_not_take_threads_from_extraction():
 
 
 def test_no_extraction_threads_where_mapping_does_not_fit():
-    assert memory.sfm_mapping_gb(2000) > 24
-    assert memory.sfm_threads(24, 2000, PIXELS, 16) == 0
-    assert memory.sfm_side_that_fits(24, 2000) == 0
+    assert memory.sfm_mapping_gb(3000) > 24
+    assert memory.sfm_threads(24, 3000, PIXELS, 16) == 0
+    assert memory.sfm_side_that_fits(24, 3000) == 0
+
+
+# Photographs and the peak of placing them, GB: alone from a finished database, and the two that
+# were measured inside a whole solve.
+ALONE = [
+    (38, 0.40),
+    (40, 0.54),
+    (100, 0.59),
+    (143, 0.64),
+    (200, 1.08),
+    (228, 1.50),
+    (400, 2.00),
+    (800, 3.33),
+]
+WHOLE = [(38, 0.86), (1294, 8.8)]
+
+
+@pytest.mark.parametrize(("photos", "peak"), ALONE + WHOLE)
+def test_what_mapping_is_planned_with_covers_every_measured_set(photos, peak):
+    assert memory.USABLE * memory.sfm_mapping_gb(photos) > 1.1 * peak
+
+
+def test_a_set_of_2239_photographs_fits_a_node_of_24_gb():
+    assert memory.sfm_threads(24, 2239, PIXELS, 16) >= 8
 
 
 def _mocked(monkeypatch, seen: dict) -> None:

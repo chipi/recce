@@ -154,5 +154,5 @@
   figure { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
   figure :global(canvas) { min-height: 0; }
   figcaption { font-size: 13px; color: var(--text-dim); }
-  .next { flex: none; min-height: 56px; border-radius: 28px; border: 0; background: var(--accent); color: var(--plan-ink); font-weight: 600; font-size: 18px; }
+  .next { flex: none; min-height: 56px; border-radius: 28px; border: 0; background: var(--button); color: var(--on-button); font-weight: 600; font-size: 18px; }
 </style>

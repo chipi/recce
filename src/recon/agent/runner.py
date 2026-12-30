@@ -23,11 +23,12 @@ import httpx
 
 from .. import SERVER_PROTOCOL, __version__, limits, sfm_matching
 from ..safe import UnsafeNameError, is_sha256, resolve_within, safe_name
-from ..stages import RESTARTED, STAGES, Stage, external
+from ..stages import RESTARTED, STAGES, Stage, external, memory
 from ..stages import child as stage_child
 from ..tlspin import ServerIsTlsError
 from . import housekeeping
 from .capabilities import Machine
+from .conditions import Conditions
 
 log = logging.getLogger("recon.agent")
 API = "/server/v1"
@@ -74,6 +75,10 @@ MEASURE_EVERY_S = 300.0
 # How often an idle node looks at its tools again. A tool that vanishes is also found by the first
 # stage that needs it; one that appears waits for this. Looking costs a few commands.
 PROBE_EVERY_S = 600.0
+# How often a running task looks at the power source.
+CONDITIONS_EVERY_S = 15.0
+# How often a resting node asks an older server again whether it knows of resting.
+FEATURES_EVERY_S = 60.0
 # A drain marker older than the installer waits was left by one that was killed.
 DRAIN_STALE_S = 6 * 3600
 # Answers that say "not now" rather than "never".
@@ -253,6 +258,8 @@ class Agent:
         on_limits: Callable[[dict], None] | None = None,
         probe: Callable[[], Machine] | None = None,
         beat_client: Callable[[], httpx.Client] | None = None,
+        conditions: Conditions | None = None,
+        defaults: list[str] | None = None,
     ) -> None:
         """`in_process` runs stages without their child process and its limits: for tests and
         debugging."""
@@ -296,6 +303,14 @@ class Agent:
         self._saying = threading.Lock()
         self._measured_at = float("-inf")
         self._found: dict | None = None  # the last finished measurement, until it is told
+        # None: the machine is not asked, and the node always works.
+        self.conditions = conditions
+        self.condition_s = CONDITIONS_EVERY_S
+        self.defaults = defaults or []  # the limits that are the machine's, not the owner's
+        self._resting: str | None = None
+        self._features_at = float("-inf")
+        self._executing = False
+        self._handing_back = threading.Event()
 
     def _keep_for_report(self, folder: Path) -> bool:
         """Whether the folder says which task it was for; only that much of it is then kept,
@@ -590,6 +605,7 @@ class Agent:
         if why := mismatch(health.json().get("protocol")):
             raise ServerMismatchError(why)
         self.features = frozenset(health.json().get("features") or ())
+        self._features_at = time.monotonic()
         offered = self.offered()
         r = self.client.post(
             f"{API}/agents/register",
@@ -632,6 +648,8 @@ class Agent:
         }
         if self.node_id:
             report["node_id"] = self.node_id
+        if self.defaults:
+            report["defaults"] = self.defaults
         if m is not None:
             report |= {"os": m.os, "arch": m.arch, "cores": m.cores, "tools": list(m.tools),
                        "memory_total_gb": round(total_memory_gb(), 1)}  # fmt: skip
@@ -711,17 +729,57 @@ class Agent:
         finally:
             flag.unlink(missing_ok=True)
 
-    def _lease_and_run(self) -> bool:
+    def _server_features(self) -> frozenset[str]:
+        health = self.client.get(f"{API}/health")
+        health.raise_for_status()
+        return frozenset(health.json().get("features") or ())
+
+    def _why_resting(self) -> str | None:
+        if self.conditions is None:
+            return None
+        resting = self.conditions.resting()
+        if resting != self._resting:
+            self._resting = resting
+            if resting:
+                log.info("resting, taking no new work: %s", resting)
+            else:
+                log.info("taking work")
+        return resting
+
+    def _can_say_resting(self) -> bool:
+        """An older server would give a task to a node that only says it rests."""
+        if "resting" not in self.features:
+            if time.monotonic() - self._features_at < FEATURES_EVERY_S:
+                return False
+            self.features, self._features_at = self._server_features(), time.monotonic()
+        return "resting" in self.features
+
+    def _ask(self) -> dict | None:
+        """Ask for work, saying why none is wanted when the node rests; the task, if one came."""
+        resting = self._why_resting()
+        if resting and not self._can_say_resting():
+            return None
         said = self._to_say()
-        r = self.client.post(f"{API}/tasks/lease", json={"agent_id": self.agent_id} | said)
+        body = {"agent_id": self.agent_id} | said | ({"resting": resting} if resting else {})
+        r = self.client.post(f"{API}/tasks/lease", json=body)
         r.raise_for_status()
         self._was_said(said)
         if r.status_code == 204:
-            return False
+            return None
         task = r.json()
         if "commands" in task:  # no task with them: the outcome goes with the next ask
             self._obey(task["commands"], idle=True)
+            return None
+        if resting:  # a server replaced by an older one since it said it knows resting
+            self._hand_back(task["task_id"])
+            return None
+        return task
+
+    def _lease_and_run(self) -> bool:
+        task = self._ask()
+        if task is None:
             return False
+        self._handing_back.clear()
         stop, lost = threading.Event(), threading.Event()
         self._peak = 0
         self._steps, self._stage = [], task["stage"]
@@ -732,7 +790,11 @@ class Agent:
             self._check_version(task)
             self._check_memory(task)
             with external.stoppable(lost):
-                result = self._execute(task, lost)
+                self._executing = True
+                try:
+                    result = self._execute(task, lost)
+                finally:
+                    self._executing = False
             # The heartbeat goes on until the result is in, however long that takes.
             self._offer(result, claim=False)
         except SystemExit:
@@ -742,6 +804,10 @@ class Agent:
             raise
         except Exception as exc:
             stop.set()
+            if self._handing_back.is_set():
+                log.warning("task %s handed back: the battery is low", task["task_id"])
+                self._hand_back(task["task_id"])
+                return True
             if lost.is_set():
                 # Cancelled or taken over: there is nobody to report this to.
                 log.info("task %s stopped and its result discarded", task["task_id"])
@@ -854,7 +920,9 @@ class Agent:
         if self.machine and (have := self.machine.memory_gb):  # 0: not known
             own = stage_child.own_resident_bytes() / 1e9
             share = LINUX_MEMORY_SHARE if sys.platform == "linux" else 1.0
-            limit, allowed = max(have * share - own, 0.0), max(have - own, 0.0)
+            limit = max(have * share - own, 0.0)
+            # A stage fills USABLE of what it is allowed: on Linux that must end below the limit.
+            allowed = min(max(have - own, 0.0), limit / memory.USABLE)
         return stage_child.run(
             stage.name,
             inputs,
@@ -1029,9 +1097,37 @@ class Agent:
             ),
             threading.Thread(target=self._attend, args=(stop, lease_s, commands), daemon=True),
         ]
+        if self.conditions:
+            threads.append(threading.Thread(target=self._mind, args=(stop, lost), daemon=True))
         for thread in threads:
             thread.start()
         return threads
+
+    def _mind(self, stop: threading.Event, lost: threading.Event) -> None:
+        """While a task runs: hold the machine awake on mains power, and give the task back when
+        the battery runs low."""
+        release = None
+        held = False
+        try:
+            while True:
+                try:
+                    if self.conditions.on_mains():
+                        if not held:
+                            release, held = self.conditions.keep_awake(), True
+                    else:
+                        if release:
+                            release()
+                        release, held = None, False
+                    if self._executing and self.conditions.must_hand_back():
+                        self._handing_back.set()
+                        lost.set()  # stops the stage
+                except Exception:
+                    log.exception("the machine's power could not be attended to")
+                if stop.wait(self.condition_s):
+                    return
+        finally:
+            if release:
+                release()
 
     def _heartbeat(
         self,

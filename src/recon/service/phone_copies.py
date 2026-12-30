@@ -421,6 +421,12 @@ def _staging_base() -> Path:
     return folder
 
 
+def work_folder() -> Path:
+    """A folder of its own for one job of the Studio's, removed by the job or, after a Studio
+    that was killed, by the next one."""
+    return Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
+
+
 class _Making:
     """One copy being made, in a folder outside the catalog."""
 
@@ -431,7 +437,7 @@ class _Making:
         self.error: str | None = None
         self.asked = time.monotonic()
         self.held = held  # wanted though nobody asks: set before the thread looks
-        self.work = Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
+        self.work = work_folder()
         threading.Thread(target=self._run, name="phone-copy", daemon=True).start()
 
     def _wanted(self, *_: object) -> None:
@@ -568,7 +574,7 @@ def _view(
         size = full.stat().st_size
         if light(size):
             return False
-        work = Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
+        work = work_folder()
         while not _slots.acquire(timeout=0.2):
             if stop is not None and stop.is_set():
                 return False

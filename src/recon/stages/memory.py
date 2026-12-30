@@ -32,12 +32,18 @@ from collections.abc import Mapping, Sequence
 #
 #   extraction        0.3 + threads * pixels * 320 / 1e9
 #   guided matching   0.8 + the scores of the pairs on its threads
-#   mapping           1.4 + 0.01 * photographs
+#   mapping           1.1 + 0.0075 * photographs
 #
 # 320 and 0.85 are the safety factor (1.26 over 298). The 0.3 is the "under 0.25 GB besides" above,
 # scaled alike. The 0.8 is the largest peak measured of unguided matching with mapping after it,
-# which holds what guided matching holds beside its scores. The 1.4 and 0.01 are for mapping, bundle
-# adjustment and undistortion of a real set: not measured.
+# which holds what guided matching holds beside its scores.
+#
+# Mapping follows what the photographs share, about 1 kB an observation, which nobody knows before
+# the matching: so the photographs, at the most any set asked for. Measured 2026-12-30 with 8,000
+# features, placing alone from a finished database, peak GB: 38 photographs 0.40, 40 0.54, 100 0.59,
+# 143 0.64, 200 1.08, 228 1.50, 400 2.00, 800 3.33, so 2.7 to 7.2 MB a photograph over 0.25 GB. In a
+# whole solve it starts from what matching left: 0.86 for the 38, and 8.8 for 1,294 (6.6 MB each).
+# The base is that 0.86's, and up to 0.4 GB of the rough surface's own process for a small set.
 #
 # Mapping does not grow with threads; undistortion does, by a few bitmaps each. Measured 2026-12-30,
 # each alone on 31 photographs of ETH3D kicker at 3200x2133, 2 and 16 threads: 0.39 and 0.40 GB, and
@@ -48,8 +54,9 @@ GUIDED_BYTES_PER_SCORE = 17
 SIFT_MAX_SIDE = 3200  # larger photographs are reduced to this before extraction
 SFM_EXTRACT_BASE_GB = 0.3
 SFM_MATCH_BASE_GB = 0.8
-SFM_MAP_BASE_GB = 1.4
-SFM_MAP_PER_PHOTO_GB = 0.01
+SFM_MAP_BASE_GB = 1.1
+MAP_FEATURES = 8000
+SFM_MAP_PER_PHOTO_GB = 0.0075
 UNDISTORT_BYTES_PER_PIXEL = 8
 USABLE = 0.85
 # The share mesh/openmvs fills on the one retry after a kill, on the same node (ADR-0020). A
@@ -207,9 +214,12 @@ def sfm_colmap(photos: int, long_side: int, params: Mapping) -> float:
     pixels = params.get("image_pixels")
     if pixels:
         pixels *= min(1.0, side / long_side) ** 2 if long_side else 1.0
-    need = sfm_gb(photos, pixels or ASPECT * side * side, 1)
+    # Mapping holds what the features share, and was measured with 8,000 a photograph.
+    features = int(params.get("features", MAP_FEATURES))
+    as_measured = math.ceil(photos * max(1.0, features / MAP_FEATURES))
+    need = sfm_gb(as_measured, pixels or ASPECT * side * side, 1)
     if params.get("guided") == "required":
-        need = max(need, sfm_guided_gb(int(params.get("features", 8000))))
+        need = max(need, sfm_guided_gb(features))
     return need
 
 

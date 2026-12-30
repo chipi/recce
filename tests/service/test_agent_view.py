@@ -249,7 +249,9 @@ def test_photographs_not_placed_are_listed_with_why(tmp_path):
         assert found["next_cursor"] == 1
 
 
-def test_the_coach_analyses_the_latest_full_pass_and_keeps_it(agent, studio, passed):
+def test_the_coach_analyses_the_latest_full_pass_and_keeps_it(agent, studio, passed, monkeypatch):
+    # What is found, not how soon: the analysis starts a process of its own.
+    monkeypatch.setattr(agent_view, "COACH_WAIT_S", 60.0)
     pid = passed[0]
     found = get(agent, f"projects/{pid}/coach")
     assert found["state_of_analysis"] == "ready" and found["coach_version"] == COACH_VERSION

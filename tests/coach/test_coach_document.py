@@ -29,7 +29,7 @@ def test_the_same_input_gives_the_same_bytes_and_the_worst_comes_first(tmp_path)
     first = report.encode(analyse(rec))
     assert first == report.encode(analyse(rec))
     document = json.loads(first)
-    assert document["coach_version"] == "0.7"
+    assert document["coach_version"] == "0.8"
     assert document["made_at"] == "2026-01-01T00:00:00Z"
     assert [f["severity"] for f in document["findings"]][:2] == ["blocks", "limit"]
     assert str(tmp_path) not in first

@@ -125,6 +125,11 @@ PALE_WITHIN = 20.0
 SMUDGE_TURN_DEG = 45.0
 LAMP_CLIPPED = 0.02
 LAMP_PITCH_DEG = -10.0
+# A first choice. One photograph from another lens is a stray file (a map, another person's
+# camera) and no habit of the capture; from two on it was taken on purpose, and at 1 in 25 of the
+# set it is a part of it. Counted over all other lenses together, so a zoom moved through counts.
+LENS_LEAST = 2
+LENS_SHARE = 0.04
 # The classes of severity, the worst first. The plan ranks by them before any share.
 SEVERITIES = ("blocks", "weakens", "limit", "note")
 
@@ -145,7 +150,7 @@ _GUESSED = (
     "DIM_SHARE EXPOSURE_JUMP_EV EXPOSURE_JUMP_SHARE EXPOSURE_JUMP_LARGE_EV SMUDGE_TURN_DEG "
     "FAST_SHUTTER_S PALE_WITHIN LAMP_CLIPPED "
     "LAMP_PITCH_DEG "
-    "SUBJECT_HITS_KEPT "
+    "SUBJECT_HITS_KEPT LENS_LEAST LENS_SHARE "
     "FEW_VIEWS FEW_VIEWS_SHARE TARGET_VIEWS PATCH_SHARE PATCH_SMOOTH PATCH_EDGE SCENE_MOVED "
     "VEIL_RATIO VEIL_LEVELS MOTION_RATIO GAP_FILLED "
     "TRACK_LENGTH_MIN POINTS_PER_PHOTO_MIN REPROJECTION_MAX_PX BAD_PHOTOS_SHARE "

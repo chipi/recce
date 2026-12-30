@@ -132,3 +132,10 @@ def test_a_stage_on_a_mac_gives_freed_memory_back(tmp_path, monkeypatch, platfor
     env = child._environment(21.5, tmp_path / "noted")
 
     assert env.get("MallocLargeCache") == cache
+
+
+def test_more_features_a_photograph_ask_for_more_when_the_cameras_are_placed():
+    usual = memory.sfm_colmap(2000, 1600, {"features": 8000})
+    assert usual == memory.sfm_colmap(2000, 1600, {}) == memory.sfm_mapping_gb(2000)
+    assert memory.sfm_colmap(2000, 1600, {"features": 16000}) == memory.sfm_mapping_gb(4000)
+    assert memory.sfm_colmap(2000, 1600, {"features": 2000}) == usual

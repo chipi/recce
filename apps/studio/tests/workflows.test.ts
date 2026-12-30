@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote, SETTING_WHY, camerasOnly } from '../src/lib/workflows.ts';
+import { numberField, saysAttempt, changed, defaultWorkflowId, draftOf, olderRuns, stepsOn, targetsOf, toggleNode, waitReason, nodeWords, choiceOptions, choiceWords, shownSettings, offers, usedWords, skipNote, SETTING_WHY, camerasOnly } from '../src/lib/workflows.ts';
 import type { Catalogue, CatalogueStep, RenderNode, WorkflowSummary } from '../src/lib/api.ts';
 
 const step = (id: string, over: Partial<CatalogueStep> = {}): CatalogueStep => ({
@@ -47,6 +47,18 @@ test('a step waits when no node offers its stage, or none it may go to is up', (
   assert.match(waitReason('s/dense', ['a'], [node('a', 'offline'), node('b', 'idle')]) ?? '', /chosen nodes/);
   assert.match(waitReason('s/dense', ['gone'], [node('b', 'idle')]) ?? '', /would wait/);
   assert.equal(waitReason('s/dense', ['b'], [node('a', 'offline'), node('b', 'idle')]), null);
+});
+
+test('a resting node is said to be resting, not offline', () => {
+  const lap = { ...node('lap', 'idle'), resting: 'on battery' };
+  assert.equal(nodeWords(lap), 'Resting: on battery');
+  assert.equal(nodeWords(node('a', 'offline')), 'Offline');
+  assert.equal(waitReason('s/dense', null, [lap, node('b', 'offline')]), 'lap is resting (on battery): this step would wait.');
+  assert.equal(waitReason('s/dense', ['lap'], [lap, node('b', 'idle')]), 'lap is resting (on battery): this step would wait.');
+  assert.equal(waitReason('s/dense', null, [lap, node('b', 'busy')]), null);
+  // A resting node is waited for: nothing is left out of the pass for it.
+  const splat = { splat: { on: true, settings: {}, nodes: null } };
+  assert.equal(skipNote('splat', 's/splat', splat, [{ ...node('lap', 'idle'), stages: ['s/splat'], resting: 'on battery' }]), null);
 });
 
 test('a named node this Studio does not know is still listed', () => {

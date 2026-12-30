@@ -549,7 +549,7 @@ an agent is answered, as for a phone. At most 32 logins; removing one ends it at
 | `GET /agent-view/projects/{id}/photos/{run_id}/{photo_id}` | | `{"about", "photograph"}`: the row, camera and exposure, the preview's state, what the inventory says of its files; no picture |
 | `GET /agent-view/projects/{id}/jobs/{job_id}` | | `{"about", "job"}`: state, stages, why it waits, warnings, photographs left out (first 100), the error |
 | `GET /agent-view/nodes` | | `{"servers": [{"label", "default", "reachable", "error", "offered_stages", "nodes", "queue"}]}`; no address |
-| `GET /agent-view/projects/{id}/coach?reconstruction=` | | `{"about", "state_of_analysis", "plan", "findings", "not_assessed", "thresholds"}`: the coach's analysis of the latest full reconstruction or the named one; computed off the request and cached beside the reconstruction by coach version, reconstruction, datasheet and the project's photographs; while it runs the answer is `state_of_analysis: "computing"` with `retry_after_s` |
+| `GET /agent-view/projects/{id}/coach?reconstruction=` | | `{"about", "state_of_analysis", "plan", "findings", "not_assessed", "thresholds"}`: the coach's analysis of the latest full reconstruction or the named one; computed off the request, one at a time, in a child process of the Studio at low priority (nice 10, not on Windows) that may take 70% of the machine's memory and run 30 minutes, and written when done beside the reconstruction, cached by coach version, reconstruction, datasheet and the project's photographs (held back while a move of the catalog runs, dropped when one started since); an analysis that fails or is stopped is logged once (the findings routes answer 500, `next-pass` answers without it) and is not tried again for the same key while the Studio runs; while it runs the answer is `state_of_analysis: "computing"` with `retry_after_s` |
 
 In every `/agent-view` answer a string that may hold words from a file, a person or another
 machine is `{"untrusted_text": "..."}`, cut to 200 characters (500 for sentences, 255 for a
@@ -1005,7 +1005,7 @@ included: 3 to 6 s, at most 0.44 GB and 1.6 to 2.6 MB for 38 to 143 photographs 
 points); 37 s, 1.0 GB and 2.7 MB for 1,294 photographs (707,000 points). The places take under 0.4
 s, and `next-pass` answers in under 0.5 s before the coach, which took 30 to 80 s on the same sets.
 
-The places of a surface (`recon.rough.places`, computed by the Studio on request) are balls, at most
+The places of a surface (`recon.rough.places`, computed by the Studio on request and kept, for the 16 surfaces asked about last, by the file and its time, the cameras and the limits) are balls, at most
 0.6 of the usual camera distance in radius, of the subject (within 3 usual distances of a camera)
 where at most 4 photographs see a part or their rays are within 10 degrees, weak over at least half
 of the ball; a part of few photographs is at least 1.5% of the subject's area, one seen from one
@@ -1227,9 +1227,12 @@ products are not made.
 Where the last pass's photographs, settings and stage versions still hold, the job says
 `keep_cameras` and stands on that pass's camera solve. A pass of
 [cameras only](ADR-0033-a-pass-may-make-only-cameras.md) is added to in the same way.
-What the last pass holds is asked for again, and where the server's nodes are listed and none can
-make it, linked over from the last pass, when both solved the same cameras; when they differ, the datasheet says the old
-products are not kept. **An added product that is not made** (it failed, or was left out) leaves the
+What the last pass holds is asked for again where a listed node can make it. Where the server's
+nodes are listed and none can, or the server lists no nodes (then there may be none, and the person
+asked for one product), it is linked over from the last pass, when both solved the same cameras; when
+they differ, the datasheet says the old products are not kept, and the earlier pass still holds them.
+A pass that is made again has nothing to link over: there a server that lists no nodes is asked for
+all the last pass holds. **An added product that is not made** (it failed, or was left out) leaves the
 pass as it was: nothing is stored and the Studio's job fails with "The splat was not made: ... The
 pass is as it was." A pass that is not an addition carries nothing over. The job is sent the last pass's snapshot (`snapshot.json` beside its
 datasheet), so that stages already done are cache hits: adding a splat to a pass with a dense mesh
@@ -1667,6 +1670,17 @@ holder. A heartbeat takes it back as the same attempt, which records the silence
 back or is unpaired; the holder itself, asking for work, is not kept from it by this rule. A camera
 solve that is waited for is not made without guided matching meanwhile.
 
+##### A node that rests
+
+A node on battery, or short of memory, sends `"resting"` (at most 64 characters) with its ask for
+work ([ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md)). It is answered `204`, or the
+owner's commands, and stays live. `GET /nodes` keeps its state `idle` and adds `resting`; a waiting
+task's `can_run` leaves it out, and `reason` names it (`waiting: laptop is resting (on battery)`).
+No task is left to a resting node, in placing or for its larger memory. The next ask without the
+field, or a new registration, ends it. A node sends it only to a server whose health lists the
+`resting` feature, and does not ask at all while it rests at one that does not. A node on battery
+below 40% charge hands its running task back as a stopped service does.
+
 A heartbeat answered `409` ends the task on the node. So do ten in a row answered `403` or `404`
 (`BEATS_REFUSED_END_TASK`): the server no longer has the task or the node.
 
@@ -1782,7 +1796,11 @@ A node's own cache is the node's part: see [privacy on nodes](#members-files-on-
 | Unfinished jobs (queued or running) | 20 | None unless set |
 
 An upload, a share or a job over the stored limit is `507`, a job over the job limit `429`, each with
-a sentence. A task's outputs count toward the member and are never refused for it.
+a sentence. A task's outputs count toward the member and are never refused for it. While an upload
+arrives, what it announced (or, where it announced nothing, what has arrived) is held for its member:
+uploads side by side share the room, and the one that does not fit is refused (at its start where it
+announced its size). The same bytes sent twice at once are held once, and an upload that ends or breaks gives up
+its hold. The holds are in memory, not in the database.
 
 **The disk reserve.** Nothing that arrives (an upload, a node's output, a share, a job) takes the
 server's disk below `limits.FREE_RESERVE_BYTES` (2 GiB): `507`. A full disk stops the database for
@@ -2149,7 +2167,8 @@ The agent watches it and reports what ended it:
 Memory is the resident memory of the child and everything it started, summed, read every 0.5 s
 from `/proc` on Linux and from `ps` on macOS. The limit is the node's memory less what the agent
 itself holds; on Linux it is 0.85 of the node's memory less the agent's, which is under the
-service's `MemoryHigh`. The OpenMVS container is outside this sum and keeps Docker's own cap, which
+service's `MemoryHigh`, and the stage is allowed no more than what ends below it when 0.85 of it is
+filled. The OpenMVS container is outside this sum and keeps Docker's own cap, which
 is always set: what the agent allows the stage (the owner's cap), and never more than the machine's
 memory less 2 GB or a tenth of it, less the stage's own peak. The
 container's memory is looked at while it runs (its cgroup's `memory.peak`, else `docker stats`) and
@@ -2464,7 +2483,7 @@ raises `NotThisNodeError`, which it reports as `retryable` and `not_this_node`.
 | `mesh/tsdf` | 1.0 + 0.004 per photograph |
 | `datasheet/full` | 0.5 |
 | `mesh/textured` | 1.0 + 0.01 per photograph, scaled by area above 1600 px |
-| `sfm/colmap` | The largest of its phases, each / 0.85: extraction on one thread, 0.3 + pixels x 320 / 10^9; mapping, 1.4 + 0.01 per photograph; with `guided` `required`, matching on one thread, 0.8 + the largest pair's scores ([ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md)) |
+| `sfm/colmap` | The largest of its phases, each / 0.85: extraction on one thread, 0.3 + pixels x 320 / 10^9; mapping, 1.1 + 0.0075 per photograph (measured 2026-12-30 on 38 to 1,294 photographs); with `guided` `required`, matching on one thread, 0.8 + the largest pair's scores ([ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md)) |
 | `mesh/openmvs` | The largest of 4.0 and the steps' needs, / 0.85; [below](#the-dense-meshs-memory) |
 | `splat/brush` | 4.0 + 0.02 per photograph, scaled by the trained area above 1280 px |
 
@@ -2685,6 +2704,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md) | A paired phone may start and stop passes | Accepted; built, not yet tried from a phone |
 | [ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md) | A pass brings a rough surface with its evidence | Accepted; built, not yet drawn |
 | [ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md) | A side never photographed is told from the cameras | Accepted; built, tried on stored solves, not at a place |
+| [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
 
 ### Decisions awaiting an ADR
 
@@ -2701,6 +2721,10 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** A render node with no limits set gives by what its machine is, takes no new work
+  on battery or short of memory and says so (`resting`, the `resting` feature), hands a task back
+  below 40% charge and holds off idle sleep while it works (ADR-0039; `agents.resting`, no stage
+  version changes).
 - **2026-12-30.** `next-pass` gives a fixed task's places, and with `map=true` the photographs'
   positions in 3D and `plan_page`, for the plan drawn before the next pass
   ([RC-IA](../uxs/RC-IA.md#the-plan-before-the-next-pass)).
@@ -2968,3 +2992,6 @@ ADR (no RFC) once the first build confirms it:
   and the picture of the newest pass with a product after a pass without one.
 - **2026-12-30.** The project's history names the paired phone that started or stopped a pass.
 - **2026-12-30.** A project's export leaves out the viewing copies of the dense mesh and the splat.
+- **2026-12-30.** Several lenses are a finding only where the photographs of all but the most used
+  one are two or more and 1 in 25 of the set (coach 0.8; no schema, protocol or stage version
+  changes).

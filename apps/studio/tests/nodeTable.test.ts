@@ -143,3 +143,10 @@ test('the squares say which stages a node offers and which it runs', () => {
   assert.deepEqual(squares(n).map((s) => s.kind), ['none', 'none', 'running', 'none', 'behind', 'none']);
   assert.equal(squares(n)[2].title, 'Camera model: running now');
 });
+
+test('a resting node is live, takes no work and says so', () => {
+  const resting = node('lap', { resting: 'on battery' });
+  assert.deepEqual([cell([resting]).kind, cell([resting]).line], ['gap', 'every node is resting']);
+  assert.equal(cell([resting, node('desk')]).line, '1 free · 1 out');
+  assert.equal(attention([resting], null, false).length, 0);
+});

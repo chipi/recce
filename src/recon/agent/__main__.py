@@ -23,7 +23,8 @@ import httpx
 
 from ..tlspin import normal_pin, same_server, server_client
 from . import settings as settings_mod
-from .capabilities import probe
+from .capabilities import fitted, probe, total_memory_gb
+from .conditions import Conditions
 from .runner import Agent, busy_with, default_cache_dir, mismatch
 
 
@@ -35,6 +36,11 @@ def _limits(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cache", type=Path, help="where inputs and outputs are cached")
     p.add_argument("--cache-max-gb", type=float, help="the most the cache keeps (default 20)")
     p.add_argument("--docker-context", help="the Docker context containers run in (e.g. dev)")
+    p.add_argument(
+        "--on-battery",
+        action=argparse.BooleanOptionalAction,
+        help="take work on battery too (default: no)",
+    )
 
 
 def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.Settings:
@@ -52,6 +58,8 @@ def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.S
         s.cache_max_gb = args.cache_max_gb
     if args.docker_context:
         s.docker_context = args.docker_context
+    if args.on_battery is not None:
+        s.on_battery = args.on_battery
     return s
 
 
@@ -79,16 +87,18 @@ def _keep_limits(changes: dict) -> None:
 def run(s: settings_mod.Settings) -> None:
     if not s.server or not s.token:
         sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
-    if s.threads:
-        os.environ["RECCE_THREADS"] = os.environ["OMP_NUM_THREADS"] = str(s.threads)
+    # The machine's defaults, where the owner set nothing; never written to the settings file.
+    memory_gb, threads, defaults = fitted(s.max_memory_gb, s.threads)
+    if threads:
+        os.environ["RECCE_THREADS"] = os.environ["OMP_NUM_THREADS"] = str(threads)
         try:  # pycolmap has no wheel for every platform (none for ARM Linux); stages that
             from recon.preview import compute  # need it are then simply not run here
 
-            compute.configure(s.threads)
+            compute.configure(threads)
         except ImportError:
             pass
-    if s.max_memory_gb:
-        os.environ["RECCE_MAX_MEMORY_GB"] = str(s.max_memory_gb)  # for tools run in containers
+    if memory_gb:
+        os.environ["RECCE_MAX_MEMORY_GB"] = str(memory_gb)  # for tools run in containers
     if s.docker_context:
         os.environ["DOCKER_CONTEXT"] = s.docker_context  # the docker CLI reads it
     if not s.node_id:
@@ -96,9 +106,15 @@ def run(s: settings_mod.Settings) -> None:
         stored = settings_mod.load()
         stored.node_id = s.node_id
         settings_mod.save(stored)
-    machine = probe(s.max_memory_gb)
+    machine = probe(memory_gb)
     client = _client(s.server, s.pin, s.token)
     logging.getLogger("recon.agent").info("machine %s", machine)
+    if defaults:
+        said = {"memory": f"{memory_gb} GB of memory", "threads": f"{threads} threads"}
+        logging.getLogger("recon.agent").info(
+            "defaults for this machine, as none were set: %s",
+            ", ".join(said[name] for name in defaults),
+        )
     agent = Agent(
         client,
         Path(s.cache) if s.cache else None,
@@ -111,7 +127,9 @@ def run(s: settings_mod.Settings) -> None:
         keep_results_h=s.keep_results_h,
         cache_max_days=s.cache_max_days,
         on_limits=_keep_limits,
-        probe=lambda: probe(s.max_memory_gb),
+        probe=lambda: probe(memory_gb),
+        conditions=Conditions(total_memory_gb(), on_battery_allowed=s.on_battery),
+        defaults=defaults,
         beat_client=lambda: _client(s.server, s.pin, s.token),
     )
     # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
@@ -261,7 +279,9 @@ def main(argv: list[str] | None = None) -> None:  # noqa: C901 -- one branch per
             sys.exit(BUSY)
     elif args.command == "show":
         shown = {k: v for k, v in vars(stored).items() if k != "token"}
-        print(shown, "token set" if stored.token else "no token", probe(stored.max_memory_gb))
+        memory_gb, threads, defaults = fitted(stored.max_memory_gb, stored.threads)
+        print(shown, "token set" if stored.token else "no token", probe(memory_gb))
+        print(f"threads {threads or 'all'}; defaults: {', '.join(defaults) or 'none'}")
 
 
 if __name__ == "__main__":

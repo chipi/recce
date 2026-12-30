@@ -1389,6 +1389,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             yield
         finally:
             closing.set()
+            await run_in_threadpool(coaching.close)
             await run_in_threadpool(leave_catalogs)
             spool.stop()
 
@@ -4317,18 +4318,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         if view is not None and (why := products_mod.refusal(add, resolved, view, **of)):
             raise HTTPException(409, why)
         previous, sheet = products_mod.latest_sheet(project)
-        # What the pass holds is asked for again (a cache hit), except where the server's nodes
-        # are listed and none can make it: that is carried over as it is stored.
-        held = [
-            s
-            for s in products_mod.held_steps(sheet)
-            if view is None or not products_mod.refusal([s], resolved, view, **of)
-        ]
+        why = previous and products_mod.why_stale(project, sheet, previous, params)
+        # What the pass holds is asked for again (a cache hit) where a listed node can make it,
+        # and else is carried over as it is stored. A server that lists no nodes may have none:
+        # then only a pass that is made again, with nothing to carry, asks.
+        if view is None:
+            held = products_mod.held_steps(sheet) if why else []
+        else:
+            held = [
+                s
+                for s in products_mod.held_steps(sheet)
+                if not products_mod.refusal([s], resolved, view, **of)
+            ]
         steps = [*add, *held]
         if previous is None:
             return {"steps": steps, "redo": False}
         had = {"had_pass": True}
-        if why := products_mod.why_stale(project, sheet, previous, params):
+        if why:
             dropped = products_mod.not_kept(sheet, steps, why, resolved, view or {}, **of)
             return had | {"steps": steps, "redo": True, "dropped": dropped}
         return had | {
@@ -4838,6 +4844,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def move_stop(folder: Path, move_id: str) -> None:
         """Closes what holds files of a catalog open: its previews and its idle uploads."""
+        coaching.moved()
         locks.release(folder)
         writers.release(folder)
         for path, thread in list(closing_now):
@@ -4963,7 +4970,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         open_root=lambda: store.root,
     )
 
-    coaching = agent_view.Coaching()
+    coaching = agent_view.Coaching(quiet)
     findings_view.add_routes(protected, owner=owner, project_of=project_of, coaching=coaching)
     next_pass.add_routes(protected, project_of=project_of, coaching=coaching)
     passes.add_routes(protected, owner=owner, project_of=project_of, workflows=workflows)
