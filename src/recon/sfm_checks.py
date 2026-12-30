@@ -75,7 +75,7 @@ MAJOR_SHARE, MAJOR_IMAGES = 0.1, 3
 # When a camera's principal point is freed (ADR-0041). The deviation and the shift are shares of
 # the photograph's long side. Measured 2026-12-30: a full ETH3D set's deviation was at most
 # 0.00045, a made-up weak one's (a flight straight down, a walk along or into a wall, an arc) at
-# least 0.0036. Of parts of the sets under 0.001, a model of 8 photographs or more was at worst
+# least 0.003. Of parts of the sets under 0.001, a model of 8 photographs or more was at worst
 # 1.25 times further from the truth for it, one of 3 to 5 up to 1.9 times. A camera of 1 to 6
 # photographs in a larger model was never further for it, and nearer than with it held whole: the
 # count is the model's, not the camera's. The furthest a freed centre moved was 0.0058; the limit

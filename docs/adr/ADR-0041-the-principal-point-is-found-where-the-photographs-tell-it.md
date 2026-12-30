@@ -40,7 +40,7 @@ ETH3D sets, against the truth, 288 made-up models with a known centre, and nine 
 photographs given a camera of their own:
 
 - A full set's deviation was at most 0.00045. A made-up weak set's (straight down over flat or
-  uneven ground, along a wall, into a corridor, a narrow arc) was at least 0.0036: all are refused.
+  uneven ground, along a wall, into a corridor, a narrow arc) was at least 0.003: all are refused.
 - Of parts under 0.001, a model of 8 photographs or more was at worst 1.25 times further from the
   truth for the adjustment; one of 3 to 5 photographs, up to 1.9 times.
 - **The count is the model's, not the camera's.** A camera of a few photographs in a larger model
