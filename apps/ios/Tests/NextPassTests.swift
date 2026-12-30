@@ -82,6 +82,14 @@ final class NextPassTests: XCTestCase {
             let spot = plan.spot(at, in: size)
             XCTAssertTrue(CGRect(origin: .zero, size: size).contains(spot), "\(at)")
         }
+        for mark in plan.marks {
+            let spot = plan.spot(mark.at, in: size), r = CGFloat(mark.radius ?? 0) * plan.scale(in: size)
+            XCTAssertTrue(CGRect(origin: .zero, size: size).contains(CGRect(x: spot.x - r, y: spot.y - r, width: 2 * r, height: 2 * r)), "a region is whole")
+        }
+        let placed = PlanFromAbove.apart([CGPoint(x: 10, y: 100), CGPoint(x: 10, y: 100), CGPoint(x: 12, y: 101), CGPoint(x: 200, y: 100)])
+        XCTAssertEqual(placed[0], CGPoint(x: 10, y: 100))
+        XCTAssertEqual(placed[3], CGPoint(x: 200, y: 100))
+        XCTAssertGreaterThanOrEqual(abs(placed[1].y - placed[2].y), 31.9)
         XCTAssertLessThan(plan.spot([0, 1], in: size).y, plan.spot([0, 0], in: size).y, "north is up")
     }
 

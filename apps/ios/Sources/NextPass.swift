@@ -167,9 +167,14 @@ struct PlanFromAbove: Equatable {
         // The points' strays would leave the subject a speck: the middle of them, and all that is marked.
         let kept: [[Double]] = photographs + marks.map(\.at) + stands.map(\.position) + arcs.flatMap { $0 }
         var low: [Double] = [], high: [Double] = []
+        // A region is drawn whole.
+        let rims = marks.flatMap { mark -> [[Double]] in
+            guard let r = mark.radius else { return [] }
+            return [[mark.at[0] - r, mark.at[1] - r], [mark.at[0] + r, mark.at[1] + r]]
+        }
         for axis in 0..<2 {
             let sorted = points.map { $0[axis] }.sorted()
-            var values = kept.map { $0[axis] }
+            var values = (kept + rims).map { $0[axis] }
             if !sorted.isEmpty {
                 let last = Double(sorted.count - 1)
                 values += [sorted[Int(last * 0.03)], sorted[Int(last * 0.97)]]
@@ -180,6 +185,18 @@ struct PlanFromAbove: Equatable {
         }
         self.low = low
         self.high = high
+    }
+
+    /// Where the numbers are written: a later one that would cover an earlier one is moved up.
+    static func apart(_ spots: [CGPoint], by gap: CGFloat = 32) -> [CGPoint] {
+        var done: [CGPoint] = []
+        for var spot in spots {
+            while let taken = done.first(where: { hypot($0.x - spot.x, $0.y - spot.y) < gap - 0.01 }) {
+                spot.y = taken.y - gap
+            }
+            done.append(spot)
+        }
+        return done
     }
 
     /// Where a point lies in a view of this size, x to the right and y up.
@@ -206,13 +223,18 @@ struct PlanFromAboveView: View {
                 .background(Ink.panel, in: RoundedRectangle(cornerRadius: 18))
                 .accessibilityElement()
                 .accessibilityLabel(spoken)
-            HStack(spacing: 14) {
-                key(Ink.accent, "your photographs")
-                key(Ink.warn, "needs more (measured)")
-                if !plan.stands.isEmpty { key(Ink.truth, "stand here (suggested)") }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) { keys }
+                VStack(alignment: .leading, spacing: 4) { keys }
             }
             .font(.caption).foregroundStyle(Ink.dim)
         }
+    }
+
+    @ViewBuilder private var keys: some View {
+        key(Ink.accent, "your photographs")
+        key(Ink.warn, "needs more (measured)")
+        if !plan.stands.isEmpty { key(Ink.truth, "stand here (suggested)") }
     }
 
     private var spoken: String {
@@ -223,7 +245,7 @@ struct PlanFromAboveView: View {
     private func key(_ colour: Color, _ words: String) -> some View {
         HStack(spacing: 4) {
             Circle().fill(colour).frame(width: 9, height: 9)
-            Text(words)
+            Text(words).fixedSize()
         }
     }
 
@@ -259,8 +281,14 @@ struct PlanFromAboveView: View {
             context.stroke(line, with: .color(Ink.truth), style: StrokeStyle(lineWidth: 3, lineCap: .round))
             dot(from, 6, Ink.truth)
         }
-        for mark in plan.marks {
-            let centre = plan.spot(mark.at, in: size)
+        let numbers = PlanFromAbove.apart(plan.marks.map { plan.spot($0.at, in: size) })
+        for (mark, centre) in zip(plan.marks, numbers) {
+            let place = plan.spot(mark.at, in: size)
+            if centre != place {
+                var leader = Path()
+                leader.addLines([place, centre])
+                context.stroke(leader, with: .color(mark.fixed ? Ink.truth : Ink.warn), lineWidth: 2)
+            }
             dot(centre, 17, .black.opacity(0.6))
             dot(centre, 15, mark.fixed ? Ink.truth : Ink.warn)
             let words = mark.fixed ? "\(mark.number) ✓" : "\(mark.number)"
