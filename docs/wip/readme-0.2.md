@@ -29,7 +29,7 @@ sent to a cloud service.
 
 ## Start
 
-**IN WORK:** one download for Mac and Linux, with Windows as a preview. Until it is merged, Recce
+**IN WORK:** one download for Mac and Linux. Until it is merged, Recce
 runs from its source code.
 
 You need a Mac with Apple silicon or an x86-64 Linux computer, `git`, `make`,
@@ -51,7 +51,7 @@ spot, go round again from higher up, and keep the zoom fixed.
   default limits.
 - The iPhone app is built with Xcode; it is not in the App Store.
 - The desktop app is not signed.
-- Windows and Intel Macs are not served (Windows: **IN WORK**).
+- Windows and Intel Macs are not served (Windows is planned for 0.3).
 
 ## Documentation
 

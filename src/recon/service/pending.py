@@ -404,6 +404,24 @@ def _try_lock(held: IO) -> bool:
     return True
 
 
+def _let_go(held: IO) -> None:
+    """Unlocks, then closes: a program being started has copies of this process's open files until
+    it runs, and closing alone leaves the lock with the copy."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            held.seek(0)
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(held, fcntl.LOCK_UN)
+    except OSError:
+        pass  # closing lets go of what is left
+    held.close()
+
+
 # Held by the one instance that writes: a second one, of the same home or not, in this process
 # or another, is refused until it is let go.
 IMPORTS = ".uploads/studio.lock"
@@ -433,7 +451,7 @@ class Locks:
                         return True
                 except OSError:
                     pass
-                self._held.pop(catalog).close()
+                _let_go(self._held.pop(catalog))
             path.parent.mkdir(parents=True, exist_ok=True)
             held = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+")
             if not _try_lock(held):
@@ -446,7 +464,7 @@ class Locks:
         with self._guard:
             for folder in [catalog] if catalog else list(self._held):
                 if held := self._held.pop(folder, None):
-                    held.close()
+                    _let_go(held)
 
     def end(self) -> None:
         """Everything let go, and nothing taken again: a process that was killed holds no lock,
