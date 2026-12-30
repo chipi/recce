@@ -9,7 +9,8 @@ You need a [running Studio](install.md). For a full pass you also need a
 1. On **Projects**, under **New project**, type the name of the place (at most 30 characters).
 2. Choose a **Workflow**. It decides what a full pass makes ([workflows](workflows.md)):
    **Camera photographs** for JPEG or HEIC from a camera, **Action camera**, **DSLR RAW**,
-   **iPhone with LiDAR** for the Recce phone app, and so on.
+   **iPhone with LiDAR** for the Recce phone app, and so on. The list starts at
+   **iPhone with LiDAR**, so change it for photographs from a camera.
 3. Press **Create project**.
 
 You can change the workflow later from the project card's menu, **Workflow…**.

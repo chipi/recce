@@ -4,8 +4,10 @@ You run Recce from its source code. The result of this page is a Studio open in 
 
 ## What you need
 
-- A Mac or a Linux computer. The Studio does not start on Windows.
-- `git`, `make`, [`uv`](https://docs.astral.sh/uv/) and Node.js with `npm`.
+- A Mac with Apple silicon on macOS 14 or newer, or an x86-64 Linux computer. The camera library
+  Recce installs (pycolmap) has no ready build for Intel Macs or ARM64 Linux, and the Studio does
+  not start on Windows.
+- `git`, `make`, [`uv`](https://docs.astral.sh/uv/) and Node.js 22.17 or newer with `npm`.
 - A network connection for the first install.
 
 ## Get and build
@@ -88,7 +90,9 @@ that is to run the stage:
   programs (`DensifyPointCloud` and the ones beside it) on `PATH` or in `openmvs/bin` under the
   tools folder. On a Linux node with Docker, an image of that build tagged
   `recce/openmvs:develop` works as well. OpenMVS is AGPL-3.0; Recce runs it as a separate
-  program.
+  program. The Recce folder holds a recipe for that image: `scripts/build-openmvs-image.sh`
+  builds it with Docker. The first build takes about 35 minutes on 24 cores, and `--jobs N` sets
+  how many compile side by side (24 unless you say otherwise).
 - **Brush**: take `brush_app` from [its releases](https://github.com/ArthurBrussee/brush) and put
   it on `PATH`.
 
