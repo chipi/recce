@@ -41,6 +41,8 @@ with how many photographs see each part and from how wide an angle
 ([ADR-0037](../adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)). It is there
 after a first look as after a full pass.
 
+- Where the photographs go round a subject and leave a side out, it says so and offers to fill it
+  ([ADR-0038](../adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md)).
 - It never says more than was measured. Where only the reason is known, it says no place.
 - "Fixed" is said of a place only when new photographs look at it and the new pass no longer names
   it. Otherwise it "cannot be compared".
@@ -53,7 +55,7 @@ after a first look as after a full pass.
 | --- | --- |
 | The plan drawn on a map, on the phone and in the Studio's view | The drawing is not agreed |
 | Words for a direction ("the left end") | Nothing measures which end is left for the person |
-| Parts that were never photographed | The surface stands only where the solve has points, so a side no photograph shows is not on it |
+| Parts never photographed, other than a side of a subject walked round | The surface stands only where the solve has points. A side is told from the cameras; a top, an underside or what was hidden behind something is not |
 | Places after a pass that kept no rough surface | An earlier pass, or too few points; the block says so |
 | Blurred or dark photographs that were placed, holes as a share | Those findings are not yet checked on real sets |
 | Whether a place is hidden from a photograph | The pictures are chosen by position and lens alone |
