@@ -137,12 +137,15 @@ def build(studio: Studio) -> MCPServer:  # noqa: C901 - one closure holds the to
         limit: Annotated[int, Field(ge=1, le=50)] = 20,
     ) -> dict[str, Any]:
         """What is not yet photographed well enough, from the preview: each gap's kind, severity,
-        instruction, position in the named frame, viewpoints and nearest photograph."""
+        instruction, position in the named frame, viewpoints and nearest photograph. Once a finished
+        full pass stands they are no tasks and carry no instruction: ask capture_advice."""
         return studio.get("projects", project_id, "gaps", kind=kind, cursor=cursor, limit=limit)
 
     @tool
     def capture_advice(project_id: ProjectId) -> dict[str, Any]:
-        """What to change in the next capture of this project."""
+        """What to photograph next. With a finished full pass it is the block "Before the next
+        pass", the same numbered things the Studio and the phone show; before one, the live
+        preview's advice."""
         return studio.get("projects", project_id, "advice")
 
     @tool

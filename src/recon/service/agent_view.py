@@ -33,7 +33,8 @@ from pydantic import BaseModel, Field
 from recon import workflows as wf
 from recon.agent.capabilities import total_memory_gb
 from recon.coach import COACH_VERSION
-from recon.project import Project, ProjectError, inventory, layout, library, measure
+from recon.coach.actions import ACTIONS
+from recon.project import Project, ProjectError, inventory, layout, library, measure, placement
 from recon.project.layout import LocationError
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError, resolve_within
@@ -190,6 +191,62 @@ def coach_view(document: dict) -> dict:
         "state": safe(document["state"]),
         "thresholds": safe(document["thresholds"]),
     }
+
+
+# Actions that ask for photographs. What to photograph is said by "Before the next pass" alone
+# (recon.next_pass), so a finding explains and never asks.
+ASKING = frozenset(a for a, said in ACTIONS.items() if said["kind"] == "capture") | {
+    "print-markers"
+}
+# Findings the block has a task of its own for, whatever their action is.
+IN_THE_BLOCK = ("photographs-left-out",)
+# Evidence that says how to photograph, or how many.
+_TOLD = ("photographs to add, at least", "the product's advice")
+
+
+def explanation(finding: dict) -> dict:
+    return finding | {"evidence": [e for e in finding["evidence"] if e["what"] not in _TOLD]}
+
+
+def explaining(document: dict) -> dict:
+    """The coach's analysis with nothing in it that is a second list of what to photograph."""
+    asked = ASKING | {
+        "from-scratch"
+        for f in document["findings"]
+        if f["id"] in IN_THE_BLOCK and "from-scratch" in f["plan"]
+    }
+    return document | {
+        "plan": [a for a in document["plan"] if a["id"] not in asked],
+        "findings": [explanation(f) for f in document["findings"]],
+    }
+
+
+def block_view(block: dict) -> dict:
+    """The block "Before the next pass" in the Studio's own words and order; a file's name
+    marked."""
+
+    def thing(said: dict) -> dict:
+        picture = said.get("picture")
+        return {
+            "number": said["number"],
+            "state": said["state"],
+            "places": len(said.get("places") or []),
+            "photograph": {
+                "run_id": safe(picture["run_id"], "run_id"),
+                "photo_id": marked(picture["photo_id"], ID_CHARS),
+            }
+            if picture
+            else None,
+        } | {k: _own(said[k]) for k in ("do", "why", "where")}
+
+    return {
+        "state_of_analysis": "computing" if "more" in block else "ready",
+        "things": [thing(t) for t in block["things"]],
+        "fixed": [
+            {"number": f["number"]} | {k: _own(f[k]) for k in ("do", "why")} for f in block["fixed"]
+        ],
+        "cannot_tell": [_own(s) for s in block["cannot_tell"]],
+    } | {k: _own(block[k]) for k in ("title", "change", "added", "headline", "note")}
 
 
 class CoachError(Exception):
@@ -404,6 +461,12 @@ class NewLogin(BaseModel):
     scope: Literal["read", "act"]
 
 
+_NOT_TASKS = (
+    "These are the live preview's places, not the finished full pass's. What to photograph is"
+    " capture_advice's Before the next pass."
+)
+
+
 def forgotten_said(reason: str | None) -> str | None:
     """A forgotten folder's name is a place on a disk."""
     if reason and reason.startswith("was on "):
@@ -424,6 +487,7 @@ def add_routes(  # noqa: C901 - one closure holds the route table
     workflows: wf.WorkflowStore,
     links: Links,
     coaching: Coaching,
+    next_block: Callable[[str, Project], dict],
 ) -> None:
     def require_reader(request: Request) -> None:
         if not (request.scope.get(AGENT) or auth.is_launch(bearer(request))):
@@ -693,27 +757,40 @@ def add_routes(  # noqa: C901 - one closure holds the route table
         doc = runtime(project).gaps()
         listed = [g for g in doc.get("gaps") or [] if kind is None or g.get("kind") == kind]
         rows = [gap_row(g) for g in listed[cursor : cursor + limit]]
+        # A finished pass that was given every photograph says what to do next, and these do not.
+        folder = full_pass_of(project, None)
+        standing = placement.standing(project, folder) if folder else None
+        seen = folder is not None and not (standing or {}).get("added")
+        if seen:
+            rows = [row | {"instruction": None} for row in rows]
         frame = doc.get("frame") or {}
         rec = (doc.get("reconstruction") or {}).get("id")
-        return {
-            # The preview's list: none is computed from a full pass.
-            "about": about(project, "preview", rec if isinstance(rec, str) else None),
-            "frame": {
-                "name": marked(frame.get("name")),
-                "id": safe(frame.get("id"), "id"),
-                "up": safe((frame.get("axes") or {}).get("up"), "up"),
-                "scale_state": safe(frame.get("scale_state"), "state"),
-            },
-            "viewpoints_are": "candidates, never an order: Recce knows no free space",
-            "gaps": rows,
-        } | _page(len(listed), cursor, len(rows))
+        return (
+            {
+                # The preview's list: none is computed from a full pass.
+                "about": about(project, "preview", rec if isinstance(rec, str) else None),
+                "frame": {
+                    "name": marked(frame.get("name")),
+                    "id": safe(frame.get("id"), "id"),
+                    "up": safe((frame.get("axes") or {}).get("up"), "up"),
+                    "scale_state": safe(frame.get("scale_state"), "state"),
+                },
+                "viewpoints_are": "candidates, never an order: Recce knows no free space",
+                "gaps": rows,
+            }
+            | _page(len(listed), cursor, len(rows))
+            | ({"not_tasks": _NOT_TASKS} if seen else {})
+        )
 
     @api.get("/agent-view/projects/{project_id}/advice", dependencies=reader)
     def advice(request: Request, project_id: str) -> dict:
         project = opened(request, project_id)
+        block = next_block(project_id, project)
+        if block["state"] == "none":
+            return {"about": about(project, None), "advice": safe(runtime(project).advice(None))}
         return {
-            "about": about(project, None),
-            "advice": safe(runtime(project).advice(None)),
+            "about": about(project, "full", block["reconstruction"]),
+            "before_the_next_pass": block_view(block),
         }
 
     def full_pass_of(project: Project, rec: str | None) -> Path | None:
@@ -762,7 +839,7 @@ def add_routes(  # noqa: C901 - one closure holds the route table
             raise HTTPException(500, "the analysis of this pass failed") from exc
         if found is None:
             return head | {"state_of_analysis": "computing", "retry_after_s": COACH_RETRY_S}
-        return head | {"state_of_analysis": "ready", **coach_view(found)}
+        return head | {"state_of_analysis": "ready", **coach_view(explaining(found))}
 
     def held_of(project: Project) -> dict:
         rt = running_preview(project)

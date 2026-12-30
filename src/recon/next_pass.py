@@ -112,6 +112,8 @@ class Seen:
     pieces: int = 1
     left_out: int = 0
     lenses: bool = False
+    # Surface is missing and much of what came out is in too few photographs.
+    too_few: bool = False
     # Whether the pass has a surface in which thin parts and holes can be looked for.
     surface: bool = False
     # The coach has not read the pass yet: what it finds is missing here, so far.
@@ -487,6 +489,20 @@ def _parts(seen: Seen) -> list[dict]:
     return found
 
 
+def _too_few(seen: Seen, parts: list[dict]) -> list[dict]:
+    """Where too few photographs see much of the subject and no place says which part."""
+    if not seen.too_few or any(p["id"].startswith("thin") for p in parts):
+        return []
+    return [
+        _thing(
+            "too-few",
+            "Go round twice more, once lower and once higher.",
+            "Too few photographs see much of it.",
+            "Which parts is not known.",
+        )
+    ]
+
+
 def _scattered(seen: Seen, keys: list[Key]) -> list[dict]:
     """The photographs not placed that stand alone: a task only where they are more than a
     handful."""
@@ -609,11 +625,13 @@ def things(seen: Seen) -> list[dict]:
     much = len(seen.missing) >= NOT_PLACED_MUCH * given
     first, then = (lost, []) if much else ([], lost)
     side, wide = _side(seen) or (None, False)
+    parts = _parts(seen)
     return [
         *_whole_set(seen),
         *first,
         *([side] if side and wide else []),
-        *_parts(seen),
+        *parts,
+        *_too_few(seen, parts),
         *([side] if side and not wide else []),
         *then,
         *_scattered(seen, alone),
@@ -743,7 +761,7 @@ def _side_after(
 
 def _carry_whole(now: list[dict], earlier: list[dict]) -> None:
     """What concerns the whole set and was already to do."""
-    whole = {"pieces", "tilt", "lenses", "left-out"}
+    whole = {"pieces", "tilt", "too-few", "lenses", "left-out"}
     said = {old["id"]: old for old in earlier if old["id"] in whole}
     for thing in now:
         if thing["id"] in said:
@@ -857,7 +875,8 @@ def block(
     if seen.rough is None:
         cannot.append(NO_ROUGH)
     headline = None
-    if not found:
+    # Of photographs added since, this pass can say nothing: not that none is needed.
+    if not found and not seen.added:
         headline = READING if seen.unread else NOTHING if surfaces else NO_SURFACE
     added = None
     if seen.added:

@@ -4986,6 +4986,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         workflows=workflows,
         links=links,
         coaching=coaching,
+        next_block=lambda pid, project: next_pass.answer(pid, project, coaching),
     )
 
     api.include_router(protected)
