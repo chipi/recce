@@ -104,7 +104,10 @@
           {#if pictures.length}
             <div class={['pictures', pictures.length > 1 && 'two']}>
               {#each pictures as p (`${p.run_id}/${p.photo_id}`)}
-                <PlanPicture load={() => thumbs.get(p.run_id, p.photo_id)} turn={p.turn} mark={p.mark} label={p.mark ? 'A photograph with the place circled' : 'A photograph near the place'} />
+                <figure>
+                  <PlanPicture load={() => thumbs.get(p.run_id, p.photo_id)} turn={p.turn} mark={p.mark} label={p.number ? `Photograph ${p.number}` : p.mark ? 'A photograph with the place circled' : 'A photograph near the place'} />
+                  {#if p.number}<figcaption>Photograph {p.number}</figcaption>{/if}
+                </figure>
               {/each}
             </div>
           {:else if !seenBy(thing).length}
@@ -142,12 +145,14 @@
   .chip.more { padding: 0 var(--sp-3); font: inherit; }
   .card { overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
   .card > * { flex: none; margin: 0; }
-  h1 { font-size: 20px; line-height: 1.3; display: flex; gap: var(--sp-3); align-items: flex-start; }
+  h1 { font-size: 18px; line-height: 1.3; display: flex; gap: var(--sp-3); align-items: flex-start; }
   .number { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--plan-weak); color: var(--plan-ink); font: 600 16px var(--mono); }
   .number.done { background: var(--plan-stand); }
   .dim { color: var(--text-dim); font-size: 14px; }
   .pictures { display: flex; justify-content: center; height: 150px; }
-  .pictures.two { gap: var(--sp-2); height: 140px; }
-  .pictures :global(canvas) { min-width: 0; }
+  .pictures.two { gap: var(--sp-2); height: 130px; }
+  figure { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  figure :global(canvas) { min-height: 0; }
+  figcaption { font-size: 13px; color: var(--text-dim); }
   .next { flex: none; min-height: 56px; border-radius: 28px; border: 0; background: var(--accent); color: var(--plan-ink); font-weight: 600; font-size: 18px; }
 </style>

@@ -12,6 +12,8 @@ export interface Picture extends Ref {
   /** Degrees clockwise that stand the picture upright; the mark is on the upright picture. */
   turn?: number;
   mark?: { x: number; y: number } | null;
+  /** A side's photographs: the place among the pass's, from 1. */
+  number?: number;
 }
 
 export interface Region {

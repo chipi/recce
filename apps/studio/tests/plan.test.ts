@@ -18,8 +18,8 @@ const side: NextThing = {
   id: 'side', kind: 'side', number: 2, state: 'new', do: 'Go round.', why: 'Why.', where: '',
   arc: { centre: [0, 0, 1], radius: 2, from_deg: 270, to_deg: 450, mid: 360 },
   stand: [{ position: [2, 0, 1.5], toward: [0, 0, 1], suggested: true }],
-  between: [ref('a'), ref('b')],
-  places: []
+  between: [{ ...ref('a'), number: 7 }, { ...ref('b'), number: 1 }],
+  places: [{ place: null, stand: [{ position: [2, 0, 1.5], toward: [0, 0, 1], suggested: true }] }]
 };
 const block = (things: NextThing[], more: Partial<NextPass> = {}): NextPass => ({
   state: 'ready', title: 'Before the next pass', change: null, added: null, headline: null, things, top: 3, note: null, cannot_tell: [], ...more
@@ -56,6 +56,11 @@ test('the arc of a side runs counter-clockwise from its first edge to its other,
   close(points[points.length - 1], [0, 2, 0]);
   close(points[(points.length - 1) / 2], [2, 0, 0]);
   assert.ok(points.every((p) => p[0] > -1e-6), 'the open side is the one with x above zero');
+});
+
+test('a side drawn from its one stand list once, not again from its empty place', () => {
+  assert.equal(planStands(block([side]), false).length, 1);
+  assert.equal(planMarks(block([side]), false).length, 1);
 });
 
 test('a side lies on the ground: its arc, its mark at the middle and its spots', () => {

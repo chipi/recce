@@ -494,7 +494,9 @@
     chosenThing
       ? seenBy(chosenThing).slice(0, 6).map((r) => {
           const own = chosenThing.picture && camKey(chosenThing.picture) === camKey(r) ? chosenThing.picture : null;
-          return { key: camKey(r), ref: r, turn: own?.turn ?? store.cam(camKey(r))?.turn ?? 0, mark: own?.mark ?? null };
+          const edge = chosenThing.between?.find((p) => camKey(p) === camKey(r));
+          const name = edge?.number ? `Photograph ${edge.number}` : `Photograph ${r.photo_id}`;
+          return { key: camKey(r), ref: r, turn: own?.turn ?? edge?.turn ?? store.cam(camKey(r))?.turn ?? 0, mark: own?.mark ?? null, name };
         })
       : []
   );
@@ -670,8 +672,8 @@
       <ul class="seeing" aria-label="Photographs that see task {chosenThing!.number}">
         {#each shownSeeing as p (p.key)}
           <li>
-            <button onclick={() => onpick(p.key)} aria-pressed={picked === p.key}>
-              <PlanPicture load={() => thumbs.get(p.ref.run_id, p.ref.photo_id)} turn={p.turn} mark={p.mark} label="Photograph {p.ref.photo_id}" />
+            <button onclick={() => onpick(p.key)} aria-pressed={picked === p.key} title={p.name}>
+              <PlanPicture load={() => thumbs.get(p.ref.run_id, p.ref.photo_id)} turn={p.turn} mark={p.mark} label={p.name} />
             </button>
           </li>
         {/each}
