@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -287,7 +288,13 @@ class Scales:
         found = effective[rec]
         units = measure.length(row["a"], row["b"])
         factor, relative = found["factor"], found["uncertainty"]
+        if found["gps"] and found["state"] == "metric-from-priors":
+            relative = None  # how far positions and model disagree, not the error of the size
         metres = None if factor is None else units * factor
+        # One standard deviation of what is known: the two picks and the size. The model's own
+        # shape is not in it.
+        picks = scale.ends_relative(units, row["pixel"], row["detail"])
+        sigma = None if metres is None or relative is None else metres * math.hypot(relative, picks)
         return {
             **{k: row[k] for k in ("id", "reconstruction", "frame", "a", "b", "name")},
             "visible": row["visible"],
@@ -297,7 +304,7 @@ class Scales:
             "current": rec in self.current().values(),
             "length_units": units,
             "length_m": metres,
-            "uncertainty_m": None if metres is None or relative is None else metres * relative,
+            "uncertainty_m": sigma,
         }
 
     def reference_row(self, row: dict) -> dict:

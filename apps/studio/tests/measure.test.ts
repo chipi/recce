@@ -5,6 +5,7 @@ import {
   IDLE,
   clipNear,
   formatMetres,
+  lengthNote,
   formatUnits,
   isClick,
   lengthText,
@@ -30,11 +31,11 @@ test('millimetres under a metre, centimetre precision to ten, decimetres beyond'
 });
 
 test('an uncertainty is in the unit of the length, and never a false zero', () => {
-  assert.equal(formatMetres(3.42, 0.031), '3.42 m ± 0.03');
-  assert.equal(formatMetres(0.412, 0.0031), '412 mm ± 3');
+  assert.equal(formatMetres(3.42, 0.0155), '3.42 m ± 0.03');
+  assert.equal(formatMetres(0.412, 0.0015), '412 mm ± 3');
   assert.equal(formatMetres(3.42, 0.001), '3.42 m ± <0.01');
   assert.equal(formatMetres(0.412, 0.0001), '412 mm ± <1');
-  assert.equal(formatMetres(12.44, 0.26), '12.4 m ± 0.3');
+  assert.equal(formatMetres(12.44, 0.13), '12.4 m ± 0.3');
   assert.equal(formatMetres(3.42, null), '3.42 m');
 });
 
@@ -43,7 +44,7 @@ test('an unscaled length is in units, never in metres', () => {
   assert.equal(formatUnits(0.012345), '0.0123 units');
   assert.equal(formatUnits(234.56), '235 units');
   assert.deepEqual(lengthText({ length_units: 2, length_m: null, uncertainty_m: null }), { text: '2.00 units', known: false });
-  assert.deepEqual(lengthText({ length_units: 1, length_m: 2, uncertainty_m: 0.02 }), { text: '2.00 m ± 0.02', known: true });
+  assert.deepEqual(lengthText({ length_units: 1, length_m: 2, uncertainty_m: 0.01 }), { text: '2.00 m ± 0.02', known: true });
 });
 
 const ray = (from: number[], to: number[]) =>
@@ -150,11 +151,18 @@ test("the panel names whose the model's scale is, and says GPS's uncertainty in 
   assert.equal(ownScale(gps), 'GPS');
   assert.equal(sizeMeta(gps), 'not checked');
   assert.equal(ownScale({ ...gps, gps: false }), "Phone's");
-  assert.equal(sizeMeta({ ...gps, gps: false }), '± 0.6%');
+  assert.equal(sizeMeta({ ...gps, gps: false }), '± 1.2%');
   assert.equal(ownScale({ model_state: 'from-markers' }), "Markers'");
   assert.equal(ownScale({ model_state: 'metric' }), "Model's");
   // A distance the person trusts is the size in force: its uncertainty is not GPS's.
-  assert.equal(sizeMeta({ ...gps, state: 'from-reference', uncertainty: 0.02 }), '± 2.0%');
+  assert.equal(sizeMeta({ ...gps, state: 'from-reference', uncertainty: 0.02 }), '± 4.0%');
   assert.equal(sizeMeta({ ...gps, factor: null, uncertainty: null }), 'unknown');
   assert.equal(sizeMeta({ ...gps, uncertainty: null }), '');
+});
+
+test('the list says what its ± covers, or why there is none', () => {
+  assert.equal(lengthNote([]), '');
+  assert.equal(lengthNote([{ length_m: null, uncertainty_m: null }]), '');
+  assert.match(lengthNote([{ length_m: 1, uncertainty_m: 0.01 }]), /two clicks.*not in it/);
+  assert.match(lengthNote([{ length_m: 1, uncertainty_m: null }]), /^No ±/);
 });

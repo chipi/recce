@@ -1290,7 +1290,10 @@ reads `server_job` when no job is named. A pass stored before it was kept has no
 the reconstruction they were picked on, so each row names it; a preview at the phone's poses is
 named `preview`. A measurement is `{"id", "reconstruction", "frame", "a", "b", "name", "visible",
 "created_at", "pixel", "detail", "current", "length_units", "length_m", "uncertainty_m"}`, the last
-two null while the size is unknown.
+two null while the size is unknown. `uncertainty_m` is one standard deviation, from the two picks and
+the size in force; the model's own shape is not in it. It is null where the size's error is not known:
+the phone's tracking, and GPS, whose figure is how far positions and model disagree. What a person
+reads after "±" is two of them (`scale.SHOWN_SIGMAS`, `measure.ts`).
 
 The **scale in force** of a reconstruction is `{"reconstruction", "state", "factor" (metres per
 model unit, or null), "uncertainty" (a fraction), "references", "agreement", "disagreement",

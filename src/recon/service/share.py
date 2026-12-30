@@ -16,6 +16,7 @@ from pathlib import Path
 
 import trimesh
 
+from recon.project import scale
 from recon.service.measure_api import told_once
 
 
@@ -44,7 +45,8 @@ def scale_sentence(found: dict, own: str) -> str | None:
     if found["state"] != "from-reference":
         apart = found.get("disagreement") or 0.0
         return f"{own} Compared with {given}: they differ by {abs(apart) * 100:.1f}%."
-    said = f"Size from {given} (±{found['uncertainty'] * 100:.1f}%)"
+    shown = scale.SHOWN_SIGMAS * found["uncertainty"]
+    said = f"Size from {given} (±{shown * 100:.1f}%)"
     if n == 1:
         return f"{said}, not checked against another."
     spread = found.get("agreement") or 0.0

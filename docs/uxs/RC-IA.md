@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.33 · 2026-12-30
+> Status · v0.35 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -193,7 +193,7 @@ before it. Without a mesh the button is off and its title says why.
 The outliner holds two sections of the tool:
 
 - **Measurements:** each with its name and length; show, hide, rename, delete, bring into view, and
-  "Set the size from this".
+  "Set the size from this". One line says what the "±" covers, or why there is none.
 - **Size:** what the size rests on and its uncertainty, the distances a person has given, each
   removable, and, for a model that has a scale of its own, one choice between that and the
   distances.
@@ -775,6 +775,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.35, 2026-12-30.** The "±" of a length counts its two clicks and holds 19 times in 20; a line
+  under the measurements says what it covers, and GPS gives none.
 - **v0.34, 2026-12-30.** What to photograph is said once: with a finished pass, "Before the next
   pass" in the Studio's Live page, the report, the phone and what an agent reads; the preview's gap
   list only without a pass or when its numbers are chosen; findings explain

@@ -442,6 +442,7 @@ def _scale(found: dict | None) -> dict:
     """What a length of this answer is worth. `found` is `Scales.effective`."""
     found = found or {}
     factor = found.get("factor")
+    by_gps = found.get("gps") and found.get("state") == "metric-from-priors"
     if factor is None:
         lengths = "arbitrary model units, not metres: the size is unknown"
     elif factor == 1:
@@ -451,7 +452,8 @@ def _scale(found: dict | None) -> dict:
     return {
         "state": found.get("state") or "arbitrary",
         "metres_per_model_unit": factor,
-        "uncertainty_rel": found.get("uncertainty"),
+        # GPS's figure is how far positions and model disagree, not the error of the size.
+        "uncertainty_rel": None if by_gps else found.get("uncertainty"),
         "lengths": lengths,
     }
 

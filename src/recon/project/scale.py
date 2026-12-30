@@ -23,6 +23,8 @@ from dataclasses import dataclass
 
 from recon.gps import UNKNOWN_ERROR
 
+# A "±" a person reads is this many standard deviations: the truth is within it 19 times in 20.
+SHOWN_SIGMAS = 2
 UNITS = {"mm": 0.001, "cm": 0.01, "m": 1.0, "in": 0.0254, "ft": 0.3048}
 CLICK_PIXELS = 2.0
 _END_FLOOR = 0.002
@@ -65,6 +67,11 @@ def end_sigma(length: float, pixel: float | None, detail: float | None) -> float
     return max(math.hypot(click, mesh), _END_FLOOR * length)
 
 
+def ends_relative(length: float, pixel: float | None, detail: float | None) -> float:
+    """What picking both ends adds to the uncertainty of a length, as a fraction of it."""
+    return math.sqrt(2) * end_sigma(length, pixel, detail) / length
+
+
 @dataclass
 class Estimate:
     factor: float  # metres per model unit
@@ -74,7 +81,7 @@ class Estimate:
 def estimate(
     length: float, metres: float, sigma_m: float, pixel: float | None, detail: float | None
 ) -> Estimate:
-    picking = math.sqrt(2) * end_sigma(length, pixel, detail) / length
+    picking = ends_relative(length, pixel, detail)
     return Estimate(metres / length, math.hypot(picking, sigma_m / metres))
 
 

@@ -143,6 +143,14 @@ When the references disagree, the markers are not used and the report says which
 When the model already has a size of its own, **Which scale to use** lets you keep it or use your
 distance.
 
+### What the ± of a length covers
+
+"3.42 m ± 0.03" counts how exactly your two points could be picked and how sure the size of the model
+is. If nothing else is wrong, the true length lies within it 19 times in 20. **It does not count a
+bend or a stretch in the model itself**: the way to see one is a second known distance, far from the
+first and in another direction. A length without a ± is in metres whose error is not known, such as
+those from GPS.
+
 ## Fit for
 
 Each stamp is a fixed rule over the datasheet, shown with what it needs. It reads **Ready**,

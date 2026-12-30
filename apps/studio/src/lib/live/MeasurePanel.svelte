@@ -1,6 +1,6 @@
 <script lang="ts">
   // The measurements of the project and where the model's size comes from (beside the layers).
-  import { formatMetres, lengthText, ownScale, sizeMeta, type Measurement } from '../measure.ts';
+  import { formatMetres, lengthNote, lengthText, ownScale, plusMinus, sizeMeta, type Measurement } from '../measure.ts';
   import type { Measurer } from '../measurer.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -13,7 +13,6 @@
   let { measurer, onframe }: { measurer: Measurer; onframe: (m: Measurement) => void } = $props();
   const scale = $derived(measurer.store.scale);
   const own = $derived(ownScale(scale));
-  const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
   let doomed = $state('');
 </script>
 
@@ -51,6 +50,7 @@
   {:else}
     <p class="note">None yet. Press M, then pick two points on the model.</p>
   {/each}
+  {#if lengthNote(measurer.list)}<p class="note">{lengthNote(measurer.list)}</p>{/if}
   {#if measurer.error && !measurer.form}<p class="note err">{measurer.error}</p>{/if}
 </Panel>
 
@@ -78,7 +78,7 @@
       <div class="ref">
         <span class="mono">{r.typed ?? formatMetres(r.distance_m)}</span>
         <span class="faint said" title={r.note ?? ''}>{r.note ?? ''}</span>
-        <span class="faint mono">± {percent(r.uncertainty)}</span>
+        <span class="faint mono">{plusMinus(r.uncertainty)}</span>
         {#if doomed === r.id}
           <button class="btn small" onclick={() => (doomed = '')}>Keep</button>
           <button class="btn small danger" onclick={(e) => e.detail < 2 && measurer.removeReference(r)}>Remove</button>

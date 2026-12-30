@@ -142,7 +142,8 @@ def test_one_distance_sizes_every_length_and_says_it_is_unchecked(client, app, p
     assert s["uncertainty"] == pytest.approx(expected)
     (row,) = client.get(f"{API}/projects/{pid}/measurements").json()["measurements"]
     assert row["length_m"] == pytest.approx(1.0)
-    assert row["uncertainty_m"] == pytest.approx(expected)
+    # The size's own, and the two picks of this length.
+    assert row["uncertainty_m"] == pytest.approx(math.hypot(expected, math.sqrt(2) * 0.005))
     assert client.get(f"{API}/projects/{pid}").json()["scale"]["factor"] == pytest.approx(2.0)
     (ref,) = client.get(f"{API}/projects/{pid}/scale-references").json()["references"]
     assert ref["typed"] == "2.00 m" and ref["note"] == "tape" and ref["current"] is True
@@ -192,7 +193,28 @@ def test_markers_keep_their_scale_and_uncertainty(client, app, pid):
     s = got_scale(client, pid)
     assert s["state"] == "from-markers" and s["uncertainty"] == 0.004 and s["checked"] is True
     (row,) = client.get(f"{API}/projects/{pid}/measurements").json()["measurements"]
-    assert row["length_m"] == 1.0 and row["uncertainty_m"] == pytest.approx(0.004)
+    assert row["length_m"] == 1.0 and row["uncertainty_m"] == pytest.approx(
+        math.hypot(0.004, math.sqrt(2) * 0.005)
+    )
+
+
+def test_a_small_length_carries_its_own_clicks(client, app, pid):
+    rec = fake_full(app, pid, "scaled-by-markers", markers={"check": 0.001, "markers": 2})
+    near = {"pixel": 0.01, "detail": 0.0}  # two pixels at each end are 0.02 of the model
+    add(client, pid, rec, *SHORT, **near)
+    add(client, pid, rec, *LONG, **near)
+    rows = client.get(f"{API}/projects/{pid}/measurements").json()["measurements"]
+    for row in rows:
+        assert row["uncertainty_m"] == pytest.approx(math.sqrt(2) * 0.02, rel=0.01)
+
+
+def test_gps_gives_a_length_no_uncertainty(client, app, pid):
+    gps = {"usable": True, "uncertainty_rel": 0.003}
+    rec = fake_full(app, pid, "metric-from-priors", gps=gps)
+    add(client, pid, rec, *LONG)
+    assert got_scale(client, pid)["gps"] is True
+    (row,) = client.get(f"{API}/projects/{pid}/measurements").json()["measurements"]
+    assert row["length_m"] == 1.0 and row["uncertainty_m"] is None
 
 
 def test_the_phones_preview_is_one_frame_under_its_own_name(client, app, pid):
