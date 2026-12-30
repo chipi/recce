@@ -85,6 +85,7 @@ nav:
       - prd/index.md
       - RC-PA Product reference: prd/RC-PA.md
       - PRD-0001 Large sets: prd/PRD-0001-large-sets.md
+      - PRD-0002 The phone in the field: prd/PRD-0002-the-phone-in-the-field.md
   - UX:
       - uxs/index.md
       - RC-IA Information architecture: uxs/RC-IA.md
