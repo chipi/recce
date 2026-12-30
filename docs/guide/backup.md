@@ -9,20 +9,24 @@ it where you want.
 2. On the catalog, press **Back up this catalog**.
 3. Choose what it holds:
     - **Everything**: originals, passes, products and the projects' settings.
-    - **Without what can be made again**: originals, records, measurements and settings. The
-      results of passes are left out; a new pass makes them again. What each pass was made with stays in.
+    - **Without what can be made again**: originals, records, measurements and settings. Viewing
+      copies, previews and the results of passes are left out; a new pass makes them again. What
+      each pass was made with stays in.
 4. Press **Download the backup**.
 
 The file is written while your browser saves it, so it takes as long as the download. Keep the
 Studio running until it ends. A download that breaks off leaves a file that does not open: make
 the backup again. Beside the button the Studio says when the last whole one was made.
 
+<!-- screenshot: Settings, Catalogs and storage, the backup dialog with the two choices -->
+
 Check that the disk you save to has room, and that it takes files larger than 4 GB (a disk
 formatted FAT32 does not).
 
 ## What is in it
 
-A folder for each project, the workflows you made that a project uses, and `READ ME.txt`, which
+A folder for each project, the workflows you made that a project uses with their develop presets,
+and `READ ME.txt`, which
 says in plain words what the file is and names anything that was missing or damaged.
 
 It holds no tokens, keys, share links, paired phones, linked servers or render nodes: set those up

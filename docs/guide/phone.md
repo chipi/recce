@@ -55,25 +55,70 @@ certificate from a public authority on a real domain and iPhone.
 
 - Pairing opens **Projects**. Open one or make one, then choose **Capture**.
 - **Video** (the default) keeps frames as you move; **Photo** takes one still per tap.
-- The next gap to fill shows on screen. **End** closes the run after the last photograph is sent
-  or queued.
+- While you capture, the next gap of the live preview shows on screen. **End** closes the run after
+  the last photograph is sent or queued.
 - Photographs stay on the phone until the Studio confirms them, so a lost connection loses
   nothing.
 - **Photographs** and **Video** in a project send files you already have, from the photo library
   or from Files, including a card reader.
-- **Results** shows a finished full pass. It needs the Studio started with `--ui`.
+## The results
+
+A project's screen says how its newest pass went: how many photographs were placed, **Partial
+result** or **Poor result**, whether photographs are newer than the pass, and a pass that is
+running or failed, with the reason.
+
+**View results** opens the finished pass: the mesh, the points or the splat, what the model does
+not know and the photographs that were not placed. A cameras-only pass shows where the photographs
+were taken and the points they share. The Studio must be started with `--ui`.
+
+<!-- screenshot: iPhone, a project's screen with Results, a partial pass -->
+
+## Start and stop passes from the phone
+
+This is off until you allow it: in the Studio, open **Pair a phone** and switch on **Phones may
+start and stop passes**. It then applies to every paired phone.
+
+<!-- screenshot: Pair a phone page with a made-up address and the switch "Phones may start and stop passes" -->
+
+On a project's screen, under **Results**:
+
+| When | Buttons |
+| --- | --- |
+| Photographs and no pass, or photographs added since the last | **Make a first look** (cameras only; not for photographs with depth) and **Full pass** (the project's workflow) |
+| A pass waits or runs | **Stop** |
+| A pass is done | **+ Dense mesh**, **+ Splat**, **+ Points** or **Make the splat again**, as they apply |
+
+Each button asks once and says what will run and on which node, and whether all of the pass is made
+again. An offer that cannot be taken is greyed, with the reason under it. Earlier passes, settings
+and the choice of nodes stay in the Studio.
+
+<!-- screenshot: iPhone, a project's screen with a pass running and Stop -->
+
+## Before the next pass
+
+After a full pass, the project's screen shows the same
+[Before the next pass](quality-report.md#before-the-next-pass) list as the Studio, with a plan from
+above. Open the plan to turn the rough surface with one finger and step through the items with
+**Next**. From the list you can capture, add photographs and, where the switch above is on, start a
+full pass. Without a finished pass the screen shows the preview's **Next capture** instead.
+
+<!-- screenshot: iPhone, a project's screen with Before the next pass -->
 
 ## Mobile data
 
-Photographs and videos go over Wi-Fi only. They wait on the phone otherwise, and the app says how
-many and how much. A phone's hotspot counts as mobile data. Small things do not wait: lists,
-advice and starting a pass work over any network.
+Photographs and videos go over Wi-Fi only. They wait on the phone otherwise, and the app says
+**Waiting for Wi-Fi**, how many and how much. A phone's hotspot counts as mobile data. The rest
+does not wait: lists, advice, results and starting a pass work over any network, and a large model
+you open uses your data.
 
-- **Send now over mobile data** sends what waits, and only that.
-- **Settings**, **Send photographs over mobile data** sends over mobile data from then on.
-- In Low Data Mode photographs wait either way, until you send them now.
-- When you start a capture with only mobile data, the app asks once. Without the photographs the
-  Studio builds no preview, and shows no gaps.
+- **Send now over mobile data** lets what waits go: that send, or that capture. It does not change
+  the setting.
+- **Settings**, **Send photographs over mobile data** (off by default) sends over mobile data from
+  then on.
+- In Low Data Mode photographs wait even with the setting on. The app says **Waiting: Low Data Mode
+  is on** and offers **Send now despite Low Data Mode**.
+- When you start a capture that cannot send, the app asks once: **Send as I capture** or **Keep for
+  Wi-Fi**. Until the photographs reach the Studio it builds no preview and shows no gaps.
 
 ## Try it without a Studio
 
