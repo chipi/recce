@@ -21,6 +21,8 @@ import math
 import re
 from dataclasses import dataclass
 
+from recon.gps import UNKNOWN_ERROR
+
 UNITS = {"mm": 0.001, "cm": 0.01, "m": 1.0, "in": 0.0254, "ft": 0.3048}
 CLICK_PIXELS = 2.0
 _END_FLOOR = 0.002
@@ -133,6 +135,7 @@ def effective(
     references: list[Estimate],
     trust: str = "model",
     gps: bool = False,
+    said: str | None = None,
 ) -> dict:
     """The one scale every surface shows: the model's own, or the person's distances.
 
@@ -156,7 +159,8 @@ def effective(
         # Whether the model's own metres are the files' GPS, as the datasheet's `scale.gps` says.
         "gps": gps,
         "checked": own == "from-markers",
-        "statement": _GPS_STATEMENT if gps else _OWN_STATEMENT.get(own or "", "Size unknown."),
+        "statement": said
+        or (_GPS_STATEMENT if gps else _OWN_STATEMENT.get(own or "", "Size unknown.")),
     }
     if found is None:
         return out
@@ -185,7 +189,12 @@ def effective(
     out["checked"] = out["checked"] or matches
     says = f"{which} {_percent(difference)} {way} than {named}"
     # With a check to report, the model's own statement must not go on to say there is none.
-    out["statement"] = out["statement"].replace("; not checked against a reference", "")
+    out["statement"] = (
+        out["statement"]
+        .replace("; not checked against a reference", "")
+        .replace(f" {UNKNOWN_ERROR}", "")
+        .replace(" Measure one long distance to check it.", "")
+    )
     out["statement"] += (
         f" Checked: {says}, within the {_percent(2 * found.relative)} the pick can tell."
         if matches

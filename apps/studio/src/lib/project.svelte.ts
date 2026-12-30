@@ -90,6 +90,9 @@ export class ProjectStore {
     const px = (this.datasheet?.sfm as { reprojection_px?: unknown } | undefined)?.reprojection_px;
     return typeof px === 'number' ? px : null;
   });
+  /** The long side, in px, of the pictures each reprojection error was measured in. */
+  readonly passPictureSide = $derived((this.datasheet?.sfm as { image_long_side?: number } | undefined)?.image_long_side ?? null);
+  readonly previewPictureSide = $derived(this.s.engineLatency?.working_long_side ?? null);
   readonly passTriangles = $derived((this.datasheet?.mesh as { triangles?: number } | undefined)?.triangles ?? null);
 
   // What the Live view draws: the preview's, or a photo-only pass's in that pass's frame.

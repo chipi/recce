@@ -40,6 +40,8 @@ MIN_WIDTH_OVER_RESIDUAL = 5.0
 # the way goes into the size and leaves no residual, so the residual alone understates.
 DRIFT_M = 2.0
 
+UNKNOWN_ERROR = "The size's error is not known: measure one distance to check it."
+
 _A = 6378137.0
 _E2 = 6.69437999014e-3
 
@@ -127,6 +129,23 @@ def _refused(counts: dict, reason: str) -> dict:
     }
 
 
+def _metres(value: float) -> str:
+    return f"{value:.1f} m" if value < 10 else f"{value:.0f} m"
+
+
+def statement(found: dict) -> str | None:
+    """A usable result in words, from its figures; None where they are not all there."""
+    residual, extent = found.get("residual_m"), found.get("extent_m")
+    if not residual or not extent:
+        return None
+    return (
+        "Metres from the GPS in the photographs' files. The GPS positions and the model typically"
+        f" differ by {_metres(residual['horizontal']['median'])} sideways and"
+        f" {_metres(residual['vertical']['median'])} in height, over {_metres(extent)}."
+        f" {UNKNOWN_ERROR}"
+    )
+
+
 def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
     """`cameras` are the solved ones (`photo_id`, `position` in model units), `positions` the
     photographs' `east`, `north`, `up` metres by the same id. None when no placed photograph
@@ -178,21 +197,21 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
     if float(np.median(both)) > MAX_MEDIAN_RESIDUAL_M:
         return _refused(
             counts,
-            "the positions do not fit where the cameras were solved: they are typically"
-            f" {np.median(both):.0f} m off",
+            "the positions do not fit where the cameras were solved: the two typically differ by"
+            f" {np.median(both):.0f} m",
         )
     if not (scale > 0 and size >= MIN_SIZE_OVER_RESIDUAL * rms):
         return _refused(
             counts,
-            "the photographs were taken too close together for it: the positions are off by"
-            f" about {rms:.1f} m over a capture about {2 * size:.0f} m across",
+            "the photographs were taken too close together for it: the positions and the model"
+            f" differ by about {rms:.1f} m over a capture about {2 * size:.0f} m across",
         )
     # Not from random halves of the cameras: GPS errors move together over a flight, so halves
     # agree far better than the size is right. An error that grows from one end of the flight to
     # the other changes the size by its share of the flight's length.
     relative = max(rms, DRIFT_M) / extent
     upright = width >= MIN_WIDTH_OVER_RESIDUAL * rms
-    return {
+    result = {
         "usable": True,
         **counts,
         "metres_per_model_unit": scale,
@@ -201,9 +220,5 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
         "source_mean": source[kept].mean(axis=0).tolist(),
         "target_mean": target[kept].mean(axis=0).tolist(),
         "up": rotation[2].tolist() if upright else None,
-        "statement": (
-            "Metres from GPS in the photographs' files, good to about"
-            f" {relative * 100:.1f}% and no better: consumer GPS is good to metres. Not checked"
-            " against a reference."
-        ),
     }
+    return result | {"statement": statement(result)}

@@ -1,5 +1,5 @@
 """Part 5 against a reference: cameras with known poses, a scanned or reference surface, and
-surveyed control points; each usable alone, and each not measured, with its reason, without its
+surveyed check points; each usable alone, and each not measured, with its reason, without its
 input. A reference has its own error and coverage: `kind` says what it was."""
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ class Measuring:
         runs: Runs | None,
     ) -> None:
         if (inputs.control_points is None) != (inputs.control_observations is None):
-            raise ValueError("give both --control-points and --control-observations")
+            raise ValueError("give both --check-points and --check-observations")
         self.inputs = inputs
         fit = None
         self.cameras = not_measured("no --reference-cameras given")
@@ -71,7 +71,7 @@ class Measuring:
                 "--reference-transform",
             ),
             (fit, "the reference cameras"),
-            (self.control.fit if self.control else None, "the control points"),
+            (self.control.fit if self.control else None, "the check points"),
         ):
             if found:
                 self.fit, self.aligned_by = found, said
@@ -89,7 +89,7 @@ class Measuring:
         if not self.fit:
             return self.surface.stated() | not_measured(
                 "nothing aligns the model to it: no --reference-transform, reference cameras or"
-                " control points that fit"
+                " check points that fit"
             )
         if not self.meshes:
             return self.surface.stated() | not_measured("no mesh in products")
@@ -100,7 +100,7 @@ class Measuring:
         }
 
     def part(self) -> dict:
-        control = not_measured("no --control-points given")
+        control = not_measured("no --check-points given")
         if self.control:
             control = self.control.said | ({"to_mesh": self.to_mesh} if self.to_mesh else {})
         return {

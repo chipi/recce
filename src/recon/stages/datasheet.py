@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from recon import pass_outcome
+from recon import gps, pass_outcome
 from recon.capture_set import YUP_TO_ZUP
 
 from . import memory, mesh_size
@@ -80,36 +80,35 @@ def _scale_and_limits(
             f" {'; '.join(refused['disagreeing'])}. Print at 100%, lay each sheet flat and do not"
             " move it while photographing."
         )
-    if not by_markers and state != "arbitrary":
+    if not by_markers:
         limits.append("No accuracy check: no reference or check points were given.")
     return state, limits
 
 
 def _gps_limits(sfm: dict, state: str) -> list[str]:
     """What the GPS in the photographs' files did and did not do (recon.gps)."""
-    gps = sfm.get("gps")
-    if not gps:
+    found = sfm.get("gps")
+    if not found:
         return []
-    if not gps["usable"]:
-        return [gps["statement"]]
+    if not found["usable"]:
+        return [found["statement"]]
     limits = []
-    if left := len(gps.get("left_out") or []):
+    if left := len(found.get("left_out") or []):
         limits.append(
             f"{_count(left)} had a GPS position that does not fit where the pictures put"
             f" {'it' if left == 1 else 'them'}; left out of the fit."
         )
-    if not gps.get("up_applied"):
+    if not found.get("up_applied"):
         limits.append(
             "The photographs were taken along a nearly straight line: GPS does not say which way"
             " is up or north."
         )
     if state == "scaled-by-markers":
-        over = gps["over_markers"]
-        what = "GPS gives up and north, and " if gps.get("up_applied") else ""
+        over = found["over_markers"]
+        what = "GPS gives up and north, and " if found.get("up_applied") else ""
         limits.append(
             f"{what}the markers give the size. The size GPS alone would give is"
-            f" {abs(over) * 100:.1f}% {'larger' if over > 0 else 'smaller'}, where GPS is good to"
-            f" about {gps['uncertainty_rel'] * 100:.1f}%."
+            f" {abs(over) * 100:.1f}% {'larger' if over > 0 else 'smaller'}."
         )
     return limits
 
@@ -279,11 +278,35 @@ def _lens_limits(sfm: dict, focal: dict, underwater: bool) -> list[str]:
     return limits
 
 
-def _statement(state: str, sfm: dict) -> str:
+# A scene this many times the marker length is told what a small error there does to it. A first
+# guess.
+MUCH_LARGER = 10
+
+
+def _leverage(markers: dict, extent_m: float) -> str:
+    from recon import markers as sheet
+
+    by_bar = markers.get("from") == "bars"
+    mm = sheet.BAR_MM if by_bar else sheet.SIDE_MM
+    times = extent_m * 1000 / mm
+    if times < MUCH_LARGER:
+        return ""
+    times = float(f"{times:.2g}")
+    cm = times / 10
+    across = f"{cm:.2g} cm" if cm < 100 else f"{cm / 100:.2g} m"
+    what = "between the two markers" if by_bar else "of a marker's side"
+    return (
+        f" A small marker sizes a large scene less surely: this model is about {times:.0f} times"
+        f" the {mm / 10:g} cm {what}, so 1 mm wrong there is {across} across the model. Measure"
+        " one long distance to check it."
+    )
+
+
+def _statement(state: str, sfm: dict, extent_m: float = 0.0) -> str:
     """The scale in one sentence. A size from markers carries what it assumes: a sheet printed at
     95% shrinks bar and sides together, and nothing in the photographs can tell."""
     if state == "metric-from-priors" and (sfm.get("gps") or {}).get("usable"):
-        return sfm["gps"]["statement"]
+        return gps.statement(sfm["gps"]) or sfm["gps"]["statement"]
     markers = sfm.get("markers") if state == "scaled-by-markers" else None
     if not markers or markers.get("check") is None:
         return STATEMENTS.get(state, "Size unknown.")
@@ -292,6 +315,7 @@ def _statement(state: str, sfm: dict) -> str:
         f"Sized from {count} printed {'marker' if count == 1 else 'markers'}, assuming the sheet"
         " was printed at 100% and lies flat;"
         f" {'it agrees' if count == 1 else 'they agree'} within {markers['check'] * 100:.1f}%."
+        f"{_leverage(markers, extent_m)}"
     )
 
 
@@ -357,10 +381,7 @@ def _sfm_limits(sfm: dict) -> list[str]:
     if upright.get("determined") is False:
         limits.append("Orientation not determined: the model is not turned upright.")
     elif upright.get("determined") and upright.get("from"):
-        limits.append(
-            f"Which way is up is estimated from {upright['from']} (confidence"
-            f" {upright['confidence']:.0%}), not measured."
-        )
+        limits.append(f"Which way is up is estimated from {upright['from']}, not measured.")
     if sfm.get("frame_from") == "camera orientations":
         limits.append(
             "The photographs were taken along a nearly straight line: how the model is turned"
@@ -622,13 +643,17 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     fused, dense = _frames(from_photos, sfm, state)
     underwater = _underwater(params, sfm)
     focal = _focal(sfm, underwater)
+    extent_m = float((mesh.high - mesh.low).max()) if mesh.vertices else 0.0
 
     sheet: dict[str, Any] = {
         "datasheet": 1,
         "reconstruction": "rec-" + str(params.get("job_id", "unknown")).removeprefix("job-"),
         "kind": "full",
         "made_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "scale": {"state": state, "statement": _weakened(_statement(state, sfm), state, focal)}
+        "scale": {
+            "state": state,
+            "statement": _weakened(_statement(state, sfm, extent_m), state, focal),
+        }
         | ({"markers": sfm["markers"]} if sfm.get("markers") else {})
         | ({"gps": sfm["gps"]} if sfm.get("gps") else {}),
         "registration": {"photos": counts.get("photos", len(cameras)), "registered": registered},

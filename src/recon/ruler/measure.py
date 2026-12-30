@@ -29,7 +29,7 @@ from recon.ruler.load import Camera, Reconstruction, Runs, cameras_of, load_mesh
 from recon.ruler.placement import at_phone_poses, placement
 from recon.ruler.render import Scene
 from recon.ruler.repeat import repeatability
-from recon.ruler.summary import summary
+from recon.ruler.summary import shown, summary
 from recon.service.pass_cameras import similarity
 
 
@@ -335,9 +335,9 @@ def _say(value: object) -> str:
 
 def table(card: dict) -> str:
     head = f"ruler {card['ruler_version']}: {card['measured']['folder']}"
-    wide = max(len(name) for name in card["summary"])
+    wide = max(len(shown(name)) for name in card["summary"])
     rows = [
-        f"  {name:<{wide}}  {_say(figure)}  [{figure['unit']}]"
+        f"  {shown(name):<{wide}}  {_say(figure)}  [{figure['unit']}]"
         for name, figure in card["summary"].items()
     ]
     return "\n".join([head, *rows, *_block_lines(card), *_named_lines(card)])

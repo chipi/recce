@@ -68,7 +68,8 @@ contributor.
 `make check` still runs everything on one machine. It is for the rare case that needs it: CI is
 down, a fault that shows only on macOS, or a change to the check itself. Tests that need a dataset,
 a GPU or OpenMVS are skipped in CI: run those by name, on a machine that has what they need, when
-the change touches them (`tests/preview/test_sfm_accuracy.py` for camera solving,
+the change touches them (`tests/preview/test_sfm_accuracy.py` for camera solving: agreement with reference cameras after a
+fit, a guard against getting worse and no measure of accuracy;
 `tests/test_openmvs_real.py` for the dense mesh).
 
 ## Licensing boundary

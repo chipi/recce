@@ -2298,7 +2298,7 @@ and the agent (execution).
 | `sfm/colmap` | 25 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 26 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 27 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2321,7 +2321,9 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   `port`, `from-prior` reads `undetermined`: the file's focal length is the in-air one. With
   `refits_failed` 2 the limit and the `outcome` reason say that the test could not be completed.
 - `scale.statement`: from markers, "Sized from N printed markers, assuming the sheet was printed at
-  100% and lies flat; they agree within X%". With an undetermined focal length it adds that lengths
+  100% and lies flat; they agree within X%". Where the mesh is ten times the marker length or more
+  (the bar, or a marker's side) it adds how large 1 mm of error on the sheet is across the model
+  and asks for a long distance to be measured. With an undetermined focal length it adds that lengths
   along the surface may hold and heights and depths do not. `scale.markers` may carry `dropped`.
   Markers that do not agree leave the state `arbitrary`, with `sfm.marker_check` and a limit that
   names them.
@@ -2329,10 +2331,14 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   one spot; an undetermined or file-given focal length; refraction under water; what straightening a
   wide lens cost; a fisheye model chosen by the camera maker's name, which may be wrong; video's
   rolling shutter and a video that names no camera; that up is estimated
-  from how the camera was held; a near-straight phone path; guided matching left out.
+  from how the camera was held (no figure: `sfm.upright.confidence` is a label of the method, not
+  a probability, and no surface shows it); a near-straight phone path; guided matching left out;
+  and, unless markers gave the size, that no accuracy was checked (the preview's datasheet says it
+  too).
 - With usable GPS ([ADR-0013](ADR-0013-gps-in-photographs-gives-size-up-and-place.md)):
-  `scale.state` `metric-from-priors`, a statement that names the GPS in the photographs' files and
-  its uncertainty, and `scale.gps` (repeated as `sfm.gps`): `usable`, `placed`, `with_gps`,
+  `scale.state` `metric-from-priors`, a statement that names the GPS in the photographs' files,
+  how far the positions and the model typically differ (`residual_m`) over `extent_m`, and that
+  the size's error is not known until a distance is measured (`uncertainty_rel` is in no text), and `scale.gps` (repeated as `sfm.gps`): `usable`, `placed`, `with_gps`,
   `used`, `left_out`, `extent_m`, `residual_m` (`horizontal` and `vertical`, each `median` and
   `max`), `uncertainty_rel`, `up_applied`, `statement`, `offset_m` where up is applied, and
   `over_markers` where printed markers gave the size (the state stays `scaled-by-markers`). The
@@ -2995,3 +3001,8 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** Several lenses are a finding only where the photographs of all but the most used
   one are two or more and 1 in 25 of the set (coach 0.8; no schema, protocol or stage version
   changes).
+- **2026-12-30.** Texts no longer show precision or agreement as accuracy: the GPS size states how
+  far positions and model differ, the estimate of up carries no percentage, the markers' size says
+  what a small marker does to a large scene, reprojection errors carry their picture size, a pass
+  with no caveat reads "Photographs placed", and the ruler's surveyed points are check points
+  (`datasheet/full` 27; stored values, API fields and the ruler's version are unchanged).

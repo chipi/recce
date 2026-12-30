@@ -144,9 +144,9 @@ def _reference(card: dict) -> dict:
         ("cameras_over_1pct", cameras, ("by_positions", "cameras_over", "over_1pct"), "cameras"),
         ("cameras_over_5pct", cameras, ("by_positions", "cameras_over", "over_5pct"), "cameras"),
         ("rotation_median", cameras, ("by_orientations", "rotation_deg", "median"), "degrees"),
+        ("control_loo_rms", control, ("leave_one_out", "rms"), "ref units"),
         ("control_rms", control, ("residual", "rms"), "ref units"),
         ("control_median", control, ("residual", "median"), "ref units"),
-        ("control_loo_rms", control, ("leave_one_out", "rms"), "ref units"),
     ):  # fmt: skip
         found = _figure(_dig(part, *path), unit)
         out[f"reference_{name}"] = found | ({} if "not_measured" in found else _against(card, name))
@@ -162,6 +162,11 @@ def _reference(card: dict) -> dict:
             found = _figure(_dig(surface), unit)
         out[f"reference_surface_{name}"] = found
     return out
+
+
+def shown(name: str) -> str:
+    """A figure's name in a table. The stored name stays, so that scorecards still compare."""
+    return name.replace("reference_control_", "reference_check_point_")
 
 
 def summary(card: dict) -> dict:

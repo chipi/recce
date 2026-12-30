@@ -100,8 +100,8 @@ final class ProjectCardTests: XCTestCase {
         }
         let complete = try card(#"{"state": "complete", "poor": false, "reasons": []}"#)
         XCTAssertEqual(complete.mark, .complete)
-        XCTAssertEqual(complete.mark?.words, "Complete")
-        XCTAssertEqual(complete.spoken, "Boat, complete")
+        XCTAssertEqual(complete.mark?.words, "Photographs placed")
+        XCTAssertEqual(complete.spoken, "Boat, photographs placed")
         let partial = try card(#"{"state": "partial", "poor": false, "reasons": ["14 were not placed"]}"#)
         XCTAssertEqual(partial.mark?.words, "Partial result")
         XCTAssertEqual(partial.spoken, "Boat, warning, partial result")

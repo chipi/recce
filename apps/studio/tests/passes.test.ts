@@ -64,7 +64,7 @@ test('two passes differ in what differs, and nothing else', () => {
   assert.deepEqual(differences(row(), other), [
     { label: 'Workflow', a: 'Camera, version 1', b: 'Camera, version 2' },
     { label: 'Working size', a: 'default', b: '2000' },
-    { label: 'Cameras', a: 'Complete', b: 'Poor result' },
+    { label: 'Cameras', a: 'Photographs placed', b: 'Poor result' },
     { label: 'Placed', a: '3 of 3', b: '2 of 3' },
     { label: 'Dense mesh', a: 'made', b: 'failed' },
     { label: 'Splat', a: 'not stated', b: 'made' },

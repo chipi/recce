@@ -194,7 +194,8 @@
 
     {#if raw}
       <section class="raw" aria-label="The datasheet">
-        <dl class="kv">{#each flat(sheet) as [k, v] (k)}<dt class="mono">{k}</dt><dd>{v}</dd>{/each}</dl>
+        <!-- The stored `confidence` is a label of the method, not a probability. -->
+        <dl class="kv">{#each flat(sheet).filter(([k]) => k !== 'sfm.upright.confidence') as [k, v] (k)}<dt class="mono">{k}</dt><dd>{v}</dd>{/each}</dl>
       </section>
     {/if}
   {/if}

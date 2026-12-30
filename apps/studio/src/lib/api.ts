@@ -400,6 +400,7 @@ export interface Snapshot {
   latency?: {
     received_to_placed?: EngineStat | null;
     received_to_gaps_updated?: EngineStat | null;
+    working_long_side?: number | null;
   };
 }
 

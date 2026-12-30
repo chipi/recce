@@ -65,11 +65,11 @@ one set. It refuses scorecards of another ruler version.
 | 1. Placement | How many photographs were used, and how consistently | Built |
 | 2. Repeatability | Does a second run give the same cameras | Built |
 | 3. Held-out views | Does the model predict photographs it never saw | Not built; "seen views" stands in |
-| 4. Completeness | How much of what was photographed is there | Built |
+| 4. Own coverage | How much of each picture the mesh covers, and where it is open | Built |
 | 4b. Surface agreement | Is the surface where the photographs put it | Built: against the sparse points; no figure yet from the pictures themselves |
 | 4c. Views per surface | How many photographs see each part of the surface, and from how far apart | Built |
 | 5. Scale | Is the size right | Built; needs known lengths |
-| 5b. Against a reference | Are the cameras and the surface right | Built: reference cameras, a reference surface, surveyed control points; needs the reference |
+| 5b. Against a reference | Are the cameras and the surface right | Built: reference cameras, a reference surface, surveyed check points; needs the reference |
 | 6. Honesty | Does the quality report say what is true | Not built |
 | 7. Cost | What it took | Built; needs the server's usage rows |
 | 8. The eye | Does it look right | The picture panel is built; the scoring by a person is not |
@@ -81,7 +81,8 @@ the number of pieces, the photographs the agreement check took out, the mean rep
 in pixels, the sparse points and their mean track length. The ruler does not compute these again.
 Points seen per photograph are not measured: the Studio keeps no observations.
 
-The reprojection error is read together with the number of sparse points and the track length: a
+The reprojection error is in pixels of the picture size the pass solved at, and is not the model's
+accuracy. It is read together with the number of sparse points and the track length: a
 stricter filter of outliers lowers the error while it loses points.
 
 ### 2. Repeatability
@@ -138,7 +139,10 @@ These photographs made the model, so this part shows whether the model agrees wi
 inputs, not whether it predicts new ones. True held-out views leave out every 8th photograph
 from the mesh and the splat; that needs a change in those steps and is not built.
 
-### 4. Completeness
+### 4. Own coverage
+
+The model measured against its own photographs. It is not completeness in the field's sense,
+which is recall against a scan (part 5b). A scorecard stores it under `completeness`.
 
 - **Covered share.** From each camera, one ray per pixel: the share of the picture whose ray
   first meets a surface that faces the camera. A hole that shows the back of a far wall does not
@@ -233,7 +237,7 @@ about scale is reported beside it.
 
 ### 5b. Against a reference
 
-The only part that says a result is right, not merely steady or complete. Three forms, each
+The only part that says a result is right, not merely steady or with few holes. Three forms, each
 usable alone. The scorecard states what the reference was (`--reference-kind`): a laser scan and
 surveyed points are close to truth; a publisher's own photogrammetric model is a reference, not
 truth.
@@ -252,18 +256,21 @@ truth.
   and 10 times the reference's point spacing, with the F-score at each, in the convention of
   Tanks and Temples. Mesh points beyond 30 spacings from any reference point are outside what
   the reference covers and are counted apart, not as errors.
-- **Control points** (`--control-points`, `--control-observations`): surveyed points and their
-  pixel positions in named photographs. Each point seen in two or more placed photographs is
-  triangulated from the pass's cameras; a similarity is fitted to the surveyed coordinates; the
-  residual per point is given in the survey's units, with its median, its rms and its largest.
-  Leaving each point out of the fit in turn and reporting its own error is the honest figure
-  where the same points fit and test.
+- **Check points** (`--check-points`, `--check-observations`; the old names
+  `--control-points` and `--control-observations` work too): surveyed points and their pixel
+  positions in named photographs, which the pass did not use. Each point seen in two or more
+  placed photographs is triangulated from the pass's cameras, and a similarity is fitted to the
+  surveyed coordinates. The headline figure leaves each point out of the fit that judges it, and
+  gives its error in the survey's units. The residual per point after a fit to all of them, with
+  its median, rms and largest, is given beside it and reads better than it is. A scorecard stores
+  this part under `control_points`, and its figures as `reference_control_*`; the printed table
+  calls them `reference_check_point_*`.
 
 Seen on the first sets it ran on: on a 31-photograph room with reference cameras, the reference
 named the run with a badly placed camera (4.6% of the scene, 6 degrees), which the repeat check
 had only called "unstable in every run"; and for another camera the repeat check's "placed
 differently in one run" pointed at the run the reference found best. A majority of runs is not
-a reference. On a published survey, two of 22 control points lay about 10 cm from where the
+a reference. On a published survey, two of 22 surveyed points lay about 10 cm from where the
 photographs put them while triangulating to a quarter of a pixel: a survey has errors too, and
 the median residual is read beside the rms.
 
@@ -315,7 +322,7 @@ The tests in `tests/ruler/` build a small scene with known cameras and prove:
   loop; a mesh scaled by 1.1 gives a length ratio of 1.1; a colour shift lowers the raw PSNR and
   the fitted one much less;
 - a patch of the mesh moved by a known distance moves the surface agreement by about that and
-  leaves the completeness figures; a hole filled with a flat patch in the wrong place raises the
+  leaves the own coverage figures; a hole filled with a flat patch in the wrong place raises the
   covered share and raises the hidden share;
 - a pair of runs has the same figures in whichever scorecard it appears;
 - one bridging triangle changes the pieces by area little;
@@ -328,7 +335,7 @@ to 13 decimal places on a test pair, checked once outside the test suite.
 
 - Every figure describes. None passes or fails a reconstruction.
 - Without a reference, the figures show consistency, not truth. Size and shape need known
-  lengths, survey points or a scan.
+  lengths, check points or a scan.
 - A blurred render of a flat surface scores well on SSIM: a photograph blurred by 3 pixels scored
   0.69 to 0.82 against its sharp self.
 - No figure yet comes from the pictures themselves through the mesh: agreement between two
@@ -346,9 +353,9 @@ to 13 decimal places on a test pair, checked once outside the test suite.
 - "Faces the camera" trusts the triangles' winding. It is checked on one OpenMVS mesh and one
   depth mesh.
 - Splats are not rendered, so a splat gets no figure and no picture yet.
-- On the first baseline the figures of completeness and of surface agreement ranked best the
+- On the first baseline the figures of own coverage and of surface agreement ranked best the
   run whose cameras the repeat check called into doubt. Without a reference the ruler cannot
-  tell a model that is right from one that is complete.
+  tell a model that is right from one with few holes.
 - The medians are steady because they are medians over hundreds of cameras and thousands of
   points. What differs between runs shows in the tails: the largest camera difference, the
   blocks, the detached area.

@@ -13,9 +13,10 @@
     missed = false,
     said = '',
     relaxed = false,
+    pictureSide = null,
     thumbs,
     onclose
-  }: { cam: Camera; fullPass?: boolean; missed?: boolean; said?: string; relaxed?: boolean; thumbs: ThumbCache; onclose: () => void } = $props();
+  }: { cam: Camera; fullPass?: boolean; missed?: boolean; said?: string; relaxed?: boolean; pictureSide?: number | null; thumbs: ThumbCache; onclose: () => void } = $props();
   const placedBy = $derived(cam.placed_by === 'device' ? 'the phone' : cam.placed_by === 'images' ? 'the images' : 'nothing yet');
 </script>
 
@@ -30,7 +31,7 @@
       <dt>Confirmed</dt><dd>{isConfirmed(cam) ? 'yes' : 'no'}</dd>
     {/if}
     {#if typeof cam.agreement_m === 'number'}<dt>Off the phone's position</dt><dd>{(cam.agreement_m * 100).toFixed(1)} <span class="unit">cm</span></dd>{/if}
-    {#if typeof cam.reprojection_px === 'number'}<dt>Reprojection error</dt><dd>{cam.reprojection_px.toFixed(1)} <span class="unit">px, median over its tracks</span></dd>{/if}
+    {#if typeof cam.reprojection_px === 'number'}<dt>Reprojection error</dt><dd>{cam.reprojection_px.toFixed(1)} <span class="unit">px{#if pictureSide} in {fullPass ? '' : 'pictures up to '}{pictureSide} px{fullPass ? ' pictures' : ''}{/if}, median over its tracks</span></dd>{/if}
     {#if typeof cam.depth_m === 'number'}<dt>Distance to what it shows</dt><dd>{cam.depth_m.toFixed(2)} <span class="unit">m</span></dd>{/if}
   </dl>
   {#if missed}<p class="note missed">Not placed by the full pass</p>{/if}

@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from recon.ruler import RULER_VERSION
-from recon.ruler.summary import OF_PAIRS
+from recon.ruler.summary import OF_PAIRS, shown
 
 # A group whose values are this close to one another has no spread: its runs are one sample.
 FLAT_WITHIN = 0.001
@@ -193,7 +193,7 @@ def _verdict(row: dict) -> str:
 
 def table(found: dict) -> str:
     rows = found["figures"]
-    wide = max((len(r["figure"]) for r in rows), default=10)
+    wide = max((len(shown(r["figure"])) for r in rows), default=10)
     two = "before" in (rows or [{}])[0]
     head = "min / median / max" + (": before | after | verdict, effect" if two else "")
     lines = [f"ruler {found['ruler_version']}  {head}"]
@@ -205,7 +205,7 @@ def table(found: dict) -> str:
             if row.get("no_spread"):
                 text += "  no spread: one sample"
         marks = " *" if row["notes"] else ""
-        lines.append(f"  {row['figure']:<{wide}}  {text}{marks}")
+        lines.append(f"  {shown(row['figure']):<{wide}}  {text}{marks}")
     notes = sorted({n for r in rows for n in r["notes"] if not n.startswith("node ")})
     lines += [f"  * {note}" for note in notes]
     if any(r.get("no_spread") for r in rows):
