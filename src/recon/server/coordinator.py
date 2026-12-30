@@ -26,7 +26,7 @@ from .fairness import Queueing
 from .holdings import Holdings
 from .housekeeping import Housekeeping
 from .late import LAPSE_ERROR, LAPSED, OPEN_TO_LATE_RESULT, STILL_HELD
-from .members import OWNER, Ownership, new_login_id
+from .members import OWNER, Claims, Ownership, new_login_id
 from .scores import Placing, Scoring, machine_of
 
 log = logging.getLogger("recon.server")
@@ -369,6 +369,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         self.lease_s = lease_s
         self.max_attempts = max_attempts
         self._lock = threading.RLock()
+        self._claims = Claims()
         # A task's cache key from its inputs and parameters, by task: read once, not every look.
         self._keys: dict[str, str] = {}
         # Whether a job is from scratch, by job: its spec is large and never changes in this.

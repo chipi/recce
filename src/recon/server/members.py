@@ -116,6 +116,40 @@ RESERVED_S = 3600.0
 _GB = 1024**3
 
 
+class Claim:
+    """What one upload under way will add to what its member has stored."""
+
+    def __init__(self, member_id: str, sha256: str) -> None:
+        self.member_id, self.sha256, self.bytes = member_id, sha256, 0
+
+
+class Claims:
+    """The uploads under way. They have a lock of their own: an upload that ends gives its claim
+    up without waiting for the coordinator."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: set[Claim] = set()
+
+    def of(self, member_id: str, but: str | None = None) -> int:
+        """What the member's uploads will add, those of the blob `but` aside; the same bytes sent
+        twice at once are kept once."""
+        most: dict[str, int] = {}
+        with self._lock:
+            for c in self._open:
+                if c.member_id == member_id and c.sha256 != but:
+                    most[c.sha256] = max(most.get(c.sha256, 0), c.bytes)
+        return sum(most.values())
+
+    def keep(self, claim: Claim) -> None:
+        with self._lock:
+            self._open.add(claim)
+
+    def drop(self, claim: Claim) -> None:
+        with self._lock:
+            self._open.discard(claim)
+
+
 class PairingGuard:
     """The pairing code in force and the wrong guesses at it. A wrong guess costs its address and,
     far later, the code: nobody on the network ends another's code with a handful."""
@@ -354,7 +388,24 @@ class Ownership:
             ).fetchone()[0]
 
     def check_room(self, member_id: str, more: int) -> None:
-        """StorageFullError when `more` bytes would take the member over its cap."""
+        """StorageFullError when `more` bytes, with what the member's uploads under way will add,
+        would take it over its cap."""
+        self._within_cap(member_id, more + self._claims.of(member_id))
+
+    def claim_room(self, claim: Claim, size: int) -> None:
+        """Holds `size` bytes of the member's room for an upload, until `end_claim`;
+        StorageFullError when they are not there. Asked again as an upload grows past what it
+        announced."""
+        with self._lock:
+            others = self._claims.of(claim.member_id, but=claim.sha256)
+            self._within_cap(claim.member_id, others + size)
+            claim.bytes = size
+            self._claims.keep(claim)
+
+    def end_claim(self, claim: Claim) -> None:
+        self._claims.drop(claim)
+
+    def _within_cap(self, member_id: str, more: int) -> None:
         cap = self.limits_of(member_id)["max_stored_gb"]
         if cap is not None and self.stored_bytes(member_id) + more > cap * _GB:
             raise StorageFullError(
@@ -379,13 +430,20 @@ class Ownership:
             self._grant(member_id, [sha256])
 
     def accept_upload(
-        self, sha256: str, member_id: str | None, token_sha256: str, grants: bool
+        self,
+        sha256: str,
+        member_id: str | None,
+        token_sha256: str,
+        grants: bool,
+        claim: Claim | None = None,
     ) -> bool:
         """Settle an upload that has just been verified. `grants`: the bytes become the member's.
         What a token uploads while it holds a task is noted against the task, so that it goes with
         the task's member. False when nothing holds the upload, which is then deleted: the task it
         was for is gone."""
         with self._lock, self._db:
+            if claim is not None:  # from here on the bytes are stored, not claimed
+                self._claims.drop(claim)
             if member_id and self._gone(member_id):
                 self._discard([sha256])
                 raise RemovedError(member_id)
@@ -404,7 +462,8 @@ class Ownership:
                 if not self.granted(member_id, [sha256]):
                     size = (self._blob_size(sha256) or 0) if self._blob_size else 0
                     try:
-                        self.check_room(member_id, size)
+                        # Others' claims are not held against bytes that are here.
+                        self._within_cap(member_id, size)
                     except StorageFullError:
                         self._discard([sha256])
                         raise

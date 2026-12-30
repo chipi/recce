@@ -1796,7 +1796,11 @@ A node's own cache is the node's part: see [privacy on nodes](#members-files-on-
 | Unfinished jobs (queued or running) | 20 | None unless set |
 
 An upload, a share or a job over the stored limit is `507`, a job over the job limit `429`, each with
-a sentence. A task's outputs count toward the member and are never refused for it.
+a sentence. A task's outputs count toward the member and are never refused for it. While an upload
+arrives, what it announced (or, where it announced nothing, what has arrived) is held for its member:
+uploads side by side share the room, and the one that does not fit is refused (at its start where it
+announced its size). The same bytes sent twice at once are held once, and an upload that ends or breaks gives up
+its hold. The holds are in memory, not in the database.
 
 **The disk reserve.** Nothing that arrives (an upload, a node's output, a share, a job) takes the
 server's disk below `limits.FREE_RESERVE_BYTES` (2 GiB): `507`. A full disk stops the database for
