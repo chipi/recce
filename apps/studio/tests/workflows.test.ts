@@ -56,6 +56,9 @@ test('a resting node is said to be resting, not offline', () => {
   assert.equal(waitReason('s/dense', null, [lap, node('b', 'offline')]), 'lap is resting (on battery): this step would wait.');
   assert.equal(waitReason('s/dense', ['lap'], [lap, node('b', 'idle')]), 'lap is resting (on battery): this step would wait.');
   assert.equal(waitReason('s/dense', null, [lap, node('b', 'busy')]), null);
+  // A resting node is waited for: nothing is left out of the pass for it.
+  const splat = { splat: { on: true, settings: {}, nodes: null } };
+  assert.equal(skipNote('splat', 's/splat', splat, [{ ...node('lap', 'idle'), stages: ['s/splat'], resting: 'on battery' }]), null);
 });
 
 test('a named node this Studio does not know is still listed', () => {

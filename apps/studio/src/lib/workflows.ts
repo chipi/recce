@@ -84,6 +84,8 @@ export function waitReason(stage: string, named: string[] | null, nodes: RenderN
 export function skipNote(step: string, stage: string, draft: WorkflowSteps, nodes: RenderNode[]): string | null {
   const extra = step === 'splat' || (step === 'dense' && !!draft.fused?.on);
   if (!extra || !draft[step]?.on || !waitReason(stage, draft[step].nodes, nodes)) return null;
+  // A resting node is waited for.
+  if (targetsOf(stage, draft[step].nodes, nodes).some((t) => t.offers && t.resting)) return null;
   return 'No node can run this now: it is skipped';
 }
 

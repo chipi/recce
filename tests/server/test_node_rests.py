@@ -85,7 +85,8 @@ def test_a_resting_node_is_given_no_task_and_says_why(
     queued = found["queue"][0]
     assert queued["can_run"] == []
     assert queued["reason"] == f"waiting: laptop is resting ({why})"
-    assert studio.get(f"{B}/jobs/{job}").json()["state"] == "queued"
+    status = studio.get(f"{B}/jobs/{job}").json()
+    assert status["state"] == "queued" and status["stages"][0]["reason"] == queued["reason"]
     assert "mesh/tsdf" in found["offered_stages"]
 
     machine.power, machine.free = MAINS, 8.0
