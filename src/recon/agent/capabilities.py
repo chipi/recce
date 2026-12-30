@@ -3,17 +3,23 @@
 The agent registers only the stages whose needs (`recon.stages.Needs`) the machine meets, and its
 memory as the owner's cap when one is set, else what the machine has. Probing is cheap and has no
 side effects: it reads the platform, counts memory, asks for a CUDA device and looks for external
-tools on PATH or in the data cache's tools folder.
+tools on PATH or in the data cache's tools folder. What a laptop is doing just now (its power
+source, its free memory) is read here too, and what it may give by default (ADR-0039).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import platform
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
+
+log = logging.getLogger("recon.agent")
 
 # Architecture names as Python reports them on each platform, folded to two.
 _ARCH = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "arm64", "aarch64": "arm64"}
@@ -69,6 +75,29 @@ class Machine:
     tools: tuple[str, ...] = field(default=())
 
 
+def _windows_memory():
+    """GlobalMemoryStatusEx; None when it does not answer."""
+    import ctypes
+
+    class _Status(ctypes.Structure):
+        _fields_ = [
+            ("length", ctypes.c_ulong),
+            ("load", ctypes.c_ulong),
+            ("total", ctypes.c_ulonglong),
+            ("avail", ctypes.c_ulonglong),
+            ("total_page", ctypes.c_ulonglong),
+            ("avail_page", ctypes.c_ulonglong),
+            ("total_virtual", ctypes.c_ulonglong),
+            ("avail_virtual", ctypes.c_ulonglong),
+            ("extended", ctypes.c_ulonglong),
+        ]
+
+    status = _Status()
+    status.length = ctypes.sizeof(_Status)
+    ok = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined]
+    return status if ok else None
+
+
 def total_memory_gb() -> float:
     """The machine's physical memory, in GB (10^9 bytes); 0 when it cannot be read."""
     try:
@@ -76,27 +105,244 @@ def total_memory_gb() -> float:
             return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1e9
     except (OSError, ValueError):
         pass
-    if platform.system() == "Windows":
-        import ctypes
-
-        class _Status(ctypes.Structure):
-            _fields_ = [
-                ("length", ctypes.c_ulong),
-                ("load", ctypes.c_ulong),
-                ("total", ctypes.c_ulonglong),
-                ("avail", ctypes.c_ulonglong),
-                ("total_page", ctypes.c_ulonglong),
-                ("avail_page", ctypes.c_ulonglong),
-                ("total_virtual", ctypes.c_ulonglong),
-                ("avail_virtual", ctypes.c_ulonglong),
-                ("extended", ctypes.c_ulonglong),
-            ]
-
-        status = _Status()
-        status.length = ctypes.sizeof(_Status)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
-            return status.total / 1e9
+    if platform.system() == "Windows" and (status := _windows_memory()) is not None:
+        return status.total / 1e9
     return 0.0
+
+
+class Power(NamedTuple):
+    """What the machine runs on; each None where it cannot be told."""
+
+    battery: bool | None  # it has a battery of its own
+    on_battery: bool | None
+    percent: int | None  # of the battery's charge
+
+
+_UNKNOWN_POWER = Power(None, None, None)
+_POWER_SUPPLIES = Path("/sys/class/power_supply")
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def _linux_power(supplies: Path = _POWER_SUPPLIES) -> Power:
+    if not supplies.is_dir():
+        return _UNKNOWN_POWER
+    charges, states, online = [], [], []
+    for supply in supplies.iterdir():
+        # A mouse or a keyboard has a battery too, of scope "Device".
+        if _read(supply / "scope") == "Device":
+            continue
+        kind = _read(supply / "type")
+        if kind == "Battery":
+            states.append(_read(supply / "status"))
+            if (charge := _read(supply / "capacity")).isdigit():
+                charges.append(min(int(charge), 100))
+        elif kind == "Mains" or kind.startswith("USB"):
+            if said := _read(supply / "online"):
+                online.append(said != "0")
+    if not states:
+        return Power(False, False, None)
+    on_battery = not any(online) if online else "Discharging" in states
+    percent = round(sum(charges) / len(charges)) if charges else None
+    return Power(True, on_battery, percent)
+
+
+def _mac_libraries():
+    """CoreFoundation and IOKit, with the types of the calls made of them."""
+    import ctypes
+
+    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+    ref, index = ctypes.c_void_p, ctypes.c_long
+    for function, result, arguments in (
+        (cf.CFStringCreateWithCString, ref, (ref, ctypes.c_char_p, ctypes.c_uint32)),
+        (cf.CFStringGetCString, ctypes.c_bool, (ref, ctypes.c_char_p, index, ctypes.c_uint32)),
+        (cf.CFNumberGetValue, ctypes.c_bool, (ref, index, ref)),
+        (cf.CFDictionaryGetValue, ref, (ref, ref)),
+        (cf.CFArrayGetCount, index, (ref,)),
+        (cf.CFArrayGetValueAtIndex, ref, (ref, index)),
+        (cf.CFRelease, None, (ref,)),
+        (iokit.IOPSCopyPowerSourcesInfo, ref, ()),
+        (iokit.IOPSCopyPowerSourcesList, ref, (ref,)),
+        (iokit.IOPSGetPowerSourceDescription, ref, (ref, ref)),
+    ):
+        function.restype, function.argtypes = result, arguments
+    return cf, iokit
+
+
+def _mac_sources() -> list[dict[str, str | int]]:
+    """IOKit's list of power sources, which is what `pmset` prints, with the fields read here."""
+    import ctypes
+
+    cf, iokit = _mac_libraries()
+    utf8, signed_int = 0x08000100, 9  # kCFStringEncodingUTF8, kCFNumberIntType
+
+    def value(entry: int, name: str) -> int | None:
+        key = cf.CFStringCreateWithCString(None, name.encode(), utf8)
+        try:
+            return cf.CFDictionaryGetValue(entry, key)
+        finally:
+            cf.CFRelease(key)
+
+    def fields(entry: int) -> dict[str, str | int]:
+        found: dict[str, str | int] = {}
+        for name in ("Type", "Power Source State"):
+            buffer = ctypes.create_string_buffer(64)
+            if (v := value(entry, name)) and cf.CFStringGetCString(v, buffer, 64, utf8):
+                found[name] = buffer.value.decode()
+        for name in ("Current Capacity", "Max Capacity"):
+            out = ctypes.c_int()
+            if (v := value(entry, name)) and cf.CFNumberGetValue(v, signed_int, ctypes.byref(out)):
+                found[name] = out.value
+        return found
+
+    info = iokit.IOPSCopyPowerSourcesInfo()
+    if not info:
+        raise OSError("IOKit gives no power sources")
+    sources = iokit.IOPSCopyPowerSourcesList(info)
+    try:
+        if not sources:
+            raise OSError("IOKit gives no list of power sources")
+        entries = (
+            iokit.IOPSGetPowerSourceDescription(info, cf.CFArrayGetValueAtIndex(sources, i))
+            for i in range(cf.CFArrayGetCount(sources))
+        )
+        return [fields(entry) for entry in entries if entry]
+    finally:
+        if sources:
+            cf.CFRelease(sources)
+        cf.CFRelease(info)
+
+
+def _mac_reading(sources: list[dict[str, str | int]]) -> Power:
+    for source in sources:
+        # A UPS is listed too, and is not the machine's own battery.
+        if source.get("Type") != "InternalBattery":
+            continue
+        now, full = source.get("Current Capacity"), source.get("Max Capacity")
+        percent = min(round(100 * now / full), 100) if now is not None and full else None
+        return Power(True, source.get("Power Source State") == "Battery Power", percent)
+    return Power(False, False, None)
+
+
+def _mac_power() -> Power:
+    return _mac_reading(_mac_sources())
+
+
+def _windows_reading(line: int, flag: int, percent: int) -> Power:
+    """SYSTEM_POWER_STATUS: ACLineStatus, BatteryFlag and BatteryLifePercent; 255 is unknown,
+    flag 128 no system battery."""
+    battery = None if flag == 255 else not flag & 128
+    on_battery = None if line == 255 else line == 0 and battery is not False
+    return Power(battery, on_battery, percent if battery and percent <= 100 else None)
+
+
+def _windows_power() -> Power:
+    import ctypes
+
+    status = (ctypes.c_ubyte * 12)()  # SYSTEM_POWER_STATUS: four bytes, then two 32-bit counts
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):  # type: ignore[attr-defined]
+        return _UNKNOWN_POWER
+    return _windows_reading(status[0], status[1], status[2])
+
+
+def power() -> Power:
+    """Never raises: what cannot be read is not known."""
+    try:
+        if sys.platform == "linux":
+            return _linux_power()
+        if sys.platform == "darwin":
+            return _mac_power()
+        if sys.platform == "win32":
+            return _windows_power()
+    except Exception:  # an agent must run on a machine that answers oddly
+        log.debug("the power source cannot be read", exc_info=True)
+    return _UNKNOWN_POWER
+
+
+def has_battery() -> bool | None:
+    return power().battery
+
+
+def _linux_available(meminfo: Path = Path("/proc/meminfo")) -> float | None:
+    for line in meminfo.read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) * 1024 / 1e9
+    return None
+
+
+def _mac_available() -> float | None:
+    """The share of memory macOS counts as free, the figure `memory_pressure` prints."""
+    import ctypes
+
+    value, size = ctypes.c_int(0), ctypes.c_size_t(4)
+    if ctypes.CDLL(None).sysctlbyname(
+        b"kern.memorystatus_level",
+        ctypes.byref(value),
+        ctypes.byref(size),
+        None,
+        ctypes.c_size_t(0),
+    ):
+        return None
+    return total_memory_gb() * value.value / 100 or None
+
+
+def _windows_available() -> float | None:
+    status = _windows_memory()
+    return None if status is None else status.avail / 1e9
+
+
+def available_memory_gb() -> float | None:
+    """What a new program could have just now; None where it cannot be read. Never raises."""
+    try:
+        if sys.platform == "linux":
+            return _linux_available()
+        if sys.platform == "darwin":
+            return _mac_available()
+        if sys.platform == "win32":
+            return _windows_available()
+    except Exception:
+        log.debug("the free memory cannot be read", exc_info=True)
+    return None
+
+
+# What a machine without a battery leaves to its system: the larger of these.
+_RESERVE_GB, _RESERVE_SHARE = 2.0, 0.10
+
+
+def default_limits(
+    total_gb: float, cores: int, battery: bool | None
+) -> tuple[float | None, int | None]:
+    """What a node gives when its owner set nothing: memory in GB and threads, None for no limit.
+    A machine with a battery is somebody's own computer: half of each. Another keeps a reserve."""
+    if battery:
+        return (round(total_gb / 2, 1) or None), max(cores // 2, 1)
+    if not total_gb:
+        return None, None
+    reserve = max(_RESERVE_GB, total_gb * _RESERVE_SHARE)
+    return round(max(total_gb - reserve, total_gb / 2), 1), None
+
+
+def fitted(
+    memory_gb: float | None, threads: int | None
+) -> tuple[float | None, int | None, list[str]]:
+    """The owner's limits with the machine's defaults where there are none, and which of
+    "memory" and "threads" are defaults."""
+    set_by_environment = os.environ.get("RECCE_THREADS", "").isdigit()
+    memory, cores = default_limits(total_memory_gb(), os.cpu_count() or 1, has_battery())
+    defaults = []
+    if memory_gb is None and memory:
+        memory_gb = memory
+        defaults.append("memory")
+    if threads is None and cores and not set_by_environment:
+        threads = cores
+        defaults.append("threads")
+    return memory_gb, threads, defaults
 
 
 def _has_cuda() -> bool:

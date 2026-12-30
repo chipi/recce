@@ -171,6 +171,8 @@ class SaidByNode(BaseModel):
 
 class LeaseBody(SaidByNode):
     agent_id: str
+    # Why the node takes no work just now (ADR-0039); an older node never says.
+    resting: str | None = Field(default=None, max_length=64)
 
 
 class HolderBody(BaseModel):
@@ -812,6 +814,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 "positions",
                 "cameras_only",
                 "rough_surface",
+                "resting",
             ],
             "scheme": scheme,
             "fingerprint": pin,
@@ -1156,6 +1159,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     @caller("node")
     def lease(body: LeaseBody, request: Request) -> Response | dict:
         try:
+            why = body.resting and _printable(body.resting, 64)
+            coord.note_resting(body.agent_id, owner_of(request), why or None)
             # Before any task, and for a paused node too: it still takes housekeeping.
             if commands := node_said(request, body, body.agent_id, busy=False):
                 return {"commands": commands}

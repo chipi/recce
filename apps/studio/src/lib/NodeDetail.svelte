@@ -2,7 +2,7 @@
   // Everything known of one node, and the owner's commands to it, beside or below the table.
   import { onMount } from 'svelte';
   import type { RenderNode } from './api.ts';
-  import { stateWords } from './workflows.ts';
+  import { nodeDot, nodeWords } from './workflows.ts';
   import { tasksWords, type Actions } from './servers.ts';
   import { holdsRows } from './care.ts';
   import { agoWords, stageName } from './nodeTable.ts';
@@ -53,10 +53,10 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside bind:this={root} aria-label="Node {n.name}" onkeydown={keys}>
   <header>
-    <span class={['dot', n.state]} aria-hidden="true"></span>
+    <span class={['dot', nodeDot(n)]} aria-hidden="true"></span>
     <div class="titles">
       <h3 bind:this={heading} tabindex="-1">{n.name}</h3>
-      <span class="dim">{stateWords[n.state]}</span>
+      <span class="dim">{nodeWords(n)}</span>
     </div>
     <button class="iconbtn" type="button" aria-label="Close the node's detail" title="Close" onclick={onclose}><Icon of={X} /></button>
   </header>
@@ -65,7 +65,7 @@
     <h4>Machine</h4>
     <dl>
       <dt>Machine</dt><dd>{n.machine.os ?? '?'} {n.machine.arch ?? ''}, {n.machine.cores ?? '?'} cores</dd>
-      <dt>Memory</dt><dd>{n.memory_gb ?? '?'} GB allowed{n.machine.memory_total_gb ? ` of ${n.machine.memory_total_gb}` : ''}</dd>
+      <dt>Memory</dt><dd>{n.memory_gb ?? '?'} GB allowed{n.machine.memory_total_gb ? ` of ${n.machine.memory_total_gb}` : ''}{n.machine.defaults?.includes('memory') ? ' (the default for this machine)' : ''}</dd>
       <dt>Can run</dt><dd>{n.backends.join(', ')}{n.machine.tools?.length ? ` · ${n.machine.tools.join(', ')}` : ''}</dd>
       <dt>Last seen</dt><dd>{agoWords(n.last_seen_s)}</dd>
       <dt>Build</dt><dd>{n.machine.build ?? 'from a checkout'}{#if studioBuild && n.machine.build && n.machine.build !== studioBuild}<span class="err"> · this Studio ships {studioBuild}: run the install line again</span>{/if}</dd>

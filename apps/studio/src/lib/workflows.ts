@@ -3,6 +3,11 @@ import type { Catalogue, CatalogueStep, NodeState, RenderNode, SettingSpec, Step
 
 export const stateWords: Record<NodeState, string> = { idle: 'Idle', busy: 'Working', paused: 'Paused', offline: 'Offline' };
 
+/** A node's state, or why it rests: it is reachable and takes no new work just now. */
+export const nodeWords = (n: { state: NodeState; resting?: string }) => (n.resting ? `Resting: ${n.resting}` : stateWords[n.state]);
+/** The state's dot; a resting node has the paused one's. */
+export const nodeDot = (n: { state: NodeState | null; resting?: string }) => (n.resting ? 'paused' : n.state);
+
 export function defaultWorkflowId(list: WorkflowSummary[]): string {
   const system = list.filter((w) => w.system);
   return (system.find((w) => w.id === 'iphone') ?? system[0])?.id ?? '';
@@ -42,7 +47,7 @@ export function stepsOn(catalogue: Catalogue, steps: WorkflowSteps): number {
   return catalogue.steps.filter((s) => s.kind === 'always' || steps[s.id]?.on).length;
 }
 
-export type Target = { name: string; state: NodeState | null; offers: boolean };
+export type Target = { name: string; state: NodeState | null; offers: boolean; resting?: string };
 
 /** A node whose version of a stage is behind the server's is given no task of it. */
 export const offers = (n: RenderNode, stage: string) => n.stages.includes(stage) && !n.behind?.includes(stage);
@@ -50,7 +55,7 @@ export const offers = (n: RenderNode, stage: string) => n.stages.includes(stage)
 /** The nodes a step would go to: those it names, or every known one that offers its stage.
     `state` is null for a named node this Studio does not know. */
 export function targetsOf(stage: string, named: string[] | null, nodes: RenderNode[]): Target[] {
-  const of = (n: RenderNode): Target => ({ name: n.name, state: n.state, offers: offers(n, stage) });
+  const of = (n: RenderNode): Target => ({ name: n.name, state: n.state, offers: offers(n, stage), ...(n.resting && { resting: n.resting }) });
   if (!named) return nodes.filter((n) => offers(n, stage)).map(of);
   return named.map((name) => {
     const n = nodes.find((x) => x.name === name);
@@ -64,8 +69,10 @@ export function waitReason(stage: string, named: string[] | null, nodes: RenderN
     return nodes.some((n) => n.stages.includes(stage))
       ? `Every node that offers ${stage} is older than the server: run the install line again. This step would wait.`
       : `No node this Studio knows offers ${stage}: this step would wait.`;
-  const ready = targetsOf(stage, named, nodes).some((t) => t.offers && (t.state === 'idle' || t.state === 'busy'));
-  if (ready) return null;
+  const targets = targetsOf(stage, named, nodes).filter((t) => t.offers);
+  if (targets.some((t) => !t.resting && (t.state === 'idle' || t.state === 'busy'))) return null;
+  const resting = targets.filter((t) => t.resting);
+  if (resting.length) return `${resting.map((t) => `${t.name} is resting (${t.resting})`).join(', ')}: this step would wait.`;
   return named
     ? 'None of the chosen nodes can take it now: this step would wait.'
     : `Every node that offers ${stage} is offline or paused: this step would wait.`;
@@ -77,6 +84,8 @@ export function waitReason(stage: string, named: string[] | null, nodes: RenderN
 export function skipNote(step: string, stage: string, draft: WorkflowSteps, nodes: RenderNode[]): string | null {
   const extra = step === 'splat' || (step === 'dense' && !!draft.fused?.on);
   if (!extra || !draft[step]?.on || !waitReason(stage, draft[step].nodes, nodes)) return null;
+  // A resting node is waited for.
+  if (targetsOf(stage, draft[step].nodes, nodes).some((t) => t.offers && t.resting)) return null;
   return 'No node can run this now: it is skipped';
 }
 

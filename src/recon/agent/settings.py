@@ -38,6 +38,8 @@ class Settings:
     docker_context: str = ""
     # This node's own id, which outlives a new pairing: two machines of one name stay two (m8).
     node_id: str = ""
+    # Take work on battery too, and keep a running task at any charge (ADR-0039).
+    on_battery: bool = False
 
 
 def node_id(settings: Settings) -> str:
@@ -148,6 +150,10 @@ def systemd_unit(settings: Settings, config: Path) -> str:
     return "\n".join(lines)
 
 
+# Below the person's own programs, and still given every idle core. A choice, not measured.
+MAC_NICE = 10
+
+
 def launchd_plist(settings: Settings, config: Path, log: Path) -> str:
     """A launchd agent. launchd cannot cap memory: on a Mac the cap is the agent's own promise.
     `Background` would let macOS starve it (a COLMAP model stalled for minutes, 2026-12-24)."""
@@ -170,6 +176,7 @@ def launchd_plist(settings: Settings, config: Path, log: Path) -> str:
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key><true/>
     <key>ProcessType</key><string>Standard</string>
+    <key>Nice</key><integer>{MAC_NICE}</integer>
     <key>StandardOutPath</key><string>{log}</string>
     <key>StandardErrorPath</key><string>{log}</string>
   </dict>

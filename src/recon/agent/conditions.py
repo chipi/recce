@@ -1,0 +1,89 @@
+"""Whether a node should work just now (ADR-0039): not on battery, not while the machine is short
+of memory; and, while it does work on mains power, not let it fall asleep from idleness."""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+import subprocess
+import sys
+from collections.abc import Callable
+
+from . import capabilities
+
+log = logging.getLogger("recon.agent")
+
+ON_BATTERY = "on battery"
+SHORT_OF_MEMORY = "short of memory"
+# A running task goes on, on battery, down to this charge. A choice, not a measurement.
+HAND_BACK_PERCENT = 40
+# New work waits while less memory than this is free, and starts again only at the second mark,
+# so that it does not flap. Shares of the machine's memory, up to a size. Choices, not measured.
+_SHORT_SHARE, _SHORT_MAX_GB = 0.15, 4.0
+_AGAIN_SHARE, _AGAIN_MAX_GB = 0.25, 6.0
+
+
+class Conditions:
+    def __init__(self, total_gb: float, on_battery_allowed: bool = False) -> None:
+        self.on_battery_allowed = on_battery_allowed
+        self.short_below = min(total_gb * _SHORT_SHARE, _SHORT_MAX_GB)
+        self.again_at = min(total_gb * _AGAIN_SHARE, _AGAIN_MAX_GB)
+        self._short = False
+
+    def resting(self) -> str | None:
+        """Why no new task is to be taken; None when one may be."""
+        if not self.on_battery_allowed and capabilities.power().on_battery:
+            return ON_BATTERY
+        free = capabilities.available_memory_gb()
+        mark = self.again_at if self._short else self.short_below
+        self._short = free is not None and free < mark
+        return SHORT_OF_MEMORY if self._short else None
+
+    def must_hand_back(self) -> bool:
+        """Whether a running task is to be given back now."""
+        if self.on_battery_allowed:
+            return False
+        found = capabilities.power()
+        return bool(
+            found.on_battery and found.percent is not None and found.percent < HAND_BACK_PERCENT
+        )
+
+    def on_mains(self) -> bool:
+        return not capabilities.power().on_battery
+
+    def keep_awake(self) -> Callable[[], None] | None:
+        return sleep_block()
+
+
+def sleep_block() -> Callable[[], None] | None:
+    """Keep the system from sleeping from idleness until the answer is called or this process
+    ends; the screen may still go dark, and a closed lid may still put it to sleep. None where
+    there is nothing to do it with."""
+    stdin = None
+    if sys.platform == "darwin" and (program := shutil.which("caffeinate")):
+        command = [program, "-i", "-w", str(os.getpid())]
+    elif sys.platform == "linux" and (program := shutil.which("systemd-inhibit")):
+        command = [program, "--what=idle", "--who=Recce", "--why=a render task", "--mode=block",
+                   "cat"]  # fmt: skip
+        stdin = subprocess.PIPE  # `cat` ends when this process does, and the block with it
+    else:
+        return None
+    try:
+        held = subprocess.Popen(  # noqa: S603 - a fixed argument list, no shell
+            command, stdin=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+    except OSError as exc:
+        log.warning("the machine may fall asleep during the task: %s", exc)
+        return None
+
+    def release() -> None:
+        if held.stdin is not None:
+            held.stdin.close()
+        held.terminate()
+        try:
+            held.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            held.kill()
+
+    return release

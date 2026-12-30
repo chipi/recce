@@ -25,12 +25,12 @@ export function agoWords(seconds: number): string {
 }
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-const online = (n: WarnedNode) => n.state === 'idle' || n.state === 'busy';
+const online = (n: WarnedNode) => !n.resting && (n.state === 'idle' || n.state === 'busy');
 
 export type PipelineCell = (typeof PIPELINE)[number] & {
   busy: number;
   free: number;
-  /** Offering the stage and not able to take it: offline, paused or older than the server. */
+  /** Offering the stage and not able to take it: offline, paused, resting or older than the server. */
   out: number;
   waiting: number;
   runners: string[];
@@ -48,8 +48,9 @@ export function pipelineCells(nodes: WarnedNode[], queue: QueuedTask[]): Pipelin
     const out = offering.length - able.length;
     const older = offering.some((n) => online(n) && !offers(n, p.stage));
     const waiting = queue.filter((q) => q.stage === p.stage).length;
+    const resting = offering.some((n) => n.resting && offers(n, p.stage));
     let line: string;
-    if (!able.length) line = older ? 'only nodes older than the server' : 'no node online';
+    if (!able.length) line = resting ? 'every node is resting' : older ? 'only nodes older than the server' : 'no node online';
     else if (!free) line = waiting ? `${busy} busy, none free: work waits` : `${busy} busy, none free`;
     else line = busy ? `${free} free · ${busy} busy` : `${free} free`;
     if (able.length && out) line += ` · ${out} out`;

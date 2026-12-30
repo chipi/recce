@@ -240,6 +240,8 @@ def run(
         stdin=subprocess.PIPE,
         env=_environment(allowed_gb, noted, peak),
         start_new_session=True,
+        # Windows: behind the person's programs, as the service file has it elsewhere. 0 there.
+        creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
     )
     try:
         _watch(proc, memory_gb, time_s, stop, measured, peak)
