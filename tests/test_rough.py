@@ -184,3 +184,38 @@ def test_the_surface_is_made_from_a_written_model(tmp_path):
     assert said["points"] == 2000 and said["triangles"] > 1000
     surface = rough.read(tmp_path / "rough.ply")
     assert surface.photo.max() < len(CAMERAS)
+
+
+def painted(distance_of_far: float, far_angle: int) -> tuple[rough.Surface, list[dict]]:
+    """Two equal squares of wall before the cameras, each vertex's evidence set by hand: the left
+    one well seen and near, the right one `distance_of_far` away with rays `far_angle` apart."""
+    side = 40
+    parts = []
+    for x, y in ((-3, 4.0), (3, distance_of_far)):
+        u, v = np.meshgrid(np.linspace(x - 2, x + 2, side), np.linspace(0, 3, side))
+        parts.append(np.column_stack([u.ravel(), np.full(side**2, y), v.ravel()]))
+    vertices = np.vstack(parts).astype(np.float32)
+    at = np.arange(side**2).reshape(side, side)
+    a, b, c, d = (at[i : side - 1 + i, j : side - 1 + j].ravel() for i in (0, 1) for j in (0, 1))
+    one = np.vstack([np.column_stack([a, b, c]), np.column_stack([b, d, c])])
+    triangles = np.vstack([one, one + side**2]).astype(np.int32)
+    count = len(vertices)
+    angle = np.repeat([60, far_angle], side**2).astype(np.uint8)
+    surface = rough.Surface(
+        vertices,
+        triangles,
+        np.zeros((count, 3), np.uint8),
+        np.full(count, 9, np.uint8),
+        angle,
+        np.zeros(count, np.uint16),
+    )
+    return surface, [camera(x) for x in (-3.0, -1.0, 1.0, 3.0)]
+
+
+def test_a_narrow_angle_counts_for_less_the_farther_the_part_is():
+    """The same walk gives a part three times as far a third of the angle: it is no fault of its
+    photographs."""
+    near, cameras = painted(4.0, 8)
+    assert [p["why"] for p in rough.places(near, cameras)] == ["one-side"]
+    far, cameras = painted(10.0, 8)
+    assert rough.places(far, cameras) == []

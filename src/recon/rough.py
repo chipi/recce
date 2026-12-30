@@ -49,6 +49,8 @@ BEHIND = 3.0
 PLACE_RADIUS = 0.6
 # A smaller share of the subject is not worth the walk.
 PLACE_SHARE = 0.015
+# Seen from one direction only, a part is there and only its depth is poor: a larger one is asked.
+ONE_SIDE_SHARE = 0.03
 # Of what lies within a place, at least this share is weak.
 WEAK_OF_BALL = 0.5
 MAX_PLACES = 5
@@ -364,10 +366,13 @@ def places(surface: Surface, cameras: Sequence[dict]) -> list[dict]:
     vertices = surface.vertices.astype(float)
     centres = np.array([c["position"] for c in cameras], float)
     typical = usual_distance(vertices, centres)
-    subject = cKDTree(centres).query(vertices)[0] <= BEHIND * typical
+    away = cKDTree(centres).query(vertices)[0]
+    subject = away <= BEHIND * typical
     area = _areas(surface) * subject
     total = area.sum()
-    views, angle = surface.views.astype(float), surface.angle.astype(float)
+    views = surface.views.astype(float)
+    # One walk gives a part twice as far half the angle: what is asked of it is half as much.
+    angle = surface.angle * np.maximum(away / typical, 1)
     weak = subject & ((views <= FEW_VIEWS) | (angle < NARROW_DEG))
     if not total > 0 or not weak.any():
         return []
@@ -391,7 +396,9 @@ def places(surface: Surface, cameras: Sequence[dict]) -> list[dict]:
             ball = np.array(ball)
             own = ball[left[ball]]
             worth = (area[own] * short[own]).sum()
-            enough = area[own].sum() >= max(PLACE_SHARE * total, WEAK_OF_BALL * area[ball].sum())
+            narrow = np.median(views[own]) > FEW_VIEWS
+            least = (ONE_SIDE_SHARE if narrow else PLACE_SHARE) * total
+            enough = area[own].sum() >= max(least, WEAK_OF_BALL * area[ball].sum())
             if enough and worth > most:
                 best, most = own, worth
         if best is None:

@@ -312,8 +312,10 @@ _UP = (
     " photographs of it.",
 )
 _SIDES = (
-    "Photograph the circled part again from a step to each side, 4 to 6 photographs.",
-    "Photograph each circled part again from a step to each side, 4 to 6 photographs.",
+    "Photograph the circled part again from several steps to each side, more the farther it is,"
+    " 4 to 6 photographs.",
+    "Photograph each circled part again from several steps to each side, more the farther it is,"
+    " 4 to 6 photographs.",
 )
 
 
@@ -327,8 +329,14 @@ def _rough(seen: Seen, place: dict, typical: float | None) -> dict:
         why, whys = f"Only {seen_by} it.", "Few photographs see them."
     else:
         do, many = _SIDES
-        why = "It is seen from one side only, so its depth can come out wrong."
-        whys = "They are seen from one side only, so their depth can come out wrong."
+        why = (
+            "All its photographs were taken from almost the same direction, so its depth can come"
+            " out wrong."
+        )
+        whys = (
+            "The photographs of each were taken from almost the same direction, so their depth can"
+            " come out wrong."
+        )
     return _at(
         seen,
         "thin",
@@ -431,7 +439,9 @@ def _kinds(seen: Seen) -> list[tuple]:
 def _parts(seen: Seen) -> list[dict]:
     """The places to photograph again, the rough surface's first."""
     typical = _subject_distance(seen)
-    found = [_rough(seen, place, typical) for place in seen.rough or []]
+    # A part few photographs see may be missing; one seen from one direction is only poor.
+    ordered = sorted(seen.rough or [], key=lambda place: place["why"] != "few")
+    found = [_rough(seen, place, typical) for place in ordered]
     for kind, points, do, why, many, whys in _kinds(seen):
         for point in points:
             if seen.cameras and _behind(seen, point, typical):

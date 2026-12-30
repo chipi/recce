@@ -201,9 +201,13 @@ def test_places_with_one_sentence_are_one_task_and_one_side_is_another():
     assert few["why"] == "Few photographs see them." and len(few["places"]) == 2
     assert few["where"] == "The circles mark the parts."
     assert side["do"] == (
-        "Photograph the circled part again from a step to each side, 4 to 6 photographs."
+        "Photograph the circled part again from several steps to each side, more the farther it"
+        " is, 4 to 6 photographs."
     )
-    assert side["why"] == "It is seen from one side only, so its depth can come out wrong."
+    assert side["why"] == (
+        "All its photographs were taken from almost the same direction, so its depth can come out"
+        " wrong."
+    )
 
 
 def test_a_part_high_above_the_cameras_is_said_to_be_high():
@@ -322,3 +326,10 @@ def test_the_map_is_thinned_and_seen_from_above():
     assert 2000 < len(found["points"]) <= next_pass.MAP_POINTS
     assert found["points"][0] == [0.0, 4.0, 10, 20, 30]
     assert next_pass.plan_map(seen(up=False)) is None
+
+
+def test_a_part_few_photographs_see_comes_before_one_seen_from_one_direction():
+    said = next_pass.block(
+        seen(rough=[rough_place(1.0, why="one-side", views=9), rough_place(3.0)])
+    )
+    assert [t["why"].split()[0] for t in said["things"]] == ["Only", "All"]
