@@ -13,6 +13,7 @@ from pathlib import Path
 
 from fastapi import APIRouter
 
+from recon import local
 from recon.project import Project, ProjectStore
 
 log = logging.getLogger("recon.service")
@@ -150,6 +151,17 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
         except (OSError, ValueError, KeyError, sqlite3.Error):
             return False
 
+    def of_server_job(server_job: str) -> tuple[Project, str] | None:
+        for catalog in catalogs.all():
+            try:
+                for project in ProjectStore(catalog.path, create=False).list():
+                    for job in project.jobs():
+                        if project.server_job(job["job_id"]) == server_job:
+                            return project, job["job_id"]
+            except Exception:  # its disk is away, or it cannot be read
+                log.debug("%s cannot be looked through", catalog.path, exc_info=True)
+        return None
+
     def found() -> list[dict]:  # noqa: C901 - one branch for each kind of work
         items: dict[tuple, dict] = {}
 
@@ -256,7 +268,23 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
                 add("full_pass_send", "Sending a full pass of {project} to its server",
                     control.project)  # fmt: skip
 
-        return list(items.values())
+        # Asked of the server itself: it holds passes of catalogs that are not open here.
+        compute = local.active(catalogs.home)
+        here = []
+        for server_job, progress in compute.passes() if compute else []:
+            project = (of_server_job(server_job) or (None,))[0]
+            catalog = project and catalog_of(project.path)
+            name = named(project) if project else None
+            here.append(
+                {
+                    "kind": "local_pass",
+                    "label": f"A full pass of {name or 'a project'} is running on this computer",
+                    "project": {"id": project.id, "name": name} if project else None,
+                    "catalog": {"id": catalog.id, "name": catalog.name} if catalog else None,
+                    "progress": progress,
+                }
+            )
+        return [*items.values(), *here]
 
     @router.get("/activity", dependencies=owner)
     def activity() -> dict:

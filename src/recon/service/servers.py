@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from recon import local
 from recon.project.store import new_id, now_iso
 from recon.tlspin import forget_turned, normal_pin, normal_server, same_server
 
@@ -155,11 +156,14 @@ def default(home: Path) -> dict | None:
 
 
 def find(home: Path, server: str | None) -> dict | None:
-    """The link for an address a job or a share recorded: the same address, or that address now
-    over https."""
+    """The link for an address a job or a share recorded: the same address, that address now
+    over https, or one this computer's own server had before it moved to another port."""
     if not server:
         return None
-    return next((s for s in entries(home) if same_server(server, s["server"])), None)
+    found = next((s for s in entries(home) if same_server(server, s["server"])), None)
+    if found is None and (moved := local.link.moved(home, server)):
+        return get(home, moved)
+    return found
 
 
 def at_place(home: Path, server: str) -> dict | None:

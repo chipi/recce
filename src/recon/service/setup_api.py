@@ -19,6 +19,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from recon import local
 from recon.project import layout, moves
 from recon.service import first_run, home, install, servers
 from recon.service.auth import Auth
@@ -130,7 +131,8 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
         return (
             len(listed) > 1
             or any(_holds_projects(c.path) is not False for c in listed)
-            or bool(servers.entries(folder))
+            # What the app linked by itself at this very start is no sign of earlier use.
+            or any(not local.link.is_local(folder, e) for e in servers.entries(folder))
             or bool(auth.pairings())
             or first_run.permissions_asked(folder)
         )
