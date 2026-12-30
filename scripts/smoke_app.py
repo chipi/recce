@@ -147,7 +147,9 @@ def main(argv: list[str]) -> int:  # noqa: C901 - one run, told in order
     ap.add_argument("--app", type=Path, required=True)
     ap.add_argument("--root", type=Path, required=True)
     ap.add_argument("--end", choices=("quit", "kill"), default="quit")
-    ap.add_argument("--picture", help="run after the pass, the app's process id in APP_PID")
+    ap.add_argument(
+        "--picture", help="run after the pass; APP_PID, APP_URL, APP_TOKEN_FILE are set"
+    )
     ap.add_argument("--wrapper", default="", help="put before the executable, for a display")
     args = ap.parse_args(argv)
     root, executable = args.root.resolve(), args.app.resolve()
@@ -240,9 +242,12 @@ def main(argv: list[str]) -> int:  # noqa: C901 - one run, told in order
             print("smoke: full pass done: " + ", ".join(s["stage"] for s in done["stages"]))
             if args.picture:
                 time.sleep(3)
-                subprocess.run(  # noqa: S603
-                    shlex.split(args.picture), env=env | {"APP_PID": str(shell)}, check=False
-                )
+                shown = {
+                    "APP_PID": str(shell),
+                    "APP_URL": f"http://127.0.0.1:{port}/projects/{project}",
+                    "APP_TOKEN_FILE": str(root / "studio" / "token"),
+                }
+                subprocess.run(shlex.split(args.picture), env=env | shown, check=False)  # noqa: S603
             seen |= descendants(shell)
             began = time.monotonic()
             os.kill(shell, signal.SIGTERM)
