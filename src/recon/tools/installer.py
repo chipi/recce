@@ -29,7 +29,6 @@ from recon.tools.catalog import (
     is_name,
     is_version,
     load,
-    not_offered,
 )
 from recon.tools.errors import (
     AlreadyInstallingError,
@@ -133,7 +132,10 @@ def state(
     states = {}
     for name, program in programs.items():
         folder = _folder(name, home)
-        download = program.platforms.get(platform)
+        try:
+            download, note = entry(name, platform, programs)[1], ""
+        except NotOfferedError as exc:
+            download, note = None, str(exc)
         installed, partial = False, 0
         if download is not None:
             installed = _is_installed(folder / program.version, program, download, platform)
@@ -148,7 +150,7 @@ def state(
             licence=program.licence,
             page=program.page,
             offered=download is not None,
-            note="" if download else not_offered(program.title, platform),
+            note=note,
             size=download.size if download else 0,
             unpacked_size=download.unpacked_size if download else 0,
             installed=installed,
@@ -199,7 +201,16 @@ def _locked(name: str, home: Path) -> Iterator[None]:
                 fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise AlreadyInstallingError(str(exc)) from exc
-        yield
+        try:
+            yield
+        finally:
+            # A program being started has a copy of this file for a moment: closing alone would
+            # leave the lock with it.
+            if os.name == "nt":
+                held.seek(0)
+                msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(held, fcntl.LOCK_UN)
 
 
 def _discard(version: Path) -> None:

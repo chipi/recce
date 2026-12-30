@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import fcntl
 import hashlib
 import io
 import json
@@ -732,3 +733,23 @@ def test_importing_needs_no_posix_only_module():
     subprocess.run(  # noqa: S603
         [sys.executable, "-c", code], check=True, env={**os.environ, "PYTHONPATH": str(src)}
     )
+
+
+def test_the_lock_is_free_while_a_copy_of_its_file_is_open(home, monkeypatch):
+    """What a program being started holds for a moment."""
+    copies = []
+    flock = fcntl.flock
+
+    def copied(held, how):
+        if how & fcntl.LOCK_EX:
+            copies.append(os.dup(held.fileno()))
+        return flock(held, how)
+
+    monkeypatch.setattr(fcntl, "flock", copied)
+    try:
+        for _ in range(2):
+            with installer._locked("openmvs", home):
+                pass
+    finally:
+        for copy in copies:
+            os.close(copy)

@@ -9,7 +9,7 @@
 The app of 0.2 is one thing to install and computes on the person's own computer. A model from
 photographs alone needs OpenMVS (AGPL-3.0) and a splat needs Brush (Apache-2.0); Recce ships
 neither. On 2026-12-24 the owner ruled that a node downloads nothing from outside its Studio. On
-2026-12-30 he made [a narrow exception](../wip/v2-plan-2026-12-26.md): the app on a person's own
+2026-12-30 the owner made [a narrow exception](../wip/v2-plan-2026-12-26.md): the app on a person's own
 computer fetches these two programs, only after a click on "Download", only from their makers'
 release pages, only in fixed versions whose checksum Recce knows. Other nodes get everything from
 their Studio, as before.
@@ -51,7 +51,8 @@ is the one Recce was tested with, not that it is free of faults or that its make
 
 - The makers' OpenMVS 2.4.0 is less accurate than the image built from newer source (the table in
   the version 2 plan).
-- The makers' Linux OpenMVS needs glibc 2.38 or newer and the system's `libgomp1`.
+- The makers' Linux OpenMVS needs glibc 2.38 or newer (Ubuntu 24.04) and the system's
+  `libgomp1`. The list holds the first; an older system is told so and is offered no download.
 - Whether having the app fetch an AGPL program from its maker carries any duty is not reviewed.
 - Nothing calls `recon.tools` yet.
 

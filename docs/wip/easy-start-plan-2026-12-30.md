@@ -182,7 +182,7 @@ Rejected: starting the app's node with `--on-battery` always, which also uses ba
 
 **`.deb`**, built with `dpkg-deb` from the `@electron/packager` output; no new npm or Python package. It installs by double-click on Ubuntu and Debian, adds the menu entry, declares system libraries (CI installs `libegl1 libgl1 libgomp1`, `ci.yml:30`) and can set up Chromium's sandbox in its install script. A `.tar.gz` serves other distributions, unsupported.
 - AppImage rejected: needs the execute bit set by hand, often an extra FUSE library, and Electron's sandbox fails under it on recent Ubuntu. These are from my knowledge, **not verified here**.
-- Brush's Linux build needs glibc 2.35, so state Ubuntu 22.04 or newer.
+- OpenMVS 2.4.0's Linux programs need glibc 2.38 and Brush's 2.35, so state Ubuntu 24.04 or newer. On an older one Recce says so and offers no download.
 - Closing the window quits on Linux (`main.mjs:406`); the quit question covers running work.
 
 **Mac, so only a certificate remains:** the `.dmg` (with `hdiutil`), a CI build of the app, and a release-set update feed are not built (RFC-0023:328, :365).

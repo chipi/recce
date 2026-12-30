@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform as platform_module
 import re
 import sys
@@ -40,6 +41,7 @@ class Download:
     executables: tuple[str, ...]  # paths inside the archive
     bin: str  # their folder inside the archive, "" for its root
     unpacked_size: int
+    glibc: str = ""  # the oldest C library its programs start with, on Linux
 
 
 @dataclass(frozen=True)
@@ -110,7 +112,9 @@ def _https(value: object, what: str) -> str:
 
 def _download(raw: object, what: str) -> Download:
     keys = {"url", "size", "sha256", "format", "executables", "bin", "unpacked_size"}
-    raw = _keys(raw, keys, what)
+    glibc = raw.get("glibc") if isinstance(raw, dict) else None
+    raw = _keys(raw, keys | ({"glibc"} if glibc is not None else set()), what)
+    _need(glibc is None or is_version(glibc), f"{what}: not a version of glibc")
     _need(is_sha256(raw["sha256"]), f"{what}: not a sha256")
     _need(raw["format"] in FORMATS, f"{what}: unknown format")
     folder, programs = raw["bin"], raw["executables"]
@@ -129,6 +133,7 @@ def _download(raw: object, what: str) -> Download:
         executables=tuple(programs),
         bin=folder,
         unpacked_size=_count(raw["unpacked_size"], what),
+        glibc=glibc or "",
     )
 
 
@@ -183,6 +188,33 @@ def not_offered(title: str, platform: str) -> str:
     return f"Recce has no download of {title} for {_SPOKEN.get(platform, 'this computer')}."
 
 
+def _glibc() -> str:
+    """This Linux's C library as a version, "" where it is another one or does not say."""
+    try:
+        said = os.confstr("CS_GNU_LIBC_VERSION") or ""
+    except (AttributeError, ValueError, OSError):
+        return ""
+    version = said.rpartition(" ")[2]
+    return version if is_version(version) else ""
+
+
+def too_old(title: str, download: Download, platform: str) -> str:
+    """Why this computer cannot start the programs of a download made for its platform, or ""."""
+    if not download.glibc or platform != current_platform():
+        return ""
+    have = _glibc()
+    if have and _numbers(have) >= _numbers(download.glibc):
+        return ""
+    return (
+        f"{title} needs a newer Linux: glibc {download.glibc} or later, and this one has"
+        f" {have or 'another C library'}."
+    )
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in version.split("."))
+
+
 def entry(
     name: str, platform: str | None = None, programs: dict[str, Program] | None = None
 ) -> tuple[Program, Download]:
@@ -194,4 +226,7 @@ def entry(
         raise NotOfferedError(f"no program {name!r}")
     if platform not in program.platforms:
         raise NotOfferedError(platform, not_offered(program.title, platform))
-    return program, program.platforms[platform]
+    download = program.platforms[platform]
+    if why := too_old(program.title, download, platform):
+        raise NotOfferedError(platform, why)
+    return program, download

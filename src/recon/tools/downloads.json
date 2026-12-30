@@ -33,7 +33,8 @@
             "TextureMesh"
           ],
           "bin": "",
-          "unpacked_size": 473844488
+          "unpacked_size": 473844488,
+          "glibc": "2.38"
         }
       }
     },
@@ -63,7 +64,8 @@
             "brush-app-x86_64-unknown-linux-gnu/brush_app"
           ],
           "bin": "brush-app-x86_64-unknown-linux-gnu",
-          "unpacked_size": 170970383
+          "unpacked_size": 170970383,
+          "glibc": "2.35"
         }
       }
     }

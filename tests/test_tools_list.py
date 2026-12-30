@@ -113,3 +113,18 @@ def test_a_list_that_is_wrong_is_refused(how):
 def test_a_list_that_is_not_one_is_refused(text):
     with pytest.raises(tools.DamagedListError):
         catalog.parse(text)
+
+
+@pytest.mark.parametrize(
+    ("have", "offered"),
+    [("glibc 2.38", True), ("glibc 2.41", True), ("glibc 2.35", False), ("", False)],
+)
+def test_a_linux_too_old_for_the_programs_is_told_so(monkeypatch, tmp_path, have, offered):
+    monkeypatch.setattr(catalog, "current_platform", lambda: "linux-x86_64")
+    monkeypatch.setattr(catalog.os, "confstr", lambda _: have)
+    found = tools.state(tmp_path, platform="linux-x86_64")["openmvs"]
+    assert found.offered is offered
+    assert ("newer Linux" in found.note) is not offered
+    if not offered:
+        with pytest.raises(tools.NotOfferedError, match=r"glibc 2\.38 or later"):
+            tools.entry("openmvs", "linux-x86_64")
