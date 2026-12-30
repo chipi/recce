@@ -354,3 +354,13 @@ def test_a_smaller_node_does_not_wait_for_a_roomier_one_that_rests(app, studio):
     assert reason["can_run"] == ["small"]
     _register(big, "big")  # started again: it says so anew if it still rests
     assert [n.get("resting") for n in _nodes(studio)["nodes"]] == [None, None]
+
+
+def test_a_resting_node_that_could_not_take_it_anyway_is_not_the_reason(app, studio):
+    node = _pair(app, "node", "small")
+    body = {"name": "small", "stages": ["mesh/tsdf"], "backends": ["cpu"], "memory_gb": 0.1}
+    body["versions"] = {"mesh/tsdf": STAGES["mesh/tsdf"].version}
+    agent = node.post(f"{B}/agents/register", json=body).json()["agent_id"]
+    app.state.coordinator.note_resting(agent, None, "on battery")
+    _job(studio)
+    assert "GB" in _nodes(studio)["queue"][0]["reason"]

@@ -1036,14 +1036,14 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             return f"waiting: no paired node offers {stage}"
 
         live = [a for a in offering if self._live(a) and not a["paused"]]
+        why = self._why_none_of(task, offering, live)
         awake = [a for a in live if not a["resting"]]
-        why = self._why_none_of(task, offering, awake)
-        if why and len(awake) < len(live) and self._why_none_of(task, offering, live) is None:
-            said = dict.fromkeys(
-                f"{a['name']} is resting ({a['resting']})" for a in live if a["resting"]
-            )
-            return f"waiting: {', '.join(said)}"
-        return why
+        if why or len(awake) == len(live) or not self._why_none_of(task, offering, awake):
+            return why
+        said = dict.fromkeys(
+            f"{a['name']} is resting ({a['resting']})" for a in live if a["resting"]
+        )
+        return f"waiting: {', '.join(said)}"
 
     def _why_none_of(
         self, task: sqlite3.Row, offering: list[sqlite3.Row], live: list[sqlite3.Row]
