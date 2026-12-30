@@ -3,7 +3,29 @@ phone and the Studio show, and what changed since the pass before (PRD-0002).
 
 It says only what a pass measured: once a pass stands, the live preview says nothing here. It
 computes nothing on a render node; the service (recon.service.next_pass) reads what is stored and
-hands it in as `Seen`."""
+hands it in as `Seen`.
+
+The task "the side you have not photographed" is one thing among `things`, at most one a pass. It
+has every field of any other thing (`place` is None; `picture` is the photograph at the first edge)
+and these:
+
+    "id": "side",
+    "kind": "side",
+    "arc": {
+        "centre": [x, y, z],  # what the photographs look at together, in the pass's frame
+        "radius": r,          # how far from it the other photographs stand, seen from above
+        "from_deg": a,        # the gap's first edge, 0 <= a < 360
+        "to_deg": b,          # its other edge, a < b < a + 360
+        "mid": m,             # its middle in degrees, (a + b) / 2
+    },
+    "stand": [{"position": [x, y, z], "toward": [x, y, z], "suggested": True}, ...],
+    "between": [photo, photo],  # the photographs at `from_deg` and at `to_deg`, in that order
+
+Angles are degrees counterclockwise from the frame's +x, seen from above (+z), as directions from
+`centre`; the gap runs counterclockwise from `from_deg` to `to_deg`. `stand` is ordered the same
+way, on the arc. A photo is {"run_id", "photo_id", "turn", "mark": None, "number"}, `number` its
+place among the pass's photographs in the order of capture, from 1. Only a pass with a known up
+has the task."""
 
 from __future__ import annotations
 
