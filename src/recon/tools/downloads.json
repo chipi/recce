@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "programs": {
+    "openmvs": {
+      "title": "OpenMVS",
+      "version": "2.4.0",
+      "licence": "AGPL-3.0",
+      "page": "https://github.com/cdcseacave/openMVS/releases/tag/v2.4.0",
+      "platforms": {
+        "macos-arm64": {
+          "url": "https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_macOS_arm64.zip",
+          "size": 68347008,
+          "sha256": "3d4c616c97031b1ab6e2eecb0ddd5614fb99513c0782a32c9350602faf38799b",
+          "format": "zip",
+          "executables": [
+            "InterfaceCOLMAP",
+            "DensifyPointCloud",
+            "ReconstructMesh",
+            "TextureMesh"
+          ],
+          "bin": "",
+          "unpacked_size": 182998160
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Ubuntu_x64.zip",
+          "size": 165398013,
+          "sha256": "7104ae1ddd6ca38fbca9e0e4a70b20af59e21e0b497eb7181c864fbf38ca8d00",
+          "format": "zip",
+          "executables": [
+            "InterfaceCOLMAP",
+            "DensifyPointCloud",
+            "ReconstructMesh",
+            "TextureMesh"
+          ],
+          "bin": "",
+          "unpacked_size": 473844488
+        }
+      }
+    },
+    "brush": {
+      "title": "Brush",
+      "version": "0.3.0",
+      "licence": "Apache-2.0",
+      "page": "https://github.com/ArthurBrussee/brush/releases/tag/v0.3.0",
+      "platforms": {
+        "macos-arm64": {
+          "url": "https://github.com/ArthurBrussee/brush/releases/download/v0.3.0/brush-app-aarch64-apple-darwin.tar.xz",
+          "size": 41447012,
+          "sha256": "65b2631398c839be3c1d4d7160fe2326389dec87830aac0710985e6690a1048c",
+          "format": "tar.xz",
+          "executables": [
+            "brush-app-aarch64-apple-darwin/brush_app"
+          ],
+          "bin": "brush-app-aarch64-apple-darwin",
+          "unpacked_size": 150512079
+        },
+        "linux-x86_64": {
+          "url": "https://github.com/ArthurBrussee/brush/releases/download/v0.3.0/brush-app-x86_64-unknown-linux-gnu.tar.xz",
+          "size": 44242224,
+          "sha256": "4f0f9a8785d1951c62df26aae247c02c5bba32b00f40b06df4e1c9b867399e20",
+          "format": "tar.xz",
+          "executables": [
+            "brush-app-x86_64-unknown-linux-gnu/brush_app"
+          ],
+          "bin": "brush-app-x86_64-unknown-linux-gnu",
+          "unpacked_size": 170970383
+        }
+      }
+    }
+  }
+}

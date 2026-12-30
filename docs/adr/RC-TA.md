@@ -35,6 +35,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
 | §components/mcp-server | MCP server | `recon mcp`, on stdio, for a person's own agent: a client of the Studio's HTTP API with an [agent login](#agent-logins), holding no logic of its own | `src/recon/mcp_server.py` | Partial: the read tools of [RFC-0024](../rfc/RFC-0024-ai-pathways.md) are built; no acting tool |
+| §components/programs | Programs | The list of programs a build may fetch for a person, and fetching, checking and unpacking them ([contract](#contractsprograms)) | `src/recon/tools/` | Partial: the list and the installer are built; nothing calls them |
 
 Components RC-04 names that no code holds yet: the recipe loader, the
 agent container files (`agents/`) and the rented-pool declarations (`infra/`).
@@ -2621,6 +2622,22 @@ task in such a folder. The OpenMVS container runs with `--network none`, `--cap-
 folder writable, under the owner's memory and thread limits; OpenMVS installed on the node runs
 without a container.
 
+### contracts/programs
+
+[ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md). `recon.tools`, for the app on a
+person's own computer. Built; no route, stage or agent calls it.
+
+| What | Holds |
+|---|---|
+| `recon/tools/downloads.json` | `{"schema": 1, "programs": {name: {"title", "version", "licence", "page", "platforms": {platform: {"url", "size", "sha256", "format": "zip" or "tar.xz", "executables", "bin", "unpacked_size"}}}}}`. Platforms are named as `scripts/dist_platforms.py` names them, and `windows-x86_64` |
+| `<home>/tools/<name>/<version>/installed.json` | Written last: `{"schema": 1, "program", "version", "platform", "sha256": of the archive, "files": {path: size}}` |
+| `state(home)` | Per listed program: whether there is a download for this computer, whether this build's version is installed, the bytes of an unfinished download, other versions on the disk |
+| `install(name, home, progress, cancel)` | The folder of the programs. `progress(phase, done, total)` with `downloading`, `checking`, `installing`; `cancel` is a `threading.Event` |
+| `bin_dir(name, home)`, `remove(name, home)` | The folder, or none; every version and unfinished download Recce put there |
+
+Each failure is a `ProgramError` whose text is one sentence for a person. One process at a time
+installs or removes a program.
+
 ## Constraints
 
 Non-negotiables. A change to one needs an ADR that supersedes it (RC-04 §1 holds the rationale).
@@ -2750,6 +2767,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
 | [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md) | A catalog is backed up as one streamed zip | Accepted; built, unpacked on macOS only |
 | [ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md) | A pass records everything that was chosen | Accepted; built |
+| [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
 
 ### Decisions awaiting an ADR
 
@@ -2766,6 +2784,9 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** A build lists the OpenMVS and Brush a person may fetch, and `recon.tools` installs
+  them: [contracts/programs](#contractsprograms),
+  [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md). Nothing calls it yet.
 - **2026-12-30.** `made_with.json` is [the record of a pass](#the-record-of-a-pass): everything that
   was chosen, under `format: 1`. It goes with an export without results and with a lean backup, and
   the server's `made_by` says each stage's version (ADR-0042). The iPhone app sends photographs and
