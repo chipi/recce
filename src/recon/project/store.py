@@ -99,7 +99,7 @@ _FILL_COLUMNS = (
     " json_extract(record, '$.wall_ns') / 1000000000, 'unixepoch')"
     " where taken is null and json_extract(record, '$.wall_ns') > 0",
 )
-# What a project made before workflows was made with, and what a new one gets unless told.
+# What a project made before workflows was made with.
 DEFAULT_WORKFLOW = {"id": "iphone", "version": 1}
 _picture_lock = threading.Lock()
 
@@ -230,6 +230,15 @@ def workflow_ref(found: object) -> dict:
     return dict(DEFAULT_WORKFLOW)
 
 
+def workflow_of(meta: dict) -> dict | None:
+    """The workflow a project's record says; None while its first photographs are still to choose
+    it. That is written as a null, which an older Recce reads as the default: a record without the
+    key is a project from before workflows."""
+    if "workflow" in meta and meta["workflow"] is None:
+        return None
+    return workflow_ref(meta.get("workflow"))
+
+
 class DamagedProjectError(ProjectError):
     """A project that cannot be opened: the message says why, in words a person can act on.
     Nothing is written into it."""
@@ -316,12 +325,33 @@ class Project:
         self.archived: bool = bool(meta.get("archived", False))
         # The owner's switch against losing it by one action (owner, 2026-12-26).
         self.protected: bool = bool(meta.get("protected", False))
-        self.workflow: dict = workflow_ref(meta.get("workflow"))
+        self.workflow: dict | None = workflow_of(meta)
         self.picture_pinned: bool = bool(meta.get("picture_pinned", False))
         self.layout = layout.of_project(path, self.id)
         self.catalog_layout = layout.of_catalog(self.layout.catalog)
         self._lock = threading.Lock()
         self._migrate()
+        if self.workflow is None:
+            self._keep_default()
+
+    def _keep_default(self) -> None:
+        """A project with photographs and no workflow got them from an older Recce, which ran it
+        on the default: it stays there."""
+        with contextlib.suppress(OSError, sqlite3.Error):
+            if self.catalog_path.is_file() and self.photo_count():
+                self.choose_workflow(DEFAULT_WORKFLOW)
+
+    def choose_workflow(self, ref: dict) -> bool:
+        """The workflow of a project that has none yet; False when it has one by now."""
+        path = self.recce_dir / "project.json"
+        with _picture_lock:
+            meta = json.loads(path.read_text())
+            if (found := workflow_of(meta)) is not None:
+                self.workflow = found
+                return False
+            meta["workflow"] = self.workflow = workflow_ref(ref)
+            atomic_write(path, json.dumps(meta, indent=2).encode())
+        return True
 
     @property
     def runs_dir(self) -> Path:
@@ -415,7 +445,9 @@ class Project:
             "thumbnail": self.thumbnail_at(),
             "picture_pinned": self.picture_pinned,
             # The names are the workflow store's to give; the project holds only the reference.
-            "workflow": {**self.workflow, "name": None, "latest_version": None},
+            "workflow": None
+            if self.workflow is None
+            else {**self.workflow, "name": None, "latest_version": None},
         }
 
     def placed_share(self) -> float | None:
@@ -1400,7 +1432,7 @@ class ProjectStore:
             "purpose": "measurement",
             "stays_home": True,
             "default_workflow": None,
-            "workflow": workflow_ref(workflow),
+            "workflow": None if workflow is None else workflow_ref(workflow),
             "frame": {"id": None, "georeference": None},
         }
         (staging / "recce" / "project.json").write_text(json.dumps(meta, indent=2))

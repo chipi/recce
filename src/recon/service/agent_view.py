@@ -556,10 +556,10 @@ def add_routes(  # noqa: C901 - one closure holds the route table
 
     def row_of(project: Project) -> dict:
         found = project.summary()
-        workflow = found["workflow"]
-        with contextlib.suppress(wf.WorkflowError):
-            name = workflows.get(workflow["id"], workflow["version"])["name"]
-            workflow = {**workflow, "name": name}
+        if workflow := found["workflow"]:
+            with contextlib.suppress(wf.WorkflowError):
+                name = workflows.get(workflow["id"], workflow["version"])["name"]
+                workflow = {**workflow, "name": name}
         return {
             "project_id": project.id,
             "name": marked(found["name"]),

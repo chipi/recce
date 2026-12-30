@@ -40,7 +40,12 @@ def meta_file(app, pid):
     return app.state.store.get(pid).recce_dir / "project.json"
 
 
+def choose(client, pid, wid="iphone"):
+    assert client.patch(f"{API}/projects/{pid}", json={"workflow": {"id": wid}}).is_success
+
+
 def test_the_list_carries_the_catalogue_and_who_uses_what(client, project):
+    choose(client, project)
     body = client.get(f"{API}/workflows").json()
     assert set(body) == {"catalogue", "workflows"}
     assert set(body["catalogue"]) == {"phases", "steps"}
@@ -137,7 +142,7 @@ def test_the_routes_need_a_token(app, method, path):
 
 
 def test_a_project_has_a_workflow(client, app):
-    pid = new_project(client)
+    pid = new_project(client, workflow={"id": "iphone"})
     assert project_workflow(client, pid) == IPHONE
     assert client.get(f"{API}/projects").json()[0]["workflow"] == IPHONE
     assert json.loads(meta_file(app, pid).read_text())["workflow"] == {"id": "iphone", "version": 1}
@@ -196,6 +201,7 @@ def test_a_workflow_that_is_gone_has_no_name(client, app):
 
 
 def test_an_import_may_choose_another_workflow(client, project, app, tmp_path):
+    choose(client, project)
     folder = tmp_path / "shots"
     folder.mkdir()
     (folder / "a.png").write_bytes(png_bytes())

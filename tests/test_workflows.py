@@ -251,8 +251,9 @@ def test_the_system_workflows_ask_for_the_products_that_fit_them():
     ("files", "expected"),
     [
         (["a.ARW", "b.arw"], "dslr"),
-        (["a.jpg", "b.dng"], "dslr"),
+        (["a.jpg", "b.dng"], "camera"),
         (["GX01.MP4"], "action"),
+        (["a.jpg", "GX01.MP4"], "camera"),
         (["a.jpg", "b.heic"], "camera"),
         ([], "camera"),
     ],
@@ -260,6 +261,7 @@ def test_the_system_workflows_ask_for_the_products_that_fit_them():
 def test_suggest(files, expected):
     got = wf.suggest(files)
     assert got["id"] == expected and got["reason"]
+    assert wf.suggest(files, captured=True)["id"] == "iphone"
 
 
 def test_the_raw_and_underwater_system_workflows_develop():

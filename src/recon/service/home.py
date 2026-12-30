@@ -30,7 +30,7 @@ from typing import IO
 
 from recon.project import forgotten, layout
 from recon.project.moves import durable_write
-from recon.project.store import atomic_write, projects_root, workflow_ref
+from recon.project.store import atomic_write, projects_root, workflow_of
 
 log = logging.getLogger("recon.service")
 
@@ -184,14 +184,15 @@ def _deletable(entry: Path) -> bool:
 
 def recorded_workflows(folder: Path) -> list[tuple[str, str]]:
     """(project name, workflow id) of each project in a catalog, read from the records alone:
-    nothing is opened or migrated."""
+    nothing is opened or migrated. One that has not chosen a workflow yet is left out."""
     out = []
     for child in sorted(folder.iterdir()):
         if child.name.startswith(".") or not is_project(child):
             continue
         try:
             meta = json.loads((child / "recce" / "project.json").read_text())
-            out.append((meta["name"], workflow_ref(meta.get("workflow"))["id"]))
+            if workflow := workflow_of(meta):
+                out.append((meta["name"], workflow["id"]))
         except (OSError, ValueError, KeyError, TypeError):
             continue  # as the project list does
     return out
