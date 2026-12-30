@@ -352,6 +352,10 @@ struct StudioClient: Sendable {
         try json(Advice.self, try await send("projects/\(projectID)/advice", method: "GET"))
     }
 
+    func nextPass(projectID: String) async throws -> NextPass {
+        try json(NextPass.self, try await send("projects/\(projectID)/next-pass", method: "GET"))
+    }
+
     /// The project's gap list now, as JSON; the same records `gaps_updated` carries.
     func gaps(projectID: String) async throws -> Data {
         try await send("projects/\(projectID)/gaps", method: "GET")

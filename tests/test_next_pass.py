@@ -77,7 +77,7 @@ def test_a_good_pass_leaves_nothing_and_says_what_it_cannot_tell():
     said = next_pass.block(seen())
     assert said["things"] == []
     assert said["headline"] == next_pass.NOTHING
-    assert said["cannot_tell"] == ["What you never photographed."]
+    assert said["cannot_tell"] == [next_pass.NEVER_SEEN]
     assert said["change"] is None
 
 
@@ -121,7 +121,7 @@ def test_a_place_no_photograph_looks_at_is_said_to_be_unknown():
 def test_a_pass_without_a_surface_never_says_nothing_is_needed():
     said = next_pass.block(seen(surface=False))
     assert said["headline"] == next_pass.NO_SURFACE
-    assert "Holes and thin parts: this pass made no surface." in said["cannot_tell"]
+    assert next_pass.NO_HOLES in said["cannot_tell"]
 
 
 def test_photographs_added_since_are_said():

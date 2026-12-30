@@ -39,6 +39,9 @@ MAP_POINTS = 3000
 NOTHING = "Nothing more is needed for this result, as far as this pass can tell."
 NO_SURFACE = "Nothing to shoot again was found. Make a full pass to look for holes."
 
+NO_HOLES = "This pass made no surface, so it cannot show holes or thin parts."
+NEVER_SEEN = "A pass cannot tell what you never photographed."
+
 SAME_FRAME = {"scale": 1.0, "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "translation": [0, 0, 0]}
 
 
@@ -535,7 +538,7 @@ def block(seen: Seen | None, before: Seen | None = None, fit: dict | None = None
     _number(found, fixed)
     for thing in found:
         thing.pop("keys", None)
-    cannot = [] if seen.surface else ["Holes and thin parts: this pass made no surface."]
+    cannot = [] if seen.surface else [NO_HOLES]
     headline = None
     if not found:
         headline = NOTHING if seen.surface else NO_SURFACE
@@ -555,5 +558,5 @@ def block(seen: Seen | None, before: Seen | None = None, fit: dict | None = None
         "fixed": fixed,
         "top": TOP,
         "note": note,
-        "cannot_tell": [*cannot, "What you never photographed."],
+        "cannot_tell": [*cannot, NEVER_SEEN],
     }

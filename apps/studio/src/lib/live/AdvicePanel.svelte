@@ -104,7 +104,7 @@
       <button class="chip more" onclick={() => (all = !all)}>{all ? 'Show fewer' : `Show all (${plan.things.length})`}</button>
     {/if}
     {#if plan.note}<p class="note more">{plan.note}</p>{/if}
-    <p class="note more">This pass cannot tell: {plan.cannot_tell.join(' ')}</p>
+    <p class="note more">{plan.cannot_tell.join(' ')}</p>
   {:else if store.noPreview}
     <p class="note">From the full pass: this project has no live preview.</p>
     {#if store.results.pass === 'stale'}<p class="note">{store.results.note}</p>{/if}
