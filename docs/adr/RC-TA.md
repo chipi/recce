@@ -123,7 +123,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /pairing/addresses` | | `{"addresses": [{"host", "url", "kind", "works", "reason"}], "recommended": {the same, "why"} or null, "blockers": [{"id": "loopback", "tls_off" or "no_network", "text"}], "warnings": []}`: [which addresses a phone can use](#which-addresses-a-phone-can-reach-a-studio-at), loopback left out; starts no pairing code |
 | `POST /pair` | `{"code": "...", "client_name": "iPhone"}` | `{"token": "...", "studio_name": "...", "scheme": "...", "fingerprint": "sha256/..." or null, "catalog": {"id", "name"}}`; single use |
 | `GET /catalogs` | | `{"open": id, "catalogs": [catalog]}`; a catalog is `{"id", "name", "path", "exists", "open", "projects", "bytes", "disk": {"free_bytes", "total_bytes"}, "move": Move or null}`, `move` the catalog's [running or unfinished move](#moving-a-catalog-and-its-locations); `projects`, `bytes` and `disk` are null when its folder is missing, and `bytes` is null while its first count runs longer than 2 s (ask again); `damaged` (`{"kept", "message"}`) is there while the copy of a [damaged `catalogs.json`](#what-a-studio-cannot-read) is |
-| `GET`, `PUT /studio-settings` | `{"rented_nodes": bool}` | What is set for the Studio as a whole, kept in `studio_settings.json` in its home; a file that is missing or cannot be read leaves each off. `PUT` takes the Studio's own token only; `422` for anything but the boolean |
+| `GET`, `PUT /studio-settings` | `{"rented_nodes"?: bool, "phones_run_passes"?: bool}`; a setting not sent stays | What is set for the Studio as a whole, kept in `studio_settings.json` in its home; a file that is missing or cannot be read leaves each off. `PUT` takes the Studio's own token only; `422` for anything but booleans and for a body that names none |
 | `POST /catalogs` | `{"name", "path"?, "existing"?}` | As `GET /catalogs`, the new one last; the path defaults to a folder named from the name beside the first catalog's; an existing catalog folder is taken in; `409` for a path that is, holds or is inside another catalog, is in or holds the Studio's home, or is not empty and not a catalog; `422` for a relative path or a name not of 1 to 200 characters. With `existing: true` only a folder that holds projects is taken in, and nothing is made: `409` for one that is gone or holds none. The Studio's **Add** beside a folder found during the [repair of a damaged list](#what-a-studio-cannot-read) sends it, with the folder's name as the catalog's |
 | `POST /catalogs/{id}/open` | | As `GET /catalogs`; `409` with the reason while a full pass, an import or an archive import runs in the open catalog, when a move of either catalog runs, or when the folder is missing |
 | `PATCH /catalogs/{id}` | `{"name"?, "to"?: Target, "check"?}` | As `GET /catalogs`; `to` [moves the catalog](#moving-a-catalog-and-its-locations): `200` with the check, or `202` with the Move |
@@ -217,6 +217,8 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/full-pass/cameras` | | `{"reconstruction", "frame", "own_frame", "cameras", "points", "from_preview", "photographs"}` of the latest full pass, in its frame: each camera `position` and camera-to-world `rotation` (OpenCV axes), size, `fx fy cx cy`, `model` and `upright`; `points` as `[x, y, z, r, g, b]` or null; `from_preview` the similarity `{scale, rotation, translation, rms, matched}` from the preview's frame, or null; `photographs` the project's photographs against the pass, `{made_at, stored, sent, placed, added, removed, runs: [{run_id, sent, placed}], unplaced: [{run_id, photo_id, name, why?, best_inliers?, said?}], relaxed: [{run_id, photo_id}]}` ([what is said of a photograph](#why-a-photograph-is-not-placed); `added` and `removed` count since the pass; any of them makes it out of date), or null when the pass does not list what went in or brought no cameras; `404` without a full pass; phones may read |
 | `GET /projects/{id}/phone` | | The latest full pass in short, for [a phone's results page](#a-phones-results-page): `{"name", "pass": {"reconstruction", "made_at"}, "running", "latest_job"?: {"state", "progress"?, "error"?}, "products": [{"id": "mesh, points or splat", "state": "ready, running or failed", "bytes", "full_bytes", "path", "kind"?, "viewing"?, "carried"?, "step"?, "error"?}], "photographs", "line", "viewpoint", "up", "warnings", "outcome"}`; `latest_job` is there while the newest full pass asked for is `queued` or `running` (with `progress`, 0 to 1) or `failed` (with `error`), with or without a finished pass; a ready product has `kind` (the datasheet's), `viewing` where `path` is the viewing copy and `carried` where it comes from an earlier pass, and a failed one `step` (`fused`, `textured`, `dense` or `splat`); a client takes an absent field as not said; `line` is the pass in words from its datasheet where `photographs` is null (a pass at the phone's poses: photographs used, where the positions came from, the mesh's sides in metres or "size unknown"); `bytes` is the light copy's size, null until it is made; without a full pass `pass` is null and `preview` is the preview's registration or null; phones may read; `photographs` of a pass at the device's poses, which brings no cameras home, has `sent`, `added` and `removed` and no `placed`, in all or per run, and `line` is then given too |
 | `GET /projects/{id}/phone/{product}` | | The light copy of `mesh`, `points` or `splat`, or `202` `{"state": "making"}` while it is made (the page asks again), with `X-Recce-Bytes` and `X-Recce-Full-Bytes`; `404` without that product; `422` when the copy cannot be made; phones may read |
+| `POST /projects/{id}/phone/start/{first-look or full-pass}`, `POST /projects/{id}/phone/add/{fused, dense or splat}` | `{"seen": job or null}` and nothing else (`422`) | As `full-pass` answers: `{"job_id", "redo"?}`. [A phone's offers](#what-a-phone-may-start) only; `403` with the switch off; `404` for another name; `409` when `seen` is not the newest full pass, a job runs, it is not offered now, or with the offer's own reason |
+| `POST /projects/{id}/phone/stop/{job_id}` | | `{"job_id", "state"}`, as `cancel` answers; `403` with the switch off; `404` for a job of another project or another kind |
 | `GET /projects/{id}/jobs` | | `[{"job_id", "kind", "state", "progress", "created_at", "server", "server_label", "error", "stages", "warnings"}]`, newest first; a finished full pass also has `outcome` (as in `GET /projects`, null when its reconstruction cannot be read), and, where a product of it failed, was carried or skipped, or the pass before had one it lacks, `product_states` (as in the [datasheet](#the-point-cloud-and-the-extras)) and `registration` (`photos`, `registered`); `server_label` is null when no linked server is at that address; `warnings` is what the finished job says is short of its purpose, and a stage that fell short carries its `warning` |
 | `GET /projects/{id}/jobs/{job_id}` | | `{"state": "queued, running, done, failed or cancelled", "progress": 0..1, "stages": [{"stage", "state", "attempts", "reason"?, "warning"?}], "warnings": [..], "result": {...}}` |
 | `POST /projects/{id}/jobs/{job_id}/cancel` | | `{"job_id", "state"}`; cancels the job on the Recce server first and answers `502` when the server does not cancel it; a finished job is left alone and its state reported |
@@ -400,6 +402,25 @@ pose whose model is in a frame of its own and is not drawn; and, with a model, `
 The phone talks to this API (pair, read the open catalog, start a run, send photos, end the run) and
 shows one page of the web UI, [its results page](#a-phones-results-page).
 
+#### What a phone may start
+
+A paired phone may start a pass, add a product and stop a pass while the Studio's setting
+`phones_run_passes` is on; it is off until the owner turns it on, on the Pair a phone page
+([ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md)). `GET /projects/{id}/phone` then
+carries `offers`; without the setting, and from an older Studio, it does not.
+
+| Field | Holds |
+|---|---|
+| `seen` | The newest full pass asked for, or null; sent back with a request |
+| `stop` | The full pass queued or running, or null |
+| `starts` | `{"id", "label", "confirm", "reason"}`: `first-look` (not with depth) and `full-pass`, while there is no finished pass or photographs were added since it, and no job runs |
+| `additions` | The same, and `failed`, for each product the latest pass does not have: what the Studio's "+ product" entries offer, in their order and words (`tests/fixtures/additions.json`). `confirm` says it when the pass is out of date and all of it is made again |
+
+A `reason` says why an offer cannot be taken: no server linked, no node, or a set too large for
+every node. A first look runs the Cameras only workflow with the lens, housing and working size of
+the project's workflow. An addition makes the product named and again what the pass holds, not the
+workflow's other products.
+
 #### A phone's results page
 
 `/phone/projects/{id}` is a page of the Studio's web UI with none of its bars: the 3D view (the
@@ -491,7 +512,7 @@ where they start with `/projects` or a name under it.
 | Uploads and folder import | | Start an upload, send its files, finish it, cancel it | `POST /projects/{id}/import`, `GET /import/places`, `GET /import/browse`, `GET /import/thumbnail`, `GET` and `POST /import/permissions` |
 | Setup after the first start | | | `GET /setup`, `POST /setup/{step}`, `POST /setup/reset`, `GET /setup/server-line` |
 | Views of a project | | Preview, gaps, advice, datasheet, a full pass's cameras, a phone's results page and its light copies, the project's picture, the newest full pass's product files, model export, events; `GET /events` | |
-| Jobs and shares | | Read jobs, one job, its inventory; read shares | Full pass, cancel, `verify`; publish and remove a share |
+| Jobs and shares | | Read jobs, one job, its inventory; read shares; with `phones_run_passes` on, [start a first look or a full pass, add a product, stop a pass](#what-a-phone-may-start) | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
 | Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; clear or finish staging |
@@ -2624,6 +2645,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0033](ADR-0033-a-pass-may-make-only-cameras.md) | A pass may make only cameras | Accepted; built, not yet run on a node; amends ADR-0023 |
 | [ADR-0034](ADR-0034-two-passes-share-a-frame-by-their-cameras.md) | Two passes are brought into one frame by their cameras, in the Studio's service | Accepted; built, not yet run on a real project |
 | [ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md) | Each phase of the camera solve has its own threads and memory need | Accepted; built, run on ETH3D sets outside a node |
+| [ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md) | A paired phone may start and stop passes | Accepted; built, not yet tried from a phone |
 
 ### Decisions awaiting an ADR
 
@@ -2885,3 +2907,6 @@ ADR (no RFC) once the first build confirms it:
   the gaps on a project's screen. No route changes its caller.
 - **2026-12-30.** A splat above 84 MB gets a viewing copy when the Studio asks for its pass, served
   as the dense mesh's is (no schema, protocol or stage version changes).
+- **2026-12-30.** A paired phone may start, add to and stop a pass, off until the owner turns it on
+  (ADR-0036): three `POST /projects/{id}/phone/...` routes, `offers` on `GET /projects/{id}/phone`,
+  and `phones_run_passes` in the Studio's settings, whose `PUT` now takes either setting alone.

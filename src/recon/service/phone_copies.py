@@ -874,6 +874,7 @@ def add_routes(
     project_of: Callable[[str], Project],
     runtime: Callable[[Project], object],
     staging: Path,
+    offered: Callable[[Project, dict | None], dict],
 ) -> None:
     global _staging
     _staging = staging
@@ -899,6 +900,7 @@ def add_routes(
                 "pass": None,
                 "running": job is not None,
                 **_latest_job(project),
+                **offered(project, None),
                 "products": [],
                 "preview": registration if isinstance(registration, dict) else None,
                 "warnings": [],
@@ -915,6 +917,7 @@ def add_routes(
             "pass": {"reconstruction": rec.name, "made_at": sheet.get("made_at")},
             "running": job is not None,
             **_latest_job(project),
+            **offered(project, sheet),
             "products": _products(project, rec, sheet, job),
             "photographs": photographs,
             # A pass that placed nothing by matching is told from its datasheet.

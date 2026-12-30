@@ -301,6 +301,7 @@ struct PhoneSummary: Decodable, Equatable {
     /// Absent from an older Studio, which says `running` alone.
     var latestJob: Job? = nil
     var outcome: Outcome? = nil
+    var offers: PhoneOffers? = nil
 }
 
 /// GET /projects/{id}/scale, what the size rests on.
@@ -349,6 +350,14 @@ struct ProjectBlocks: Equatable {
     let job: Job?
     let onThisPhone: [Line]
     let canStart: Bool
+    /// What the Studio offers, as it says it; nothing from a Studio that offers nothing.
+    let starts: [PhoneOffers.Offer]
+    let additions: [PhoneOffers.Offer]
+    let stop: String?
+    let seen: String?
+
+    /// The words for a project without a pass: the Studio is named only where the phone cannot start one.
+    var noPass: String { starts.isEmpty && stop == nil ? Self.noPassWords : "No full pass yet." }
 
     static let noPassWords = "No full pass yet. Start one in the Studio."
 
@@ -395,6 +404,10 @@ struct ProjectBlocks: Equatable {
         }
         onThisPhone = lines
         canStart = reachable && !busy
+        starts = phone?.offers?.starts ?? []
+        additions = hasPass ? phone?.offers?.additions ?? [] : []
+        stop = phone?.offers?.stop
+        seen = phone?.offers?.seen
     }
 
     private static func said(_ phone: PhoneSummary?) -> Job? {

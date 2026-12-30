@@ -14,7 +14,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Splash | The RC-M8 iceberg (SceneKit), revealed from the peak down, then the wordmark and the paired Studio; a tap skips it |
 | Pair | A Studio's QR code (opened by the Camera app) or its address and 6-digit code; the token and the pin go to the Keychain. On a phone that is not paired, **Try without a Studio** (below) |
 | Projects | The paired app's home: the Studio chip, Recent, every project as a card with its picture, search, New project (no name: named for today), and a line for work the phone holds |
-| Project | The picture, the counts, Results (with the pass's outcome, and a pass that runs or failed), Capture · Photographs · Video, what the phone holds of this project, and Next capture |
+| Project | The picture, the counts, Results (with the pass's outcome, and a pass that runs or failed; where the Studio allows it, start a first look or a full pass, add a product, stop), Capture · Photographs · Video, what the phone holds of this project, and Next capture |
 | Add photographs | Sends photographs taken elsewhere into the project: from the photo library, or from Files (a card reader or a drive plugged into the phone) |
 | Add video | Sends one or more videos the same way; the Studio takes the frames |
 | Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and "i" for what each element means. The rate and End controls grow with the text size and move under the shutter when they no longer fit beside it; the top bar and the counts stay compact |
@@ -34,6 +34,12 @@ field an older Studio does not send is taken as not said: no outcome shows the s
 no `latest_job` says only that a pass is running, and no `gps` says the size is from the phone's positions.
 While the Studio does not answer, the list read last is shown greyed
 and nothing starts.
+
+**Starting, adding and stopping** (`Sources/Passes.swift`). The buttons are the `offers` of
+`GET /projects/{id}/phone`, drawn as sent; an older Studio, or one whose switch is off, sends none. Each asks
+for a confirmation, then posts to `/projects/{id}/phone/start/...`, `add/...` or `stop/...`. After a lost
+connection the request is sent again for 30 seconds, which is safe because the Studio starts nothing from a
+reading that is out of date; after that the project is only read until the answer is known.
 
 **Try without a Studio** (`Sources/Demo/`) is for App Review and for anyone who installs the app first. The
 screens read a Studio through `StudioBrowsing`; in the demo `DemoStudio` answers it from the app and there is no

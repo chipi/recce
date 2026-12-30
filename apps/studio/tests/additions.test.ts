@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { additions } from '../src/lib/additions.ts';
 import type { RenderNode } from '../src/lib/api.ts';
 
@@ -58,3 +59,10 @@ test('a pass of cameras alone is offered the dense mesh by its name', () => {
   assert.equal(additions(['splat'], [x3], {}, true)[0].label, 'Points');
   assert.equal(additions(['mesh_textured'], [x3], {}, true)[0].label, 'Points');
 });
+
+// The Studio decides the same for a phone (recon.service.phone_passes): both read these cases.
+const shared = JSON.parse(readFileSync(new URL('../../../tests/fixtures/additions.json', import.meta.url), 'utf8'));
+for (const c of shared)
+  test(`as a phone is offered it: ${c.name}`, () => {
+    assert.deepEqual(additions(c.kinds, c.nodes, c.named, c.solved, c.failed), c.offers);
+  });

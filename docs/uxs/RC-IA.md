@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.27 · 2026-12-30
+> Status · v0.28 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -275,7 +275,7 @@ in; a capture in progress opens first.
 | Projects | The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged |
 | A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Complete", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
 | New project | A name of at most 30 characters; left empty, the project is named for today |
-| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; **Next capture** |
+| A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason; with the Studio's switch on, [the buttons that start, add and stop](#starting-a-pass-from-the-phone)); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; **Next capture** |
 
 **Next capture** on a project's screen is what to photograph next, for a person standing at the
 place: the first two items of advice and the two worst open gaps, as the end of a run shows them,
@@ -283,6 +283,25 @@ and "Show all". Under the heading it says where this comes from, the preview (be
 "not the full pass") and when photographs were last added. With nothing to say there is no block.
 
 The workflow is chosen where an upload is reviewed (Add photographs, Add video).
+
+### Starting a pass from the phone
+
+Only while the Studio's "Phones may start and stop passes" is on; it sits on the Pair a phone page,
+above the paired phones, and is off until turned on
+([ADR-0036](../adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md)). The Studio says what is
+offered; the app draws it, in the Results block of a project's screen.
+
+| When | Buttons |
+|---|---|
+| Photographs and no pass, or photographs added since the last | **Make a first look** (the cameras only; not with a phone's depth) and beside it **Full pass** (the project's workflow) |
+| A pass waits or runs | **Stop** |
+| A pass is done | Under "View results", "+ Dense mesh", "+ Splat", "+ Points" or "Make the splat again": the Studio's "+ product" entries, in their order and words |
+
+Every button asks once, in a line: what will run and on which node, and, where the pass is out of
+date, that all of it is made again. An offer that cannot be taken is greyed with the reason under
+it. After a lost connection the screen says so and asks the Studio until it knows whether the pass
+started; a second tap, or a screen read before another pass, starts nothing. The list of earlier
+passes, settings, the choice of nodes and the crop stay in the Studio.
 
 **Capturing.** The NEXT strip names one gap in the Studio's few words; a tap opens all of it. The
 gap stands in the room as a frame with its distance, with a ring on the floor to stand in; out of
@@ -454,7 +473,7 @@ on a narrow window.
 | Permissions | Only on a Mac with the browser on the Studio's computer: the question of §surfaces/import |
 | Rendering | One segmented bar: "Join someone's server" (the invitation line), "Run your own" ("On this computer": two commands to copy; "On another machine": its address, then the install line; both end in address, pairing code and pin) and "Not now", which says what works without a server |
 | Render nodes | Once a server is linked. An owner sees its nodes, live, and "This computer", "Another machine" or "Later", with the install line to copy; a member is told the nodes are the owner's |
-| Phone | The pairing QR code and who has paired |
+| Phone | The pairing QR code, who has paired, and whether phones may start and stop passes |
 
 The summary lists each step as done, skipped or not yet, with the place that changes it.
 
@@ -610,6 +629,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.28, 2026-12-30.** A project's screen on the phone can start a first look or a full pass, add a
+  product and stop a pass, behind a switch on the Pair a phone page (ADR-0036).
 - **v0.27, 2026-12-30.** The phone follows the Studio (owner). A card and a project's screen carry
   the pass's outcome, and the app's 80% line goes. The screen says a running or failed pass, sizes
   from GPS, and what to photograph next. The results page shows a cameras-only pass, opens from the

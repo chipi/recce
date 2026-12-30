@@ -105,7 +105,8 @@ export type ServerNodes = {
 };
 export type NodesView = { servers: ServerNodes[]; studio_build?: string | null };
 /** What is set for the Studio as a whole, kept in its home and not in a browser. */
-export type StudioSettings = { rented_nodes: boolean };
+/** `phones_run_passes` is absent from an older Studio. */
+export type StudioSettings = { rented_nodes: boolean; phones_run_passes?: boolean };
 export type SetupStepId = 'catalog' | 'permissions' | 'rendering' | 'nodes' | 'phone';
 export type SetupStep = { id: SetupStepId; state: 'todo' | 'done' | 'skipped' | 'not_applicable'; detail: string };
 /** The setup after the first start; `role` is null while no server is linked. */
@@ -964,7 +965,7 @@ export const api = {
   removeMember: (id: string, member: string, name: string) =>
     request<Deleted>(`/servers/${enc(id)}/members/${enc(member)}?confirm=${enc(name)}`, { method: 'DELETE' }),
   studioSettings: () => request<StudioSettings>('/studio-settings'),
-  setStudioSettings: (settings: StudioSettings) => request<StudioSettings>('/studio-settings', { method: 'PUT', body: JSON.stringify(settings) }),
+  setStudioSettings: (settings: Partial<StudioSettings>) => request<StudioSettings>('/studio-settings', { method: 'PUT', body: JSON.stringify(settings) }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
   nodeAction: (server: string, id: string, action: 'pause' | 'resume') =>
     request<unknown>(`/nodes/${enc(id)}/${action}?server=${enc(server)}`, { method: 'POST' }),
