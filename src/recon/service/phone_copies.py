@@ -55,6 +55,9 @@ _JPEG_QUALITY = 85
 # The dense mesh's viewing copy, which the Studio's own viewer draws.
 VIEW_BYTES = 40_000_000
 VIEW_FACES = 1_500_000
+# The splat's, at most 84 MB: the Studio's viewer has 1,500,000 drawn 2.3 s after the bytes arrive
+# (400,000 in 0.8 s, 2,000,000 in 3.5 s).
+STUDIO_SPLATS = 1_500_000
 # Attempts in turn, until one is within VIEW_BYTES: (share of VIEW_FACES, texture side).
 _VIEW_TRIES = (
     *((share, 4096) for share in (1.0, 0.8, 0.65)),
@@ -376,7 +379,10 @@ _SUFFIX = {"mesh": ".glb", "points": ".ply", "splat": ".ply"}
 def make(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]:
     """The child's entry (`child.run`)."""
     src = inputs["src"]
-    if params["kind"] == "view":
+    if params["kind"] == "view-splat":
+        out = workdir / "view.ply"
+        light_splat(src, out, params["cap"])
+    elif params["kind"] == "view":
         out = workdir / "view.glb"
         tries = tuple((max(1, int(params["faces"] * s)), side) for s, side in _VIEW_TRIES)
         light_mesh(src, out, tries, params["bytes"])
@@ -517,10 +523,43 @@ def view_mesh(full: Path, view: Path, stop: threading.Event | None = None) -> bo
     """Write to `view` a lighter copy of the GLB at `full`, in a limited child; False, and nothing
     written, when `full` is light enough already, no copy can be made or `stop` is set. Never
     raises."""
+    return _view(
+        full,
+        view,
+        stop,
+        lambda size: size <= VIEW_BYTES and _glb_faces(full) <= VIEW_FACES,
+        {"kind": "view", "faces": VIEW_FACES, "bytes": VIEW_BYTES},
+    )
+
+
+def splat_bytes() -> int:
+    """What a splat of `STUDIO_SPLATS` takes without its higher colour terms, its header aside."""
+    return STUDIO_SPLATS * 4 * len(_SPLAT_FIELDS)
+
+
+def view_splat(full: Path, view: Path, stop: threading.Event | None = None) -> bool:
+    """As `view_mesh`, of a splat: the gaussians that cover the most, and no higher colour terms,
+    which the Studio's viewer does not draw."""
+    return _view(
+        full,
+        view,
+        stop,
+        lambda size: size <= splat_bytes(),
+        {"kind": "view-splat", "cap": STUDIO_SPLATS},
+    )
+
+
+def _view(
+    full: Path,
+    view: Path,
+    stop: threading.Event | None,
+    light: Callable[[int], bool],
+    params: dict,
+) -> bool:
     work = None
     try:
         size = full.stat().st_size
-        if size <= VIEW_BYTES and _glb_faces(full) <= VIEW_FACES:
+        if light(size):
             return False
         work = Path(tempfile.mkdtemp(prefix=f"{_STAGING}{os.getpid()}-", dir=_staging_base()))
         while not _slots.acquire(timeout=0.2):
@@ -530,7 +569,7 @@ def view_mesh(full: Path, view: Path, stop: threading.Event | None = None) -> bo
             made = child.run(
                 "phone-copy",
                 {"src": full},
-                {"kind": "view", "faces": VIEW_FACES, "bytes": VIEW_BYTES},
+                params,
                 work,
                 memory_gb=_MEMORY_GB,
                 time_s=_TIME_S,

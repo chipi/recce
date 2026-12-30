@@ -1,6 +1,6 @@
-"""The viewing copy of a dense mesh whose pass was stored without one, made when the Studio is
-asked for the pass. It is made outside the catalog and only a request puts it in. The stored
-datasheet is a record and stays as it was: the served one names the copy."""
+"""The viewing copy of a splat, and of a dense mesh whose pass was stored without one, made when
+the Studio is asked for the pass. It is made outside the catalog and only a request puts it in. The
+stored datasheet is a record and stays as it was: the served one names the copy."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 
 from recon.project import Project
 from recon.service import phone_copies
-from recon.service.products import MESH_VIEW_FILE
+from recon.service.products import MESH_VIEW_FILE, SPLAT_VIEW_FILE
 
 log = logging.getLogger("recon.service")
 
@@ -26,7 +26,7 @@ ONE = threading.Lock()
 _guard = threading.Lock()
 _install_lock = threading.Lock()
 _storing: Counter[str] = Counter()
-# By the mesh, its size and time. A failed one stays, so that it is not tried at every opening.
+# By the full file, its size and time. A failed one stays, so that it is not tried at every opening.
 _making: dict[tuple[str, int, int], _Making] = {}
 
 
@@ -56,7 +56,7 @@ class _Making:
                 prefix=f"{phone_copies._STAGING}{os.getpid()}-", dir=phone_copies._staging_base()
             )
         )
-        self.made = self.work / "view.glb"
+        self.made = self.work / f"view{full.suffix}"
         self.failed = False
         self.done = threading.Event()
         threading.Thread(target=self._run, name="view-copy", daemon=True).start()
@@ -68,11 +68,13 @@ class _Making:
                     with _guard:
                         free = not any(_storing.values())
                     if free and not self.stop.is_set():
-                        made = phone_copies.view_mesh(self.full, self.made, self.stop)
+                        splat = self.full.suffix == ".ply"
+                        make = phone_copies.view_splat if splat else phone_copies.view_mesh
+                        made = make(self.full, self.made, self.stop)
                         self.failed = not made and not self.stop.is_set()
                         return
                 time.sleep(0.2)
-        except Exception:  # view_mesh raises nothing; a waiter is not left waiting all the same
+        except Exception:  # the makers raise nothing; a waiter is not left waiting all the same
             log.warning("no viewing copy of %s", self.full.name, exc_info=True)
             self.failed = True
         finally:
@@ -83,7 +85,9 @@ class _Making:
 
 
 def _light(full: Path, size: int) -> bool:
-    """Whether `view_mesh` would leave the mesh as it is."""
+    """Whether the maker would leave the file as it is."""
+    if full.suffix == ".ply":
+        return size <= phone_copies.splat_bytes()
     try:
         return size <= phone_copies.VIEW_BYTES and (
             phone_copies._glb_faces(full) <= phone_copies.VIEW_FACES
@@ -139,30 +143,34 @@ def _copy(project: Project, full: Path, view: Path) -> tuple[bool, _Making | Non
 
 
 def offer(project: Project, rec: Path, sheet: dict) -> None:
-    """Name the viewing copy of `rec`'s dense mesh in the datasheet about to be served, or start
-    making it and say so (`view_making`). Never raises."""
+    """Name the viewing copies of `rec`'s dense mesh and splat in the datasheet about to be served,
+    or start making them and say so (`view_making`). Never raises."""
     products = [p for p in sheet.get("products") or [] if isinstance(p, dict)]
-    dense = next((p for p in products if p.get("kind") == "mesh_dense" and p.get("path")), None)
-    if dense is None or dense.get("view_path"):
-        return
-    # A pass without depth lists the same file as its mesh too.
-    shown = [dense] + [p for p in products if p.get("same_as") == "mesh_dense"]
-    try:
-        full = rec / "products" / "mesh_dense.glb"
-        view = rec / "products" / MESH_VIEW_FILE
-        if not full.is_file():
-            return
-        there, making = _copy(project, full, view)
-        if making is not None:
-            said = {"view_making": True}
-        elif there:
-            said = {
-                "view_file": f"products/{MESH_VIEW_FILE}",
-                "view_path": project.layout.logical(view),
-            }
-        else:
-            return
-        for product in shown:
-            product.update(said, bytes=full.stat().st_size)
-    except Exception:  # the datasheet is served without the copy
-        log.warning("%s: no viewing copy was offered", project.id, exc_info=True)
+    for kind, name, view_name in (
+        ("mesh_dense", "mesh_dense.glb", MESH_VIEW_FILE),
+        ("splat", "splat.ply", SPLAT_VIEW_FILE),
+    ):
+        found = next((p for p in products if p.get("kind") == kind and p.get("path")), None)
+        if found is None or found.get("view_path"):
+            continue
+        # A pass without depth lists its dense mesh as its mesh too.
+        shown = [found] + [p for p in products if p.get("same_as") == kind]
+        try:
+            full = rec / "products" / name
+            view = rec / "products" / view_name
+            if not full.is_file():
+                continue
+            there, making = _copy(project, full, view)
+            if making is not None:
+                said = {"view_making": True}
+            elif there:
+                said = {
+                    "view_file": f"products/{view_name}",
+                    "view_path": project.layout.logical(view),
+                }
+            else:
+                continue
+            for product in shown:
+                product.update(said, bytes=full.stat().st_size)
+        except Exception:  # the datasheet is served without the copy
+            log.warning("%s: no viewing copy was offered", project.id, exc_info=True)
