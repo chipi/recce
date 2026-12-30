@@ -11,6 +11,15 @@ import time
 from collections.abc import Callable
 
 
+def interpreter() -> list[str]:
+    """This interpreter, started again as it was started. Never from the folder one happens to be
+    in; the desktop app's is also isolated from the person's Python and writes no .pyc."""
+    flags = ["-I" if sys.flags.isolated else "-P"]
+    if sys.flags.dont_write_bytecode:
+        flags.append("-B")
+    return [sys.executable, *flags]
+
+
 def watch_parent(
     grace_s: float = 20.0, fd: int = 0, before: Callable[[], None] | None = None
 ) -> None:

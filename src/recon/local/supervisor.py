@@ -23,6 +23,7 @@ from ..agent.runner import busy_with
 from ..server import logs
 from ..service import nodes, servers
 from ..service.stopping import NODE_STOP_S, SERVER_STOP_S, THREAD_WAIT_S
+from ..supervised import interpreter
 from ..tlspin import cert_file_pin, server_client
 from . import _ACTIVE, link
 
@@ -77,12 +78,9 @@ def _free_port() -> int:
 
 
 def _command(home: Path, role: str, *args: str) -> list[str]:
-    """This interpreter as it was started; never a secret among the arguments."""
-    flags = ["-u", "-I" if sys.flags.isolated else "-P"]
-    if sys.flags.dont_write_bytecode:
-        flags.append("-B")
+    """Never a secret among the arguments."""
     return [
-        sys.executable, *flags, "-m", "recon.local.child", str(link.folder(home)), role, *args,
+        *interpreter(), "-u", "-m", "recon.local.child", str(link.folder(home)), role, *args,
     ]  # fmt: skip
 
 
