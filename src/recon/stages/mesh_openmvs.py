@@ -16,9 +16,10 @@ names the OpenMVS step, and every step's drivers, limit, peak and time are recor
 step leaves a mark of its arguments and outputs in the step folder, which the node keeps after a
 failure: a retry skips the steps whose arguments and outputs are the same (ADR-0023). After a kill
 for memory the server may ask for a tighter plan (`tighter_plan`, ADR-0020). OpenMVS runs as
-programs on PATH or from the node's container image (`recce/openmvs:develop`), never imported
-(docs/LICENSING.md). The desk took about 5 minutes on the X3 (overnight plan, phase 4): sharp where
-photographs agree, holes on blank surfaces.
+programs of the node's tools folder or PATH, or from its container image (`recce/openmvs:develop`),
+never imported (docs/LICENSING.md); `mesh_dense_stats` names it under `tool`, and a step is reused
+only for the same one (ADR-0046). The desk took about 5 minutes on the X3 (overnight plan, phase 4):
+sharp where photographs agree, holes on blank surfaces.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ import trimesh
 from PIL import Image
 
 from recon import pointcloud, sfm
-from recon.agent.capabilities import OPENMVS_IMAGE, tool_path, total_memory_gb
+from recon.agent.capabilities import OPENMVS_IMAGE, made_by, tool_path, total_memory_gb
 
 from . import external, memory, mesh_cut
 from .sfm_colmap import sizes, unpack, use_look
@@ -51,6 +52,8 @@ _IMAGE_BIN = "/usr/local/openmvs/bin/OpenMVS"
 _IMAGE_LIBS = "/usr/local/openmvs/lib/OpenMVS:/build/vcpkg_installed/x64-linux/lib"
 # What a container leaves the rest of the machine: this much, or this share if it is more.
 _SPARE_GB, _SPARE_SHARE = 2.0, 0.1
+# What OpenMVS says of itself as each of its programs starts.
+_BANNER = re.compile(r"OpenMVS \S+ v(\d{1,4}\.\d{1,4}(?:\.\d{1,4})?)")
 # What ReconstructMesh leaves, what CutMesh makes of it, and what it says it left out.
 _MESH, _CUT_MESH, _CUT_SAID = "scene_dense_mesh.ply", "scene_dense_mesh_cut.ply", "mesh_cut.json"
 
@@ -152,15 +155,18 @@ def _densify(
     return {"depth_side": side, "asked_depth_side": asked} if reduced else {}
 
 
-def _reconstruct(step: Callable[..., None], folder: Path, mvs: str, limit: float) -> dict:
-    """ReconstructMesh, its points further apart where the dense cloud is too large for OpenMVS's
-    own distance. Returns what was given up."""
+def _reconstruct(
+    step: Callable[..., None], folder: Path, mvs: str, depth_pixels: int, limit: float
+) -> dict:
+    """ReconstructMesh, its points further apart where the dense cloud is too large for the finest
+    distance. Returns what was given up. The distance is always passed: the builds' own default is
+    not for this file to assume."""
     points = _count(folder / "scene_dense.ply", "vertex")
     default = memory.RECONSTRUCT_AT_DISTANCE[0][0]
-    distance = memory.point_distance(limit, points) if limit else default
+    distance = memory.point_distance(limit, points, depth_pixels) if limit else default
     if distance is None:
         widest = memory.RECONSTRUCT_AT_DISTANCE[-1][0]
-        need = memory.reconstruct_gb(points, widest) / memory.USABLE
+        need = memory.reconstruct_gb(points, widest, depth_pixels) / memory.USABLE
         raise memory.StageMemoryError(
             f"OpenMVS ReconstructMesh: {points:,} dense points need about {need:.1f} GB even"
             f" {widest:g} px apart, and it may use {limit:.1f} GB here",
@@ -168,12 +174,12 @@ def _reconstruct(step: Callable[..., None], folder: Path, mvs: str, limit: float
             limit_bytes=limit * 1e9,
             need_gb=need,
         )
-    apart = [] if distance == default else ["--min-point-distance", f"{distance:g}"]
     step(
-        "ReconstructMesh", f"{mvs}/scene_dense.mvs", *apart, "-w", mvs,
+        "ReconstructMesh", f"{mvs}/scene_dense.mvs", "--min-point-distance", f"{distance:g}",
+        "-w", mvs,
         drivers={"dense_points": points, "min_point_distance": distance},
     )  # fmt: skip
-    return {"min_point_distance": distance} if apart else {}
+    return {} if distance == default else {"min_point_distance": distance}
 
 
 def _decimate_when_texturing(
@@ -283,12 +289,13 @@ def _files(folder: Path) -> dict[str, tuple[int, int]]:
     return found
 
 
-def _done(mark: Path, command: list[str]) -> set[str] | None:
-    """The files of a finished step, when it ran this command and they are all as it left them."""
+def _done(mark: Path, command: list[str], tool: str | None) -> set[str] | None:
+    """The files of a finished step, when the same build of OpenMVS ran this command and they are
+    all as it left them."""
     try:
         said = json.loads(mark.read_bytes())
         files = said["files"]
-        if said["args"] != command or not files:
+        if said["args"] != command or said.get("tool") != tool or not files:
             return None
         for name, size in files.items():
             path = mark.parent / name
@@ -313,10 +320,11 @@ def _clear(folder: Path, but: set[str]) -> None:
 class _Marks:
     """The marks of the steps done in `folder`. A step is skipped where its mark was made by the
     same arguments (`w`, the model's path, is left out of them: a native node's differs by task)
-    and its files are as they were. From the first step that runs, all later ones run."""
+    and the same build of OpenMVS (`tool`), and its files are as they were. From the first step
+    that runs, all later ones run."""
 
-    def __init__(self, folder: Path, w: str) -> None:
-        self.folder, self.w = folder, w
+    def __init__(self, folder: Path, w: str, tool: str | None) -> None:
+        self.folder, self.w, self.tool = folder, w, tool
         self.number, self.kept, self.running = 0, set(), False
         self.mark, self.command, self.before = folder, [], {}
 
@@ -329,7 +337,7 @@ class _Marks:
             f"{{w}}{a[len(w) :]}" if a == w or a.startswith(f"{w}/") else a for a in args
         ]  # fmt: skip
         if not self.running:
-            if files := _done(self.mark, self.command):
+            if files := _done(self.mark, self.command, self.tool):
                 self.kept.update(files)
                 return True
             self.running = True
@@ -341,7 +349,8 @@ class _Marks:
     def finished(self) -> None:
         made = {n: s[0] for n, s in _files(self.folder).items() if self.before.get(n) != s}
         if made:
-            self.mark.write_text(json.dumps({"args": self.command, "files": made}))
+            said = {"args": self.command, "files": made, "tool": self.tool}
+            self.mark.write_text(json.dumps(said))
 
 
 def _check_ended(program: str, done, contained: bool, peak: int) -> None:
@@ -389,14 +398,32 @@ def _own_step(
     ended("ok")
 
 
+def _command(prefix: list[str], found: Path | None) -> tuple[str, list[str]]:
+    """What goes before a program's name, and after its arguments. A native program is called by
+    its full path and held to the node's threads; a container has `--cpus`."""
+    if prefix:
+        return f"{_IMAGE_BIN}/", []
+    threads = os.environ.get("RECCE_THREADS", "")
+    limited = ["--max-threads", threads] if threads.isdigit() else []
+    return f"{found.parent}/" if found else "", limited
+
+
+def _note_version(tool: dict, said: str | None) -> None:
+    """A program on PATH says its version only in its own output."""
+    if tool.get("version") is None and tool.get("source") == "path":
+        if found := _BANNER.search(said or ""):
+            tool["version"] = found[1]
+
+
 def _stepper(
-    prefix: list[str], folder: Path, noted: Path, steps: list[dict], limit: float, w: str
-) -> Callable[..., None]:
+    prefix: list[str], folder: Path, noted: Path, steps: list[dict], limit: float, w: str,
+    found: Path | None, tool: dict, build: str | None,
+) -> Callable[..., None]:  # fmt: skip
     """Runs one OpenMVS program in `folder` under `limit` bytes. Each run is recorded in `steps`,
     and in `noted` as it goes, so that a step that is killed leaves what was known of it. A
     failure names the program. A step an earlier attempt finished is skipped (`_Marks`)."""
-    bin_ = f"{_IMAGE_BIN}/" if prefix else ""
-    marks = _Marks(folder, w)
+    bin_, limited = _command(prefix, found)
+    marks = _Marks(folder, w, build)
 
     def step(
         program: str, *args: str, drivers: dict | None = None,
@@ -419,7 +446,7 @@ def _stepper(
             _own_step(own, program, record, noted, steps, limit)
             marks.finished()
             return
-        cmd, container = [*prefix, bin_ + program, *args], None
+        cmd, container = [*prefix, bin_ + program, *args, *limited], None
         if prefix:  # named, so that a cancelled task can remove it
             container = f"recce-openmvs-{uuid.uuid4().hex[:12]}"
             cmd[2:2] = ["--name", container]
@@ -446,6 +473,7 @@ def _stepper(
         except external.StageKilledError as exc:
             ended("killed", exc.peak_bytes)
             raise external.StageKilledError(f"OpenMVS {program}: {exc}") from exc
+        _note_version(tool, done.stdout)
         peak = getattr(done, "peak_bytes", 0)
         ended("ok" if done.returncode == 0 else "failed", peak)
         _check_ended(program, done, bool(prefix), peak)
@@ -457,11 +485,12 @@ def _stepper(
 
 
 def _runner(model: Path) -> tuple[list[str], str]:
-    """The command prefix that runs an OpenMVS program, and the model's path as it sees it."""
-    if shutil.which("DensifyPointCloud"):
-        return [], str(model)
-    if tool_path("openmvs") is None:
+    """The command prefix that runs an OpenMVS program, empty for a native one, and the model's
+    path as it sees it."""
+    if (found := tool_path("openmvs")) is None:
         raise external.ToolMissingError("OpenMVS is not installed on this node")
+    if str(found) != OPENMVS_IMAGE:
+        return [], str(model)
     uid = f"{os.getuid()}:{os.getgid()}" if hasattr(os, "getuid") else "0:0"
     # A container runs in Docker's own cgroup, outside the agent service's systemd caps, so the
     # owner's limits are passed to Docker itself (RFC-0020).
@@ -505,7 +534,10 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     photo_sizes, most = _sizes(model), _limit_bytes()
     if prefix:  # what the container was in fact given
         most = float(prefix[prefix.index("--memory") + 1][:-1]) if "--memory" in prefix else 0.0
-    step = _stepper(prefix, model / "mvs", workdir, steps, most, w)
+    found = Path(OPENMVS_IMAGE) if prefix else tool_path("openmvs")
+    tool, build = made_by("openmvs", found) if found else ({}, None)
+    program = found if found and str(found) != OPENMVS_IMAGE else None
+    step = _stepper(prefix, model / "mvs", workdir, steps, most, w, program, tool, build)
     # Every fit is made to USABLE of the limit; the retry after a kill fills less (ADR-0020).
     again = params.get("tighter_plan") is True
     limit = most / 1e9 * (memory.USABLE_TIGHT / memory.USABLE if again else 1.0)
@@ -516,7 +548,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         drivers={"photos": len(photo_sizes), "picture_pixels": pictures},
     )  # fmt: skip
     said = _densify(step, mvs, photo_sizes, settings, limit)
-    said |= _reconstruct(step, model / "mvs", mvs, limit)
+    depth_pixels = _depth_pixels(photo_sizes, settings, said.get("depth_side"))
+    said |= _reconstruct(step, model / "mvs", mvs, depth_pixels, limit)
     mesh, cut = _MESH, {}
     if params.get("crop_to_subject") == "on":
         mesh, cut = _cut(step, model, mvs, limit)
@@ -532,6 +565,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     )  # fmt: skip
     made["mesh_dense_stats"] = workdir / "mesh_dense.json"
     stats = _stats(said, steps, again) | ({"cut": cut} if cut else {})
+    stats |= {"tool": tool} if tool else {}
     made["mesh_dense_stats"].write_text(json.dumps(stats))
     # OpenMVS writes the GLB y-up like the Studio's, with its texture beside it: embedded here.
     scene = trimesh.load(model / "mvs" / "scene_textured.glb")

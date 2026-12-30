@@ -1,0 +1,360 @@
+"""A program in a tools folder runs natively, under the agent's memory watch and cancel, and says
+which version it is. Stand-in programs: no OpenMVS, Brush or Docker here."""
+
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import trimesh
+
+from recon.agent import Agent, capabilities
+from recon.stages import STAGES, child, external, memory, mesh_openmvs
+from test_dense_memory import _tar
+
+PROGRAMS = ("InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh", "TextureMesh")
+
+# What a run of the stand-ins does is read from `behave.json` beside them.
+STAND_IN = """#!{python}
+import json, os, signal, subprocess, sys, time
+here = os.path.dirname(os.path.abspath(__file__))
+name = os.path.basename(__file__)
+behave = json.load(open(os.path.join(here, "behave.json")))
+with open(os.path.join(here, "ran.jsonl"), "a") as f:
+    f.write(json.dumps([sys.argv[0], *sys.argv[1:]]) + "\\n")
+print("OpenMVS x64 v9.9.9")
+if behave.get("child") == name:
+    code = (
+        "import os, signal, sys, time\\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n"
+        "held = b'x' * int(sys.argv[2])\\n"
+        "open(sys.argv[1], 'w').write(str(os.getpid()))\\n"
+        "time.sleep(60)\\n"
+    )
+    pid = os.path.join(here, "child.pid")
+    subprocess.Popen(
+        [sys.executable, "-c", code, pid, str(behave.get("bytes", 0))],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    open(os.path.join(here, "program.pid"), "w").write(str(os.getpid()))
+    time.sleep(60)
+def ply(path, element, count):
+    open(path, "wb").write(
+        b"ply\\nformat binary_little_endian 1.0\\nelement %s %d\\nend_header\\n" % (element, count)
+    )
+if name == "InterfaceCOLMAP":
+    open("scene.mvs", "w").write("scene")
+if name == "DensifyPointCloud":
+    open("scene_dense.mvs", "w").write("dense")
+    ply("scene_dense.ply", b"vertex", 1000)
+if name == "ReconstructMesh":
+    ply("scene_dense_mesh.ply", b"face", 1000)
+if name == "TextureMesh":
+    open("scene_textured.glb", "wb").write(open(os.path.join(here, "box.glb"), "rb").read())
+"""
+
+
+def _install(tools: Path, name: str, version: str, programs, **behave) -> Path:
+    bin_ = tools / name / version / "bin"
+    bin_.mkdir(parents=True)
+    for program in programs:
+        (bin_ / program).write_text(STAND_IN.format(python=sys.executable))
+        (bin_ / program).chmod(0o755)
+    (bin_ / "behave.json").write_text(json.dumps(behave))
+    trimesh.creation.box().export(bin_ / "box.glb")
+    said = {"program": name, "version": version, "platform": "any", "sha256": "0" * 64}
+    (tools / name / version / "installed.json").write_text(json.dumps(said | {"bin": "bin"}))
+    return bin_
+
+
+@pytest.fixture
+def tools(tmp_path, monkeypatch) -> Path:
+    folder = tmp_path / "tools"
+    folder.mkdir()
+    monkeypatch.setenv("RECCE_TOOLS_DIR", str(folder))
+    monkeypatch.delenv("RECCE_THREADS", raising=False)
+    return folder
+
+
+def _ran(bin_: Path) -> list[list[str]]:
+    return [json.loads(line) for line in (bin_ / "ran.jsonl").read_text().splitlines()]
+
+
+def _make(tmp_path, params=None, name="work"):
+    work = tmp_path / name
+    work.mkdir()
+    tar = tmp_path / "sfm.tar"
+    if not tar.is_file():
+        tar = _tar(tmp_path, 3, (64, 48))
+    made = mesh_openmvs.run({"sfm_tar": tar}, params or {}, work)
+    return json.loads(made["mesh_dense_stats"].read_text())
+
+
+def test_the_tools_folder_comes_before_path_and_the_image(tools, tmp_path, monkeypatch):
+    monkeypatch.setattr(capabilities.shutil, "which", lambda exe: f"/elsewhere/{exe}")
+    monkeypatch.setattr(capabilities, "_has_image", lambda image: True)
+    assert capabilities.tool_path("openmvs") == Path("/elsewhere/DensifyPointCloud")
+    bin_ = _install(tools, "openmvs", "2.4.0", PROGRAMS)
+    assert capabilities.tool_path("openmvs") == bin_ / "DensifyPointCloud"
+
+
+def test_the_newest_finished_install_is_used(tools):
+    _install(tools, "openmvs", "2.9.0", PROGRAMS)
+    newest = _install(tools, "openmvs", "2.10.0", PROGRAMS)
+    half = _install(tools, "openmvs", "3.0.0", PROGRAMS)
+    (half.parent / "installed.json").unlink()
+    assert capabilities.installed("openmvs").folder == newest
+    assert capabilities.installed("openmvs").version == "2.10.0"
+
+
+@pytest.mark.parametrize("said", ["not json", "[]", '{"version": "1", "bin": "../.."}',
+                                  '{"version": "1", "bin": "/bin"}', '{"bin": "bin"}'])  # fmt: skip
+def test_an_install_that_cannot_be_believed_is_not_used(tools, said):
+    bin_ = _install(tools, "openmvs", "1", PROGRAMS)
+    (bin_.parent / "installed.json").write_text(said)
+    assert capabilities.installed("openmvs") is None
+
+
+def test_without_the_variable_the_order_is_as_before(tmp_path, monkeypatch):
+    monkeypatch.delenv("RECCE_TOOLS_DIR", raising=False)
+    monkeypatch.setattr(capabilities.shutil, "which", lambda exe: None)
+    cached = tmp_path / "openmvs" / "bin" / "DensifyPointCloud"
+    cached.parent.mkdir(parents=True)
+    cached.write_text("")
+    monkeypatch.setattr(capabilities, "_has_image", lambda image: True)
+    assert str(capabilities.tool_path("openmvs", tmp_path)) == capabilities.OPENMVS_IMAGE
+    monkeypatch.setattr(capabilities, "_has_image", lambda image: False)
+    assert capabilities.tool_path("openmvs", tmp_path) == cached
+
+
+def test_a_tools_folder_program_runs_natively_by_its_full_path(tools, tmp_path, monkeypatch):
+    bin_ = _install(tools, "openmvs", "2.4.0", PROGRAMS)
+    monkeypatch.setenv("RECCE_THREADS", "3")
+    said = _make(tmp_path)
+    ran = _ran(bin_)
+    assert [r[0] for r in ran] == [str(bin_ / p) for p in PROGRAMS]
+    assert all(r[r.index("--max-threads") + 1] == "3" for r in ran)
+    assert ran[2][ran[2].index("--min-point-distance") + 1] == "1.5"
+    assert said["tool"] == {"name": "openmvs", "version": "2.4.0", "source": "tools"}
+    assert "warning" not in said and "min_point_distance" not in said
+
+
+def test_without_a_thread_limit_none_is_passed(tools, tmp_path):
+    bin_ = _install(tools, "openmvs", "2.4.0", PROGRAMS)
+    _make(tmp_path)
+    assert not any("--max-threads" in r for r in _ran(bin_))
+
+
+def test_the_finest_distance_that_fits_is_taken_and_one_step_down_is_said():
+    points = 20_000_000
+    finest = memory.reconstruct_gb(points, 1.5) / memory.USABLE
+    assert memory.point_distance(finest * 1.001, points) == 1.5
+    assert memory.point_distance(finest * 0.999, points) == 2.5
+
+
+@pytest.mark.parametrize(
+    ("points", "gb", "distance"),
+    [(14_417_826, 8.93, 1.5), (14_417_826, 4.93, 2.5), (4_342_313, 6.83, 1.5),
+     (4_342_313, 4.99, 2.5), (4_342_313, 2.81, 4.0), (14_417_826, 2.73, 6.0)],
+)  # fmt: skip
+def test_the_estimate_holds_what_was_measured_on_76_photographs(points, gb, distance):
+    pixels = 76 * 1600 * 1067
+    need = memory.reconstruct_gb(points, distance, pixels)
+    # Short by no more than what the share the stage leaves free covers.
+    assert need >= gb * memory.USABLE
+
+
+def test_a_step_of_another_version_is_not_continued(tools, tmp_path, monkeypatch):
+    old = _install(tools, "openmvs", "2.4.0", PROGRAMS)
+    _make(tmp_path)
+    kept = tmp_path / "work" / "undistorted" / "mvs"
+
+    def again(name):
+        work = tmp_path / name
+        work.mkdir()
+        import shutil
+
+        shutil.copytree(kept, work / external.RESUME_DIR)
+        made = mesh_openmvs.run({"sfm_tar": tmp_path / "sfm.tar"}, {}, work)
+        return json.loads(made["mesh_dense_stats"].read_text())
+
+    said = again("same")
+    assert [s["reused"] for s in said["steps"]] == [True] * 4
+    assert len(_ran(old)) == 4
+    new = _install(tools, "openmvs", "2.5.0", PROGRAMS)
+    said = again("newer")
+    assert [s["reused"] for s in said["steps"]] == [False] * 4
+    assert len(_ran(new)) == 4 and said["tool"]["version"] == "2.5.0"
+
+
+def test_a_program_on_path_says_its_version_as_it_runs(tmp_path, monkeypatch):
+    bin_ = _install(tmp_path / "apart", "openmvs", "0", PROGRAMS)
+    monkeypatch.delenv("RECCE_TOOLS_DIR", raising=False)
+    monkeypatch.setenv("PATH", f"{bin_}{os.pathsep}{os.environ['PATH']}")
+    said = _make(tmp_path)
+    assert said["tool"] == {"name": "openmvs", "version": "9.9.9", "source": "path"}
+    assert [r[0] for r in _ran(bin_)] == [str(bin_ / p) for p in PROGRAMS]
+
+
+def test_the_image_is_named_by_the_commit_on_its_label(monkeypatch):
+    commit = "663dfe49549cbca15194f91345b942c0d20ed61c"
+    monkeypatch.setattr(capabilities, "_image_said", lambda image: f"sha256:ab12|{commit}")
+    record, mark = capabilities.made_by("openmvs", Path(capabilities.OPENMVS_IMAGE))
+    assert record == {"name": "openmvs", "version": commit, "source": "image"}
+    assert mark == "image sha256:ab12"
+    # A rebuilt image without the label is still told apart.
+    monkeypatch.setattr(capabilities, "_image_said", lambda image: "sha256:cd34|<no value>")
+    record, mark = capabilities.made_by("openmvs", Path(capabilities.OPENMVS_IMAGE))
+    assert record["version"] is None and mark == "image sha256:cd34"
+
+
+# limits without the container
+
+
+def _gone(pid: int) -> bool:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _pids(bin_: Path) -> list[int]:
+    return [int((bin_ / n).read_text()) for n in ("program.pid", "child.pid")]
+
+
+class _Said:
+    def __init__(self):
+        self.body = None
+
+    def post(self, url, json):
+        self.body = json
+
+
+def test_a_native_step_over_its_limit_is_stopped_with_all_it_started(tools, tmp_path):
+    bin_ = _install(
+        tools, "openmvs", "2.4.0", PROGRAMS, child="ReconstructMesh", bytes=700_000_000
+    )  # fmt: skip
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(memory.StageMemoryError) as caught:
+        child.run(
+            "mesh/openmvs", {"sfm_tar": _tar(tmp_path, 3, (64, 48))}, {}, work,
+            memory_gb=0.6, time_s=60, allowed_gb=8,
+        )  # fmt: skip
+    assert caught.value.oom_confirmed and caught.value.limit_bytes == 600_000_000
+    assert all(_gone(pid) for pid in _pids(bin_))
+
+    said = _Said()
+    agent = Agent(said, cache_dir=tmp_path / "agent")
+    agent._note_failed_step(caught.value, external.read_steps(work))
+    agent._report_failure("t1", caught.value)
+    assert said.body["not_this_node"] and said.body["retryable"]
+    assert said.body["memory"]["step"] == "ReconstructMesh"
+    assert said.body["memory"]["oom_confirmed"] is True
+
+
+@pytest.mark.parametrize(
+    ("stage", "tool", "programs", "program"),
+    [
+        ("mesh/openmvs", "openmvs", PROGRAMS, "DensifyPointCloud"),
+        ("splat/brush", "brush", ("brush_app",), "brush_app"),
+    ],
+)
+def test_a_cancelled_pass_leaves_no_program(tools, tmp_path, stage, tool, programs, program):
+    bin_ = _install(tools, tool, "1.0", programs, child=program)
+    work = tmp_path / "work"
+    work.mkdir()
+    stop = threading.Event()
+
+    def cancel():
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not (bin_ / "child.pid").is_file():
+            time.sleep(0.02)
+        time.sleep(0.2)
+        stop.set()
+
+    threading.Thread(target=cancel, daemon=True).start()
+    with pytest.raises(external.StoppedError):
+        child.run(
+            stage, {"sfm_tar": _tar(tmp_path, 3, (64, 48))}, {}, work,
+            memory_gb=None, time_s=60, allowed_gb=8, stop=stop,
+        )  # fmt: skip
+    assert all(_gone(pid) for pid in _pids(bin_))
+
+
+# which program made it
+
+
+def _sheet(tmp_path, stats: dict, splat: dict | None = None) -> dict:
+    trimesh.creation.box().export(tmp_path / "mesh_dense.glb")
+    (tmp_path / "stats").write_text(json.dumps(stats))
+    inputs = {
+        "mesh_dense_glb": tmp_path / "mesh_dense.glb",
+        "mesh_dense_stats": tmp_path / "stats",
+    }
+    if splat is not None:
+        (tmp_path / "splat.ply").write_bytes(b"ply")
+        (tmp_path / "splat_stats").write_text(json.dumps(splat))
+        inputs |= {"splat_ply": tmp_path / "splat.ply", "splat_stats": tmp_path / "splat_stats"}
+    made = STAGES["datasheet/full"].fn(inputs, {"job_id": "job-x"}, tmp_path)
+    return json.loads(made["datasheet"].read_text())
+
+
+OPENMVS = {"name": "openmvs", "version": "2.4.0", "source": "tools"}
+BRUSH = {"name": "brush", "version": None, "source": "path"}
+
+
+def test_the_datasheet_states_the_programs(tmp_path):
+    sheet = _sheet(tmp_path, {"tool": OPENMVS}, {"tool": BRUSH})
+    tools = {p["kind"]: p.get("tool") for p in sheet["products"]}
+    assert tools["mesh_dense"] == OPENMVS and tools["splat"] == BRUSH
+    assert sheet["provenance"]["programs"] == {"openmvs": OPENMVS, "brush": BRUSH}
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [None, "openmvs", {"name": "openmvs", "source": "somewhere"}, {"name": "x" * 200}],
+)
+def test_statistics_without_a_believable_program_state_none(tmp_path, tool):
+    sheet = _sheet(tmp_path, {"tool": tool} if tool is not None else {})
+    assert all("tool" not in p for p in sheet["products"])
+    assert "programs" not in sheet.get("provenance", {})
+
+
+def test_the_pass_record_carries_the_programs(tmp_path):
+    from recon.service import pass_record
+
+    datasheet = {"provenance": {"programs": {"openmvs": OPENMVS}}}
+    pass_record.finish(tmp_path, {"made_with": {}, "chosen": {}}, {"stages": []}, datasheet)
+    assert pass_record.read(tmp_path)["programs"] == {"openmvs": OPENMVS}
+
+
+def test_the_splat_says_its_program_only_to_a_server_that_takes_it(tmp_path):
+    assert "splat_stats" in STAGES["splat/brush"].optional
+    agent = Agent(client=None, cache_dir=tmp_path / "agent")
+    assert not agent._server_takes("splat_stats")
+    agent.features = frozenset({"splat_stats"})
+    assert agent._server_takes("splat_stats")
+
+
+def test_splat_brush_notes_which_program_ran(tools, tmp_path):
+    bin_ = _install(tools, "brush", "0.3.0", ("brush_app",))
+    (bin_ / "brush_app").write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "out = sys.argv[sys.argv.index('--export-path') + 1]\n"
+        "os.makedirs(out)\n"
+        "open(os.path.join(out, 'splat.ply'), 'w').write('ply')\n"
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    made = STAGES["splat/brush"].fn({"sfm_tar": _tar(tmp_path, 3, (64, 48))}, {}, work)
+    said = json.loads(made["splat_stats"].read_text())
+    assert said == {"tool": {"name": "brush", "version": "0.3.0", "source": "tools"}}

@@ -3,15 +3,18 @@
 The agent registers only the stages whose needs (`recon.stages.Needs`) the machine meets, and its
 memory as the owner's cap when one is set, else what the machine has. Probing is cheap and has no
 side effects: it reads the platform, counts memory, asks for a CUDA device and looks for external
-tools on PATH or in the data cache's tools folder. What a laptop is doing just now (its power
-source, its free memory) is read here too, and what it may give by default (ADR-0039).
+tools in the folder RECCE_TOOLS_DIR names, on PATH or in the data cache's tools folder. What a
+laptop is doing just now (its power source, its free memory) is read here too, and what it may give
+by default (ADR-0039).
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -51,18 +54,99 @@ def _has_image(image: str) -> bool:
     return out.returncode == 0
 
 
+# Where downloaded programs are installed, as <folder>/<program>/<version>/.
+TOOLS_DIR_VARIABLE = "RECCE_TOOLS_DIR"
+INSTALLED_FILE = "installed.json"
+
+
+class Installed(NamedTuple):
+    folder: Path  # of the programs
+    version: str
+    archive: str  # the sha256 of what was unpacked; "" where it is not said
+
+
+def _order(version: str) -> list[tuple[int, int, str]]:
+    return [(1, int(p), "") if p.isdigit() else (0, 0, p) for p in re.split(r"[.+-]", version)]
+
+
+def _install_in(folder: Path, name: str) -> Installed | None:
+    try:
+        said = json.loads((folder / INSTALLED_FILE).read_bytes())
+        version, within = said["version"], Path(said["bin"])
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if not isinstance(version, str) or not version or within.is_absolute() or ".." in within.parts:
+        return None
+    if not (folder / within / TOOLS[name][0]).is_file():
+        return None
+    return Installed(folder / within, version, str(said.get("sha256") or ""))
+
+
+def installed(name: str) -> Installed | None:
+    """The newest finished install of `name` in the tools folder; None where the variable is not
+    set or there is none."""
+    if not (root := os.environ.get(TOOLS_DIR_VARIABLE)):
+        return None
+    try:
+        folders = list((Path(root).expanduser() / name).iterdir())
+    except OSError:
+        return None
+    found = [i for f in folders if (i := _install_in(f, name)) is not None]
+    return max(found, key=lambda i: _order(i.version), default=None)
+
+
 def tool_path(name: str, tools_dir: Path | None = None) -> Path | None:
-    """Where a tool's program is: PATH, then the tools folder; for OpenMVS also its image."""
+    """Where a tool's program is: the folder RECCE_TOOLS_DIR names, then PATH; for OpenMVS then
+    its image, which is given by name; then the data cache's tools folder. A file is run as it
+    is, natively."""
     exe, cached = TOOLS[name]
-    found = shutil.which(exe)
-    if found:
-        return Path(found)
-    candidate = (tools_dir or _tools_dir()) / cached
-    if candidate.is_file():
-        return candidate
+    if found := installed(name):
+        return found.folder / exe
+    if on_path := shutil.which(exe):
+        return Path(on_path).absolute()
     if name == "openmvs" and _has_image(OPENMVS_IMAGE):
         return Path(OPENMVS_IMAGE)
-    return None
+    candidate = (tools_dir or _tools_dir()) / cached
+    return candidate if candidate.is_file() else None
+
+
+def _image_said(image: str) -> str:
+    """`<id>|<commit label>` of an image; "" where Docker does not say."""
+    exe = shutil.which("docker")
+    if exe is None:
+        return ""
+    form = '{{.Id}}|{{index .Config.Labels "org.recce.openmvs.commit"}}'
+    try:
+        out = subprocess.run(  # noqa: S603 - a fixed argument list, no shell
+            [exe, "image", "inspect", "--format", form, image],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def made_by(name: str, found: Path) -> tuple[dict, str | None]:
+    """For the program at `found`: what a result says made it, {name, version, source}, and what
+    tells this build of it from another, None where nothing does."""
+    if str(found) == OPENMVS_IMAGE:
+        ident, _, commit = _image_said(OPENMVS_IMAGE).partition("|")
+        version = commit if re.fullmatch(r"[0-9a-f]{7,40}", commit) else None
+        record = {"name": name, "version": version, "source": "image"}
+        return record, f"image {ident}" if ident else None
+    here = installed(name)
+    if here is not None and found.parent == here.folder:
+        record = {"name": name, "version": here.version, "source": "tools"}
+        return record, f"tools {here.version} {here.archive}"
+    cached = found == (_tools_dir() / TOOLS[name][1])
+    record = {"name": name, "version": None, "source": "tools" if cached else "path"}
+    try:
+        stat = found.stat()
+    except OSError:
+        return record, None
+    return record, f"file {stat.st_size} {stat.st_mtime_ns}"
 
 
 @dataclass(frozen=True)

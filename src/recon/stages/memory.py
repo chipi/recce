@@ -76,19 +76,35 @@ KEYPOINTS_PER_FEATURE = 2.5
 # Its lever: the depth maps' size (`--max-resolution`).
 DENSIFY_BYTES_PER_DEPTH_PIXEL = 45
 DENSE_POINTS_PER_DEPTH_PIXEL = 0.083
-# ReconstructMesh on those points at `--min-point-distance` 2.5, OpenMVS's default: 8.43 GB (417
-# bytes a point), 7.8 million faces. At 4: 5.02 GB, 4.2 million. At 6: 4.03 GB, 2.3 million.
-# Its lever: that distance, at the three measured.
+# ReconstructMesh. What it holds follows the distance it is given (`--min-point-distance`, in
+# pixels, so it bounds the points it keeps by the depth maps' area), and the stage always passes
+# one: OpenMVS's own is 1.5, in 2.4.0 and in Recce's image.
+# Those points at 2.5 px: 8.43 GB (417 bytes a point, 34.5 a depth pixel), 7.8 million faces. At 4:
+# 5.02 GB, 4.2 million. At 6: 4.03 GB, 2.3 million. 1.5 was not measured on this set.
+# A second set, on 2026-12-30: 76 photographs of 3200 x 2133, depth maps 1600 x 1067, cgroup
+# memory.peak, GB and million faces.
+#                      points       1.5 px       2.5 px      4 px        6 px
+#   Recce's image      14,417,826   8.93, 12.1   4.93, 6.6   3.29, 3.6   2.73, 1.9
+#   OpenMVS 2.4.0      4,342,313    6.83, 5.0    4.99, 4.0   2.81, 2.2   1.66, 1.2
+# At 2.5 px that is 38 bytes a depth pixel on both, and 342 and 1,150 a point: a cloud with little
+# overlap is kept nearly whole. So the need is taken by the points and by the depth pixels,
+# whichever is more. 1.5 px took 1.81 and 1.37 times what 2.5 did: the larger is used.
+# Its lever: that distance, at those measured.
 RECONSTRUCT_BYTES_PER_DENSE_POINT = 420
-RECONSTRUCT_AT_DISTANCE = ((2.5, 1.0), (4.0, 0.60), (6.0, 0.48))  # (px, share of the need at 2.5)
+RECONSTRUCT_BYTES_PER_DEPTH_PIXEL = 39
+# (px, share of the need at 2.5)
+RECONSTRUCT_AT_DISTANCE = ((1.5, 1.8), (2.5, 1.0), (4.0, 0.60), (6.0, 0.48))
 # TextureMesh, the step that outgrew the node, with full-size pictures: 21.77 GB on 7,768,394 faces
 # and 12.97 GB on 2,261,659. So about 1,600 bytes a face, and 9.35 GB that does not depend on the
 # faces: 9.4 bytes a picture pixel of all 226 (996 million). The pixel term comes from one picture
 # size and was not separated from a base. Half-size pictures saved only 2.5 GB, so they are no
-# lever; the faces are. They were 0.032 a depth pixel.
+# lever; the faces are.
 TEXTURE_BYTES_PER_PIXEL = 9.4
 TEXTURE_BYTES_PER_FACE = 1600
 TEXTURE_BASE_GB = 0.5  # chosen, not measured
+# At 2.5 px on the first set. It is short at 1.5: the second set made 0.094 a depth pixel there with
+# Recce's image and 0.038 with 2.4.0. It only says which node is preferred, as the stage counts the
+# faces it gets and reduces them to what fits.
 DENSE_FACES_PER_DEPTH_PIXEL = 0.032
 # CutMesh, the crop (recon.stages.mesh_cut), which runs only where the workflow asks: measured on
 # 2026-12-29 on meshes of 5.9, 8.8 and 14.2 million triangles (macOS, peak resident): 2.0, 3.0 and
@@ -253,10 +269,17 @@ def densify_gb(depth_pixels: float) -> float:
     return depth_pixels * DENSIFY_BYTES_PER_DEPTH_PIXEL / 1e9
 
 
-def reconstruct_gb(points: float, distance: float = RECONSTRUCT_AT_DISTANCE[0][0]) -> float:
-    """What ReconstructMesh holds for this many dense points, at a measured point distance."""
+def reconstruct_gb(
+    points: float, distance: float = RECONSTRUCT_AT_DISTANCE[0][0], depth_pixels: float = 0
+) -> float:
+    """What ReconstructMesh holds for this many dense points of depth maps of `depth_pixels` in all
+    (0: not known), at a measured point distance."""
     share = dict(RECONSTRUCT_AT_DISTANCE)[distance]
-    return points * RECONSTRUCT_BYTES_PER_DENSE_POINT * share / 1e9
+    at = max(
+        points * RECONSTRUCT_BYTES_PER_DENSE_POINT,
+        depth_pixels * RECONSTRUCT_BYTES_PER_DEPTH_PIXEL,
+    )
+    return at * share / 1e9
 
 
 def cut_gb(faces: float) -> float:
@@ -287,16 +310,17 @@ def openmvs_gb(
     points = depth_pixels * DENSE_POINTS_PER_DEPTH_PIXEL
     if faces is None:
         faces = depth_pixels * DENSE_FACES_PER_DEPTH_PIXEL
-    steps = [densify_gb(depth_pixels), reconstruct_gb(points, distance), cut_gb(faces)]
+    mesh = reconstruct_gb(points, distance, depth_pixels)
+    steps = [densify_gb(depth_pixels), mesh, cut_gb(faces)]
     if photo_pixels:
         steps.append(texture_gb(photo_pixels, faces))
     return max(DENSE_BASE_GB, *steps) / USABLE
 
 
-def point_distance(allowed_gb: float, points: int) -> float | None:
+def point_distance(allowed_gb: float, points: int, depth_pixels: float = 0) -> float | None:
     """The least measured `--min-point-distance` at which ReconstructMesh fits; None: none does."""
     for distance, _ in RECONSTRUCT_AT_DISTANCE:
-        if reconstruct_gb(points, distance) <= USABLE * allowed_gb:
+        if reconstruct_gb(points, distance, depth_pixels) <= USABLE * allowed_gb:
             return distance
     return None
 

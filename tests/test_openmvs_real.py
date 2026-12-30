@@ -1,16 +1,22 @@
 """The real OpenMVS writes its GLB y up (review of ec543ce, m6): tests/test_pointcloud.py stands in
 a program that turns the mesh itself, so only a node with OpenMVS can say.
 
-Skipped unless `RECCE_CONTAINER_TESTS` is set: it densifies, which takes minutes and memory. On a
-node that has the image (`recce/openmvs:develop`) or the programs on PATH:
+Skipped unless `RECCE_CONTAINER_TESTS` or `RECCE_TOOLS_DIR` is set: it densifies, which takes
+minutes and memory. On a node that has the image (`recce/openmvs:develop`) or the programs on PATH:
 
     RECCE_CONTAINER_TESTS=1 uv run pytest tests/test_openmvs_real.py -s
+
+and natively, with the programs installed in a tools folder
+(`<folder>/openmvs/<version>/installed.json`):
+
+    RECCE_TOOLS_DIR=<folder> uv run pytest tests/test_openmvs_real.py -s
 
 The tests run with HOME in a temporary folder, where Docker finds no named context: for an engine
 other than the default one, name its settings folder too (`DOCKER_CONFIG=~/.docker
 DOCKER_CONTEXT=dev`).
 """
 
+import json
 import os
 import tarfile
 
@@ -22,7 +28,8 @@ from recon import pointcloud, sfm
 from recon.surface import ZUP_TO_YUP
 
 pytestmark = pytest.mark.skipif(
-    not os.environ.get("RECCE_CONTAINER_TESTS"), reason="set RECCE_CONTAINER_TESTS on a node"
+    not (os.environ.get("RECCE_CONTAINER_TESTS") or os.environ.get("RECCE_TOOLS_DIR")),
+    reason="set RECCE_CONTAINER_TESTS on a node, or RECCE_TOOLS_DIR",
 )
 
 
@@ -42,6 +49,10 @@ def test_openmvs_writes_the_glb_y_up(tmp_path):
         t.add(tmp_path / "model" / "undistorted", arcname="undistorted")
     (tmp_path / "work").mkdir()
     made = mesh_openmvs.run({"sfm_tar": tmp_path / "sfm.tar"}, {}, tmp_path / "work")
+
+    tool = json.loads(made["mesh_dense_stats"].read_text())["tool"]
+    if os.environ.get("RECCE_TOOLS_DIR"):
+        assert tool["source"] == "tools" and tool["version"]
 
     mesh = trimesh.load(made["mesh_dense_glb"], force="mesh")
     header = pointcloud.header(made["points_ply"])
