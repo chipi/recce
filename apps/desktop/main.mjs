@@ -307,8 +307,11 @@ function notify(title, body, onClick) {
 }
 
 function makeTray() {
-  const icon = nativeImage.createFromPath(path.join(here, 'assets', 'trayTemplate.png'));
-  icon.setTemplateImage(true);
+  // A template image is black: only macOS recolours it for a dark bar.
+  const mac = process.platform === 'darwin';
+  const found = nativeImage.createFromPath(path.join(here, 'assets', mac ? 'trayTemplate.png' : 'icon.png'));
+  const icon = mac ? found : found.resize({ width: 22, height: 22 });
+  if (mac) icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip('Recce Studio');
 }

@@ -44,15 +44,15 @@ export function projectWork(name, runs, jobs) {
 export const STOP = 1;
 
 // `work` null: the service did not say, which is not the same as nothing running.
-export function quitQuestion(work) {
+export function quitQuestion(work, platform = process.platform) {
   if (work && !work.length) return null;
   return {
     type: 'question',
     message: work ? 'Work is running in Recce Studio.' : 'The Studio did not say whether work is running.',
     detail: work
-      ? `${work.join('\n')}\n\nStopping cuts it. A move can be resumed and an upload that is being taken in goes on at the next start; a folder import ends as broken off, and what was still arriving is sent again.`
+      ? `${work.join('\n')}\n\nStopping cuts it. A move can be resumed and an upload that is being taken in goes on at the next start; a folder import ends as broken off, and what was still arriving is sent again. A full pass running on this computer goes on from its finished steps next time, and an unfinished download of a program goes on where it stopped.`
       : 'Stopping may cut an import, an upload or a move between disks.',
-    buttons: ['Keep running in the menu bar', 'Stop and quit'],
+    buttons: [platform === 'darwin' ? 'Keep running in the menu bar' : 'Keep running', 'Stop and quit'],
     defaultId: 0,
     cancelId: 0
   };
