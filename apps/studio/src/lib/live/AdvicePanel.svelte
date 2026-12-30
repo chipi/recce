@@ -1,10 +1,12 @@
 <script lang="ts">
-  // What to change in the next capture, for the whole run (recon.advice); the gap list below says
-  // where. Refreshed when the gaps or the held photographs change. Without a preview, the full
-  // pass's findings that are shown by default stand here instead: never both.
+  // What to change in the next capture. With a finished full pass it is what the phone shows too,
+  // "Before the next pass". Else it is the preview's advice (recon.advice), refreshed when the
+  // gaps or the held photographs change; without a preview, the pass's findings shown by default.
+  // An opened earlier pass keeps to those two. Never two lists.
   import { api, type Advice, type CaptureKind } from '../api.ts';
   import { adviceNote } from '../results.ts';
   import { withPass } from '../passes.ts';
+  import { shownThings, watchNextPass, type NextPassAnswer } from '../nextPass.ts';
   import { evidenceLine, topFindings, watchFindings, type Findings } from '../findings.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
@@ -27,8 +29,29 @@
   const top = $derived(ready ? topFindings(ready) : []);
   const passId = $derived(store.datasheet?.reconstruction);
 
+  let next = $state.raw<NextPassAnswer | null>(null);
+  let all = $state(false);
+  const plan = $derived(next && next.state !== 'none' ? next : null);
+
   $effect(() => {
-    if (!store.noPreview) return;
+    // A new pass, a size given by hand or more photographs change what it says.
+    void passId;
+    void store.scaleState;
+    void store.camList.length;
+    if (store.named !== null || !passId) {
+      next = null;
+      return;
+    }
+    const ctrl = new AbortController();
+    // An older Studio, or a pass that cannot be read: the panel stays as it was.
+    watchNextPass(() => api.nextPass(store.id, ctrl.signal), (a) => (next = a), ctrl.signal).catch(() => {
+      if (!ctrl.signal.aborted) next = null;
+    });
+    return () => ctrl.abort();
+  });
+
+  $effect(() => {
+    if (!store.noPreview || plan) return;
     // A new pass has its own findings; a size given by hand takes back those about the size.
     void passId;
     void store.scaleState;
@@ -44,7 +67,7 @@
   const version = $derived(`${store.openGaps.length}:${store.s.held.length}:${store.camList.length}`);
   $effect(() => {
     // Without a preview the advice has nothing to work from.
-    if (store.noPreview) return;
+    if (store.noPreview || plan) return;
     void version;
     const ctrl = new AbortController();
     api
@@ -60,8 +83,29 @@
   });
 </script>
 
-<Panel title="Next capture" meta={store.noPreview ? (ready?.measured.length ? `${ready.measured.length} found` : '') : advice?.items.length ? `${advice.items.length} to change` : ''}>
-  {#if store.noPreview}
+<Panel title="Next capture" meta={plan ? (plan.state === 'ready' && plan.things.length ? `${plan.things.length} to do` : '') : store.noPreview ? (ready?.measured.length ? `${ready.measured.length} found` : '') : advice?.items.length ? `${advice.items.length} to change` : ''}>
+  {#if plan?.state === 'computing'}
+    <p class="note" role="status">Reading the full pass and its photographs. A large set takes a few minutes.</p>
+  {:else if plan}
+    <p class="note">{plan.title}</p>
+    {#if plan.change}<p class="summary">{plan.change}</p>{/if}
+    {#if plan.added}<p class="note">{plan.added}</p>{/if}
+    {#if plan.headline}<p class="summary">{plan.headline}</p>{/if}
+    <ol class="items">
+      {#each shownThings(plan, all) as thing (thing.id)}
+        <li class="p1">
+          <b>{thing.do}</b>
+          <p class="do">{thing.why}</p>
+          <p class="why">{thing.where}{thing.state === 'open' ? ' Still to do since the pass before.' : ''}</p>
+        </li>
+      {/each}
+    </ol>
+    {#if plan.things.length > plan.top}
+      <button class="chip more" onclick={() => (all = !all)}>{all ? 'Show fewer' : `Show all (${plan.things.length})`}</button>
+    {/if}
+    {#if plan.note}<p class="note more">{plan.note}</p>{/if}
+    <p class="note more">This pass cannot tell: {plan.cannot_tell.join(' ')}</p>
+  {:else if store.noPreview}
     <p class="note">From the full pass: this project has no live preview.</p>
     {#if store.results.pass === 'stale'}<p class="note">{store.results.note}</p>{/if}
     {#if findingsFailed}
