@@ -1,4 +1,5 @@
-"""Part 5, against control points: surveyed points that are seen in the photographs. Each is
+"""Part 5, against check points: surveyed points that are seen in the photographs and that the
+pass did not use. Each is
 triangulated from the pass's cameras, the triangulated points are fitted to the surveyed ones,
 and what is left over is stated."""
 
@@ -217,7 +218,7 @@ class ControlPoints:
     def to_mesh(self, scene: Scene) -> dict:
         """Each surveyed point, moved into the model by the fit, to the mesh."""
         if not self.fit:
-            return not_measured("no fit of the control points")
+            return not_measured("no fit of the check points")
         labels = list(self.in_model)
         away = distances(scene, np.array([self.in_model[n] for n in labels])) * self.fit.scale
         return _summed(list(away)) | {"per_point": dict(zip(labels, map(float, away), strict=True))}
