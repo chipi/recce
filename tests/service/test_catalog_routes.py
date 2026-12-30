@@ -378,7 +378,8 @@ def test_pairing_names_the_open_catalog_and_health_does_not(client, default):
 
 
 def test_a_workflow_used_in_the_open_catalog_is_counted(client, default):
-    project_in(client, "Uses it")
+    pid = project_in(client, "Uses it")
+    client.patch(f"{API}/projects/{pid}", json={"workflow": {"id": "iphone"}}).raise_for_status()
 
     def used() -> dict:
         rows = client.get(f"{API}/workflows").json()["workflows"]

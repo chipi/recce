@@ -1,5 +1,5 @@
 // What the Workflows page decides, apart from its markup.
-import type { Catalogue, CatalogueStep, NodeState, RenderNode, SettingSpec, StepState, UsedBy, WorkflowSteps, WorkflowSummary } from './api.ts';
+import type { Catalogue, CatalogueStep, NodeState, RenderNode, SettingSpec, StepState, UsedBy, WorkflowChosen, WorkflowSteps, WorkflowSummary } from './api.ts';
 
 export const stateWords: Record<NodeState, string> = { idle: 'Idle', busy: 'Working', paused: 'Paused', offline: 'Offline' };
 
@@ -7,6 +7,13 @@ export const stateWords: Record<NodeState, string> = { idle: 'Idle', busy: 'Work
 export const nodeWords = (n: { state: NodeState; resting?: string }) => (n.resting ? `Resting: ${n.resting}` : stateWords[n.state]);
 /** The state's dot; a resting node has the paused one's. */
 export const nodeDot = (n: { state: NodeState | null; resting?: string }) => (n.resting ? 'paused' : n.state);
+
+/** What a project says until its first photographs choose its workflow. */
+export const FROM_PHOTOGRAPHS = 'Chosen from your photographs';
+
+export function chosenLine(chosen: WorkflowChosen): string {
+  return `Workflow: ${chosen.name}, chosen because ${chosen.why}.`;
+}
 
 export function defaultWorkflowId(list: WorkflowSummary[]): string {
   const system = list.filter((w) => w.system);

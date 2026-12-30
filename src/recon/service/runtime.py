@@ -152,6 +152,16 @@ class ProjectRuntime:
         mode = self._workflow_mode()
         return advise(self.snapshot(), self.gaps(), kind, mode=mode, datasheet=sheet)
 
+    def follow_workflow(self) -> None:
+        """The words of the gaps of a run under way, once its first photograph chose the
+        workflow."""
+
+        def work() -> None:
+            if self._session is not None:
+                self._session.capture_mode = self._mode()
+
+        self.placer.submit(work)
+
     def publish(self, event_type: str, data: dict) -> None:
         self._bus.publish(self.project.id, event_type, data)
 

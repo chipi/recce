@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.35 · 2026-12-30
+> Status · v0.36 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -42,6 +42,26 @@ model" card.
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
 | §surfaces/station | A robot operator's station | none | Planned |
+
+## A project's workflow
+
+A new project's workflow is chosen by the first photographs that arrive, unless a person chose one.
+
+| What arrives first | Workflow |
+|---|---|
+| A capture of the iPhone app, with depth or positions | iPhone with LiDAR |
+| Only videos | Action camera |
+| Only RAW files | DSLR RAW |
+| Any other photographs, or a mixture | Camera photographs |
+
+- **New project** offers **Chosen from your photographs** first and selected, then the workflows.
+- Until photographs arrive, the project's card says **Workflow: Chosen from your photographs**.
+- An import that chose says so once, in one line under **Add photographs**: the workflow, why, and
+  where to change it (**Workflow…** in the project's menu on Projects).
+- The choice is made once. Later photographs do not change it, and neither does deleting them.
+- A workflow a person picks, at creation or later, stays theirs. A workflow named for the first
+  import is also the project's; one named for a later import applies to that import alone.
+- A capture that ends with no photograph chooses nothing.
 
 ## Library
 
@@ -808,6 +828,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.36, 2026-12-30.** A new project's workflow is chosen from the first photographs that
+  arrive, and a person's own choice comes first (owner).
 - **v0.35, 2026-12-30.** The "±" of a length counts its two clicks and holds 19 times in 20; a line
   under the measurements says what it covers, and GPS gives none.
 - **v0.34, 2026-12-30.** What to photograph is said once: with a finished pass, "Before the next

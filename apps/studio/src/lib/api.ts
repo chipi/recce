@@ -662,14 +662,17 @@ export interface VideoRead {
 }
 
 /** `run_id` is absent when nothing was new: `found` is then 0 and `runs` empty. */
-export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string; already?: number; deleted?: number; unreadable?: number; not_imported_files?: NotImported[]; unverified?: number; repaired?: number; not_supported?: NotSupported[]; not_supported_count?: number };
+export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string; already?: number; deleted?: number; unreadable?: number; not_imported_files?: NotImported[]; unverified?: number; repaired?: number; not_supported?: NotSupported[]; not_supported_count?: number; workflow_chosen?: WorkflowChosen };
+
+/** The workflow this import's photographs chose for a project that had none. */
+export type WorkflowChosen = { id: string; name: string; why: string };
 
 export type NotImported = { name: string; reason: string };
 export type NotSupported = { name: string; why: string };
 export type SetAsideFile = { id: number; name: string; bytes: number; reason: string; at: string; path: string };
 export type SetAsideView = { items: SetAsideFile[]; count: number; bytes: number };
 
-export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; repaired?: number; items: { index: number | null; status: string }[] };
+export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; repaired?: number; items: { index: number | null; status: string }[]; workflow_chosen?: WorkflowChosen };
 
 /** A paired phone; times are epoch seconds, null when never recorded. */
 export type PairedPhone = { id: string; client_name: string; paired_at: number | null; last_used_at: number | null };

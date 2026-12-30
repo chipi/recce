@@ -24,6 +24,25 @@ their points; add a dense mesh or a splat from the pass.
 Shipped workflows are locked. The dense mesh and the splat need
 [external programs](install.md#external-programs-for-a-full-pass) on a node.
 
+## Chosen from your photographs
+
+A new project that you give no workflow takes one from the first photographs that arrive:
+
+| What arrives first | Workflow |
+| --- | --- |
+| A capture of the Recce phone app | iPhone with LiDAR |
+| Only videos | Action camera |
+| Only RAW files | DSLR RAW |
+| Any other photographs, or a mixture, such as RAW and JPEG from one card | Camera photographs |
+
+After an import, **Add photographs** says which workflow was chosen and why. The choice is made
+once: photographs you add later do not change it. If you name a workflow for the first import, the
+project takes that one. Nothing in the files says that they were taken under water or from a drone:
+pick those workflows yourself.
+
+The splat of **DSLR RAW** and **Action camera** is skipped, with a note on the pass, when no node
+can train one.
+
 ## The six groups of steps
 
 | Group | Steps |
