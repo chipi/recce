@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  firstShown, framing, fullLabel, glbBox, isBare, isDoubleTap, lightLabel, limitsOf, limitsWords, refusedWords, madeWords, noPassLines, offers, plyBox, sizeWords, summaryLine,
+  bareWords, carriedWords, firstShown, framing, fullLabel, glbBox, isBare, isDoubleTap, lightLabel, limitsOf, openFrom, limitsWords, refusedWords, madeWords, noPassLines, offers, plyBox, sizeWords, summaryLine,
   unplacedRows, warningLines, type PhoneProduct, type PhoneSummary, type ProductId
 } from '../src/lib/phone/results.ts';
 
@@ -14,12 +14,12 @@ const summary = (products: PhoneProduct[], more: Partial<PhoneSummary> = {}): Ph
 
 test('a pass with a mesh only offers the model', () => {
   const list = offers(summary([product('mesh')]));
-  assert.deepEqual(list.map((o) => o.label), ['Model']);
+  assert.deepEqual(list.map((o) => o.label), ['Mesh']);
   assert.equal(firstShown(list), 'mesh');
 });
 
 test('the switch keeps its order: model, points, splat', () => {
-  assert.deepEqual(offers(summary([product('points'), product('mesh')])).map((o) => o.label), ['Model', 'Points']);
+  assert.deepEqual(offers(summary([product('points'), product('mesh')])).map((o) => o.label), ['Mesh', 'Points']);
 });
 
 test('a failed splat stays in the switch and says why', () => {
@@ -140,7 +140,7 @@ test('a light copy is marked as one, with the full one and its size', () => {
     product('splat')
   ]));
   assert.deepEqual(list.map(lightLabel), [
-    'Light copy · load the full model, 164 MB',
+    'Light copy · load the full mesh, 164 MB',
     'Light copy · load the full points, 24 MB',
     'Light copy'
   ]);
@@ -168,4 +168,42 @@ test('a GPS-sized model is said to be sized from GPS on the phone', () => {
   const sheet = { scale: { state: 'metric-from-priors', gps: { usable: true } } };
   assert.equal(summaryLine(sheet, null, null), "size from the photographs' GPS");
   assert.equal(summaryLine(sheet, { state: 'metric-from-priors', checked: false, gps: false }, null), "size from the phone's positions");
+});
+
+test("products have the Studio's names, and a viewing copy is not called the full one", () => {
+  const list = offers(summary([
+    product('mesh', 'ready', { kind: 'mesh_dense', viewing: true, full_bytes: 34_000_000, path: 'p' }),
+    product('splat', 'ready', { kind: 'splat', carried: true })
+  ]));
+  assert.deepEqual(list.map((o) => o.label), ['Dense mesh', 'Splat']);
+  assert.equal(lightLabel(list[0]), 'Light copy · load the viewing copy of the dense mesh, 34 MB');
+  assert.equal(fullLabel(list[0]), 'Load the viewing copy of the dense mesh · 34 MB');
+  assert.equal(offers(summary([product('mesh', 'ready', { kind: 'mesh_textured' })]))[0].label, 'Textured mesh');
+  assert.equal(carriedWords(list[1]), 'Splat from an earlier pass');
+  assert.equal(carriedWords(list[0]), '');
+});
+
+test('a failed product names the step that failed', () => {
+  const [points] = offers(summary([product('points', 'failed', { step: 'dense', error: 'out of memory' })]));
+  assert.equal(points.note, 'Dense mesh failed: out of memory');
+});
+
+test('a pass of cameras only says what it is', () => {
+  assert.equal(
+    bareWords(3),
+    'Cameras only: where 3 photographs were taken, and the points they share. No mesh or splat was made. Add one in the Studio.'
+  );
+  assert.equal(bareWords(0), 'This pass has no product to show. Add one in the Studio.');
+});
+
+test('a model is first seen from the side the photographs were taken from', () => {
+  const box = { min: [-1, -1, -1] as [number, number, number], max: [1, 1, 1] as [number, number, number] };
+  // Three level photographs from +x, looking back along -x.
+  const camera = (y: number) => ({
+    run_id: 'r', photo_id: `${y}`, position: [5, y, 0] as [number, number, number],
+    rotation: [[0, 0, -1], [1, 0, 0], [0, -1, 0]], width: 4, height: 3, fx: 3, fy: 3, cx: 2, cy: 1.5, model: 'PINHOLE', upright: true
+  });
+  const from = openFrom([camera(-1), camera(0), camera(1)], box, true);
+  assert.ok(from[0] > 0.9 && Math.abs(from[1]) < 1e-6 && from[2] > 0.3);
+  assert.deepEqual(openFrom([], box, true), [0.9, -1.3, 1.2]);
 });
