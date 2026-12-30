@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fitDistance, trimmedBox, viewDirection, FILL, LOW, POLE, type Shot } from '../src/lib/sceneFit.ts';
+import { bestStand, cameraSize, fitDistance, refit, trimmedBox, viewDirection, FILL, LOW, POLE, type Shot, type Stand } from '../src/lib/sceneFit.ts';
+import { passCamera, standOf } from '../src/lib/pass.ts';
 
 type V3 = [number, number, number];
 const dir: V3 = [0.9, -1.3, 1.2];
@@ -135,4 +136,99 @@ test('with no known up the side is still taken, clear of the axis the view turns
   const level = viewDirection([-4, 0, 4].map((x) => shot([x, 9, 10], [x, 0, 10])), wall, null)!;
   near(lift(level), 0);
   assert.ok(level[1] > 0.99);
+});
+
+test("a pass with a frame of its own is framed whole when it arrives, whatever was framed before", () => {
+  // The preview placed four photographs and was framed; then the pass's cameras replace them.
+  const early = refit({ frame: 'preview', placed: 0 }, 'preview', 4);
+  assert.equal(early.how, 'grown');
+  const pass = refit(early.framed, 'rec-1', 4);
+  assert.equal(pass.how, 'whole');
+  assert.equal(refit(pass.framed, 'rec-1', 4).how, 'once');
+  // What the preview places meanwhile is not what is drawn.
+  assert.equal(refit(pass.framed, 'rec-1', 40).how, 'once');
+  // Another pass brings another frame.
+  assert.equal(refit(pass.framed, 'rec-2', 4).how, 'whole');
+});
+
+test('the preview is framed again as it doubles, up to 64 photographs', () => {
+  let framed = { frame: 'preview', placed: 0 };
+  const hows = [1, 2, 3, 4, 8, 64, 200].map((n) => {
+    const got = refit(framed, 'preview', n);
+    framed = got.framed;
+    return got.how;
+  });
+  assert.deepEqual(hows, ['once', 'grown', 'once', 'grown', 'grown', 'grown', 'once']);
+});
+
+test('cameras are drawn at a size seen in the whole, and smaller where they stand close', () => {
+  const ring = (n: number, r: number): V3[] => Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n), 1]);
+  // 38 cameras in a model 52 units across: not the room's half unit at most.
+  const sparse = cameraSize(ring(38, 9), 52);
+  assert.ok(sparse > 0.6 && sparse <= 52 * 0.04, `${sparse}`);
+  const crowded = cameraSize(ring(400, 9), 52);
+  assert.equal(crowded, 52 * 0.012);
+  assert.equal(cameraSize([[0, 0, 0]], 10), 10 * 0.04);
+});
+
+/** A camera at `position` looking at `at`, level, with a lens 90 degrees wide and high. */
+function stand(key: string, position: V3, at: V3): Stand {
+  const unit = (v: V3): V3 => v.map((c) => c / Math.hypot(...v)) as V3;
+  const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const forward = unit([at[0] - position[0], at[1] - position[1], at[2] - position[2]]);
+  const right = unit(cross(forward, Math.abs(forward[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1]));
+  return { key, position, forward, right, down: cross(forward, right), half: [1, 1] };
+}
+
+// A tray two units wide with cameras above it, one unit up.
+const tray: number[] = [];
+for (let x = -1; x <= 1; x += 0.1) for (let y = -1; y <= 1; y += 0.1) tray.push(x, y, 0);
+const above = [-0.4, 0, 0.4].flatMap((x) => [-0.4, 0, 0.4].map((y) => stand(`above ${x} ${y}`, [x, y, 1.5], [x * 0.5, y * 0.5, 0])));
+
+test('a splat is first seen from a photograph that sees much of the subject, not from the last taken', () => {
+  const away = stand('looks away', [0, 0, 1.5], [0, 0, 5]);
+  const past = stand('looks past', [0.4, 0.4, 1.5], [4, 4, 1]);
+  assert.match(bestStand([away, ...above, past], tray)!, /^above /);
+  // Of two that see all of it, the one that has it in the middle of the picture.
+  assert.equal(bestStand([stand('to the side', [0, 0, 2.5], [0.9, 0, 0]), stand('centred', [0, 0, 2.5], [0, 0, 0])], tray), 'centred');
+});
+
+test('a photograph far from all the others is not stood at, though it sees everything', () => {
+  const far = stand('far', [0, -9, 9], [0, 0, 0]);
+  assert.match(bestStand([far, ...above], tray)!, /^above /);
+});
+
+test('a few stray points do not make the subject, and without points there is no choice', () => {
+  const strays = [...tray, 50, 50, 50, 60, 60, 60, -70, 0, 40];
+  assert.equal(bestStand(above, strays), bestStand(above, tray));
+  assert.equal(bestStand(above, []), null);
+  assert.equal(bestStand([], tray), null);
+});
+
+test('a camera of a pass is read with its own axes', () => {
+  // Turned 90 degrees about z after looking along +y: the columns of camera to world.
+  const rotation = [[0, 0, -1], [1, 0, 0], [0, -1, 0]];
+  const got = standOf(passCamera({ run_id: 'r', photo_id: 'p', position: [1, 2, 3], rotation, width: 400, height: 200, fx: 100, fy: 100, cx: 200, cy: 100, model: 'PINHOLE', upright: true }))!;
+  const round = (v: number[]) => v.map((n) => Math.round(n * 1e6) / 1e6 + 0);
+  assert.deepEqual(got.position, [1, 2, 3]);
+  assert.deepEqual(round(got.right), [0, 1, 0]);
+  assert.deepEqual(round(got.down), [0, 0, -1]);
+  assert.deepEqual(round(got.forward), [-1, 0, 0]);
+  assert.deepEqual(got.half, [2, 1]);
+});
+
+test('of many photographs over a tray, the one stood at has the middle of it in its picture', () => {
+  // Cameras close above a tray wider than one picture, each tilted a little towards its side: a
+  // slanted one holds more of the floor than a straight one, and the middle of the tray at its edge.
+  const many: Stand[] = [];
+  for (let i = 0; i < 15; i += 1)
+    for (let j = 0; j < 15; j += 1) {
+      const [x, y] = [(i / 14) * 1.6 - 0.8, (j / 14) * 1.6 - 0.8];
+      many.push({ ...stand(`${i} ${j}`, [x, y, 1.2], [x * 0.4 + 0.01, y * 0.4 + 0.01, 0]), half: [0.67, 0.5] });
+    }
+  const best = many.find((s) => s.key === bestStand(many, tray))!;
+  const v = best.position.map((c) => -c);
+  const along = (axis: V3) => v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
+  const off = Math.max(Math.abs(along(best.right) / along(best.forward) / best.half[0]), Math.abs(along(best.down) / along(best.forward) / best.half[1]));
+  assert.ok(off < 0.35, `${best.key}: ${off.toFixed(2)}`);
 });

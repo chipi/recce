@@ -103,3 +103,113 @@ export function viewDirection(shots: Shot[], box: { min: V3; max: V3 }, up: V3 |
   }
   return azimuth.map((a, i) => a * Math.cos(lift) + axis[i] * Math.sin(lift)) as V3;
 }
+
+/** The frame last framed, and the preview's placed photographs at its last refit. */
+export interface Framed {
+  frame: string;
+  placed: number;
+}
+
+/**
+ * What the view does with the cameras and points it was just given. `frame` names the frame they are
+ * in: 'preview', or the reconstruction of a pass that solved its own. In another frame the view
+ * stands nowhere, so it frames the whole again. The preview's is framed again as it doubles, up to
+ * 64 photographs; after that it is the person's.
+ */
+export function refit(last: Framed, frame: string, placed: number): { how: 'whole' | 'grown' | 'once'; framed: Framed } {
+  if (frame !== last.frame) return { how: 'whole', framed: { frame, placed: last.placed } };
+  if (frame === 'preview' && placed >= 2 && last.placed < 64 && placed >= last.placed * 2) return { how: 'grown', framed: { frame, placed } };
+  return { how: 'once', framed: last };
+}
+
+const apart = (a: V3, b: V3) => Math.hypot(...sub(a, b));
+const median = (a: number[]) => [...a].sort((p, q) => p - q)[a.length >> 1] ?? 0;
+
+/** How deep each camera is drawn where cameras are all there is to see: most of the way to its
+    nearest neighbour, and always a visible share of the whole, whose diagonal is `diag`. */
+export function cameraSize(positions: V3[], diag: number): number {
+  const nearest = positions.map((p, i) => positions.reduce((best, q, j) => (i === j ? best : Math.min(best, apart(p, q))), Infinity));
+  const usual = positions.length > 1 ? median(nearest) * 0.8 : Infinity;
+  return Math.min(Math.max(usual, diag * 0.012), diag * 0.04);
+}
+
+/** A photograph to look from: its axes are unit vectors, `half` the half width and height of its
+    lens at distance 1. */
+export interface Stand {
+  key: string;
+  position: V3;
+  right: V3;
+  down: V3;
+  forward: V3;
+  half: [number, number];
+}
+
+/** Points looked at to judge a photograph; more change no choice and cost each one. */
+const SAMPLED = 1500;
+/** A photograph stands among the others when its fourth neighbour is at most this many times the
+    usual distance away. */
+const AMONG = 2;
+/** What a photograph counts for that does not look at the subject's middle: not nothing, so that
+    photographs from inside, all looking outwards, are still told apart. */
+const ASIDE = 0.1;
+
+/**
+ * The photograph to first see a splat from, by key: one that holds much of the subject, with the
+ * middle of it near the middle of its picture, from no farther than is usual, and stands among its
+ * neighbours. A splat
+ * reads well only from near its photographs, and a lone one has few around it. `xyz` is the points
+ * the cameras were solved on, three numbers each. Null without points.
+ */
+export function bestStand(stands: Stand[], xyz: number[]): string | null {
+  const count = Math.floor(xyz.length / 3);
+  const step = Math.max(1, Math.floor(count / SAMPLED));
+  const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+  for (let i = 0; i < count; i += step) {
+    xs.push(xyz[i * 3]);
+    ys.push(xyz[i * 3 + 1]);
+    zs.push(xyz[i * 3 + 2]);
+  }
+  const box = trimmedBox(xs, ys, zs);
+  if (!box) return null;
+  const subject: V3[] = xs
+    .map((x, i): V3 => [x, ys[i], zs[i]])
+    .filter((p) => p.every((v, axis) => v >= box.min[axis] && v <= box.max[axis]));
+
+  const middle = [0, 1, 2].map((axis) => median(subject.map((p) => p[axis]))) as V3;
+  /** 1 in the middle of the picture, 0 at its edge and outside it. */
+  const inPicture = (p: V3, s: Stand, z: number) => {
+    const v = sub(p, s.position);
+    const off = Math.max(Math.abs(dot(v, s.right) / z / s.half[0]), Math.abs(dot(v, s.down) / z / s.half[1]));
+    return off < 1 ? 1 - off * off : 0;
+  };
+
+  const reach = stands.map((s) => {
+    const others = stands.filter((o) => o !== s).map((o) => apart(s.position, o.position));
+    return others.sort((a, b) => a - b)[Math.min(3, others.length - 1)] ?? 0;
+  });
+  const usualReach = median(reach);
+  const seen = stands
+    .filter((_, i) => reach[i] <= usualReach * AMONG)
+    .map((s) => {
+      let held = 0;
+      const depths: number[] = [];
+      for (const p of subject) {
+        const z = dot(sub(p, s.position), s.forward);
+        const at = z > 0 ? inPicture(p, s, z) : 0;
+        if (!at) continue;
+        held += at;
+        depths.push(z);
+      }
+      const z = dot(sub(middle, s.position), s.forward);
+      const centred = z > 0 ? inPicture(middle, s, z) : 0;
+      return { key: s.key, held: held * (ASIDE + centred * centred), depth: median(depths) };
+    })
+    .filter((s) => s.held > 0);
+  const usualDepth = median(seen.map((s) => s.depth));
+  let best: { key: string; score: number } | null = null;
+  for (const s of seen) {
+    const score = s.held * Math.min(1, usualDepth / s.depth);
+    if (!best || score > best.score) best = { key: s.key, score };
+  }
+  return best?.key ?? null;
+}

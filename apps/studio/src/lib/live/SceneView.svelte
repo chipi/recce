@@ -7,8 +7,9 @@
   import { prefs, sceneTheme } from '../frame.svelte.ts';
   import { camKey, gapLabel, gapVar, runVar } from '../model.ts';
   import { scaleBar } from '../stats.ts';
-  import { fitPhoto, splatStands, standCamera } from '../pass.ts';
-  import { distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
+  import { fitPhoto, passMissed, splatStands, standCamera, standOf } from '../pass.ts';
+  import { camerasOnly, camerasOnlyLine, distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
+  import { bestStand, refit, type Stand } from '../sceneFit.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
   import { earlierNotes, failedMark } from '../placement.ts';
   import { passOfPath, viewPicture, withPass } from '../passes.ts';
@@ -75,8 +76,8 @@
   let loadedMesh = $state<string | null>(null);
   let loadedSurface = $state<string | null>(null);
   let frameTick = $state(0);
-  // The view refits as the model doubles, up to 64 photographs; after that it is the person's.
-  let fittedAt = 0;
+  let framed = { frame: 'preview', placed: 0 };
+  const bare = $derived(camerasOnly(store.datasheet, store.pass));
 
   /** Whether z is up in the frame on screen: the shown pass's own, else the preview's. */
   const upKnown = () => (store.ownPass ? store.ownPass.frame.up !== null : store.s.frameName.endsWith(' up'));
@@ -116,24 +117,26 @@
     void prefs.theme;
     scene?.setTheme(sceneTheme());
   });
+  // Before the cameras: the view is framed on what it holds when they arrive.
+  $effect(() => {
+    void store.pointsTick;
+    scene?.syncPoints(store.drawnPoints);
+  });
   $effect(() => {
     if (!scene) return;
     const s = store.s;
     scene.upKnown = upKnown();
+    scene.bare = bare;
     // A lookup, not runIndex(): an effect must not write the state it reads.
     scene.syncCameras(store.drawnCams, (r) => Math.max(0, s.runs.indexOf(r)), s.latest);
     // Counted from the state, not from placement events: photographs the images place can
     // arrive all at once through a reset of the model.
-    const n = store.placed.length;
-    if (n >= 2 && fittedAt < 64 && n >= fittedAt * 2) {
-      fittedAt = n;
-      // Nobody asked for this one: it makes room for what came, and does not turn the view.
-      scene.fit(true, 'kept');
-    } else scene.fit();
-  });
-  $effect(() => {
-    void store.pointsTick;
-    scene?.syncPoints(store.drawnPoints);
+    const next = refit(framed, store.ownPass?.reconstruction ?? 'preview', store.placed.length);
+    framed = next.framed;
+    if (next.how === 'whole') scene.fit(true);
+    // Nobody asked for this one: it makes room for what came, and does not turn the view.
+    else if (next.how === 'grown') scene.fit(true, 'kept');
+    else scene.fit();
   });
 
   // The project's picture for its card on the Projects page (owner, 2026-12-24): taken a moment
@@ -358,10 +361,19 @@
     }
   }
 
-  // A splat reads well only from near where a photograph was taken, so it is looked at from the
-  // photograph the timeline is on, with the camera of the frame the splat was trained in.
+  // A splat reads well only from near where a photograph was taken, with the camera of the frame the
+  // splat was trained in: from one that sees much of the subject, and from the photograph the
+  // timeline is on once it is on one.
   const shownPhoto = $derived.by(() => {
     if (shownProduct !== 'splat' || !splatStands(store.pass, store.datasheet?.mesh?.poses)) return null;
+    if (!cursorKeys) {
+      const stands = store.drawnCams
+        .filter((c) => store.ownPass || !passMissed(store.pass, camKey(c)))
+        .map(standOf)
+        .filter((s): s is Stand => !!s);
+      const best = bestStand(stands, store.drawnPoints.xyz);
+      if (best) return best;
+    }
     const walk = cursorKeys ?? walkKeys;
     for (let i = walk.length - 1; i >= 0; i -= 1) if (store.drawnByKey.get(walk[i])?.position) return walk[i];
     // The preview placed none of them: the pass still did.
@@ -462,9 +474,9 @@
       {/if}
       {#if detail}
         <!-- Pressed is what is on screen, not what was asked for and is still on its way. -->
-        <div class="seg" role="group" aria-label="Mesh detail">
-          <button aria-pressed={drawnPath === detail.light} disabled={loading?.drawing} onclick={() => showDetail(false)} title="The lighter copy of this mesh, made for viewing">Viewing copy</button>
-          <button aria-pressed={drawnPath === detail.full} disabled={loading?.drawing} onclick={() => showDetail(true)} title="Load the mesh as it was built">Full detail{detail.bytes ? ` (${Math.round(detail.bytes / 1e6)} MB)` : ''}</button>
+        <div class="seg" role="group" aria-label="Detail">
+          <button aria-pressed={drawnPath === detail.light} disabled={loading?.drawing} onclick={() => showDetail(false)} title="The lighter copy, made for viewing">Viewing copy</button>
+          <button aria-pressed={drawnPath === detail.full} disabled={loading?.drawing} onclick={() => showDetail(true)} title="Load the file as it was built">Full detail{detail.bytes ? ` (${Math.round(detail.bytes / 1e6)} MB)` : ''}</button>
         </div>
       {/if}
       {#if !store.named}
@@ -501,6 +513,8 @@
     {/if}
     {#if hasPass && !products.length && failedMark(store.datasheet?.product_states)}
       <p class="why">No surface was made. The cameras and their points are what this pass has.</p>
+    {:else if bare && store.pass}
+      <p class="why">{camerasOnlyLine(store.pass.cameras.length, store.pass.points?.length ?? null, offered.filter((a) => !a.reason).map((a) => a.label))}</p>
     {/if}
     {#each hasPass ? earlierNotes(store.datasheet?.product_states) : [] as note (note.text)}
       <p class="why">{#if note.pass}<a href={withPass(`/projects/${store.id}`, note.pass)}>{note.text}</a>{:else}{note.text}{/if}</p>

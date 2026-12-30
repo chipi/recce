@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyStep, distinct, makingCopy, productStep, progressText, readBytes, toDraw, type Product } from '../src/lib/products.ts';
+import { camerasOnly, camerasOnlyLine, copyStep, distinct, makingCopy, productStep, progressText, readBytes, toDraw, type Product } from '../src/lib/products.ts';
 
 const product = (kind: string) => ({ kind, path: `rec/${kind}` }) as Product;
 const splatAndMesh = [product('splat'), product('mesh')];
@@ -120,4 +120,50 @@ test('a datasheet asked again is taken once the copy is settled, for the same pa
   assert.equal(copyStep(shown, { products: [unmade] }), 'wait');
   assert.equal(copyStep(shown, { products: [dense] }), 'take');
   assert.equal(copyStep(shown, { products: [{ kind: 'mesh_dense', path: 'other/m' }] }), 'reload');
+});
+
+const splat = { kind: 'splat', path: 'rec/splat.ply', view_path: 'rec/splat_view.ply', bytes: 1_149_000_000 };
+
+test('a splat is drawn from its viewing copy until the full one is asked for', () => {
+  const light = toDraw(splat, null);
+  assert.equal(light.path, splat.view_path);
+  assert.deepEqual(light.detail, { light: splat.view_path, full: splat.path, bytes: splat.bytes });
+  assert.equal(toDraw(splat, 'splat').path, splat.path);
+});
+
+test('while the splat is not there yet the dense mesh of the pass is drawn', () => {
+  const held = [toDraw(dense, null), toDraw(splat, null)];
+  assert.equal(productStep(held, 'splat', null).load?.kind, 'mesh_dense');
+  assert.equal(productStep(held, 'splat', dense.view_path).load?.kind, 'splat');
+  // Its copy is being made: the dense mesh stands in all the same.
+  const making = [toDraw(dense, null), toDraw({ kind: 'splat', path: splat.path, view_making: true }, null)];
+  assert.equal(productStep(making, 'splat', null).load?.kind, 'mesh_dense');
+  assert.equal(productStep(making, 'splat', dense.view_path).load, null);
+  // A mesh still waiting for its own copy is no stand-in.
+  const neither = [toDraw(unmade, null), toDraw(splat, null)];
+  assert.equal(productStep(neither, 'splat', null).load?.kind, 'splat');
+});
+
+test('a datasheet of another pass without a dense mesh is loaded anew', () => {
+  const shown = { products: [{ kind: 'splat', path: 'a/splat.ply', view_making: true }] };
+  assert.equal(copyStep(shown, { products: [{ kind: 'splat', path: 'b/splat.ply' }] }), 'reload');
+  assert.equal(copyStep(shown, { products: [{ kind: 'splat', path: 'a/splat.ply' }] }), 'take');
+});
+
+test('a pass of cameras only is one with placed cameras and no file of a product', () => {
+  const pass = { cameras: [{}, {}] };
+  assert.equal(camerasOnly({ kind: 'full', products: [] }, pass), true);
+  assert.equal(camerasOnly({ kind: 'full', products: [{ kind: 'mesh_dense' }] }, pass), true);
+  assert.equal(camerasOnly({ kind: 'full', products: [{ kind: 'splat', path: 'r/s' }] }, pass), false);
+  assert.equal(camerasOnly({ kind: 'preview' }, pass), false);
+  assert.equal(camerasOnly({ kind: 'full' }, null), false);
+  assert.equal(camerasOnly(null, pass), false);
+});
+
+test('one line says what a pass of cameras holds and what can be added', () => {
+  assert.equal(
+    camerasOnlyLine(38, 40204, ['Dense mesh', 'Splat']),
+    'This pass holds 38 cameras and 40,204 points. A dense mesh or a splat can be added above.'
+  );
+  assert.equal(camerasOnlyLine(1, null, []), 'This pass holds 1 camera.');
 });

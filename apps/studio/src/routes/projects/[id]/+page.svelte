@@ -2,7 +2,7 @@
   // The live project (RC-05 section 5): outliner, scene, inspector, timeline and status bar
   // around one ProjectStore. This page owns only the layout, the selection and the sheets.
   import { withPass } from '#lib/passes.ts';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { goto } from '$app/navigation';
   import { api, type Camera, type Gap } from '#lib/api.ts';
   import { ProjectStore } from '#lib/project.svelte.ts';
@@ -11,6 +11,7 @@
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { camKey, heldKey } from '#lib/model.ts';
   import { passWalk, passStanding } from '#lib/pass.ts';
+  import { camerasOnly } from '#lib/products.ts';
   import { scaleShort } from '#lib/stats.ts';
   import { thumbCache } from '#lib/thumbs.ts';
   import type { Layers } from '#lib/scene.ts';
@@ -53,6 +54,13 @@
   // to turn and zoom. Coverage and cameras are a key (V, C) or a button away.
   const viewKey = `recce.studio.view.${store.id}`;
   let viewChosen = false;
+  // Null until the person says: a pass of cameras only is then drawn with them.
+  let cameraChoice = $state<boolean | null>(null);
+  const bare = $derived(camerasOnly(store.datasheet, store.pass));
+  $effect(() => {
+    const frusta = cameraChoice ?? bare;
+    untrack(() => (layers = { ...layers, frusta }));
+  });
   $effect(() => {
     if (viewChosen || !store.loaded) return;
     viewChosen = true;
@@ -63,14 +71,15 @@
       saved = null;
     }
     const coverage = saved?.coverage ?? false;
-    layers = { ...layers, cameras: coverage, gaps: coverage, frusta: saved?.cameras ?? false };
+    cameraChoice = saved?.cameras ?? null;
+    layers = { ...layers, cameras: coverage, gaps: coverage };
   });
   function setView(next: { cameras?: boolean; coverage?: boolean }) {
     const coverage = next.coverage ?? (layers.cameras || layers.gaps);
-    const cameras = next.cameras ?? !!layers.frusta;
-    layers = { ...layers, cameras: coverage, gaps: coverage, frusta: cameras };
+    if (next.cameras !== undefined) cameraChoice = next.cameras;
+    layers = { ...layers, cameras: coverage, gaps: coverage };
     try {
-      localStorage.setItem(viewKey, JSON.stringify({ cameras, coverage }));
+      localStorage.setItem(viewKey, JSON.stringify({ cameras: cameraChoice ?? undefined, coverage }));
     } catch {
       /* private window: the choice lasts this visit */
     }

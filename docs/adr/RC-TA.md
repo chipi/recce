@@ -173,7 +173,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/preview` | | `snapshot()` with `seq`, and `held`: `[{"photo_id", "run_id", "reason"}]`, the photographs stored but never sent to the preview (an import without a focal length: `no_camera_calibration`), read from the catalog |
 | `GET /projects/{id}/gaps` | | `gaps.json` with `seq`; each gap says [what to do](#what-the-gap-list-and-the-advice-say) |
 | `GET /projects/{id}/advice` | `?kind=phone\|drone\|diver\|camera`, else the workflow's mode, else guessed | `{"kind", "summary", "items", "photos"}`: [what to do differently](#what-the-gap-list-and-the-advice-say) in the next capture, computed at the request |
-| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference` and no `previous` in `product_states`; a full pass's carries `outcome`, also where it was stored before outcomes, and, not for a paired phone, `job` where its `made_with.json` has one. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh among them also `bytes`, the full file's size; while a [missing one](#the-point-cloud-and-the-extras) is being made, `view_making` and `bytes`, not for a paired phone. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
+| `GET /projects/{id}/datasheet` | | `datasheet.json` of the latest reconstruction, its `scale` as [in force](#measurements-and-scale); a paired phone gets no `frame.georeference` and no `previous` in `product_states`; a full pass's carries `outcome`, also where it was stored before outcomes, and, not for a paired phone, `job` where its `made_with.json` has one. A product with a lighter copy for viewing has `view_file` and `view_path`, a mesh or a splat among them also `bytes`, the full file's size; while a [missing one](#the-point-cloud-and-the-extras) is being made, `view_making` and `bytes`, not for a paired phone. Without depth the `mesh` product is the dense mesh under a second name and says so with `same_as: "mesh_dense"`: one file, loaded once |
 | `GET /projects/{id}/findings` | | the Studio's own token; `{"reconstruction", "state", "measured", "unchecked", "possible", "not_computed", "rerun"}`: the coach's findings of the latest full pass, with no model; `measured` holds the measured findings shown by default (a named list), `unchecked` the other measured ones, none with a cause guessed for one photograph in its evidence, `possible` what is not measured; `not_computed` says in plain words what was not assessed; a focal-length finding of a pass made with `sfm/colmap` before 19, or with no record, is left out and `rerun` says so, else it is null; the analysis and its kept copy are those of the coach's route below; while it runs the answer is `state: "computing"` with `retry_after_s`; 404 without a finished full pass |
 | `GET /projects/{id}/model-export?formats=&product=&size_mm=&fill=&wall_mm=&base=&bed_mm=&scale_ratio=` | | A zip of the latest full pass's model in the asked formats (`obj`, `ply`, `glb`, `stl`, `3mf`, and `points` for the [dense point cloud](#the-point-cloud-and-the-extras), `404` where the pass has none) with `report.json`, repeated in the `X-Recce-Export` header; with `prepare=true` it answers `{"report", "download"}` instead, the file kept for one fetch; `scale_ratio` (1 to 10,000) prints at [true size 1:N](#print-export); `409` without a finished full pass, and for `scale_ratio` while the size is unknown or for a product [not built in that frame](#print-export); `422` for options out of range (`size_mm` 10 to 2,000, `wall_mm` 0.2 to 20, a `bed_mm` side 10 to 10,000), for a print under 10 mm or a wall over a quarter of it, and when only print formats are asked and no print file is made (it is not watertight, or would be more than 200 pieces) |
 | `GET /server` | | The default [linked server](#the-linked-servers): `{"server": null}`, or `{"server", "reachable", "name"?, "version"?, "warning"?, "error"?}`; `warning` says the server speaks an older or newer protocol than the Studio, the token is a render node's, or the server refuses it |
@@ -1093,6 +1093,17 @@ served product says `view_making`; after that `view_file` and `view_path`. The s
 not rewritten, so shares, exports, the phone's results page and carry-over read what they did. A
 copy that cannot be made is not tried again while the Studio runs, and the view loads the full
 file. No export, share or measurement of the files reads the copy.
+
+**The splat's viewing copy.** A splat whose file is above 84 MB (1,500,000 splats of 14 numbers)
+gets `products/splat_view.ply`: at most 1,500,000 splats, those with the largest opacity times mean
+size, each with position, base colour, opacity, scales and rotation. The higher colour terms are left
+out; the Studio's viewer draws none of them. It is made as the missing copy of a dense mesh is: when
+the Studio itself reads the datasheet, one copy at a time, outside the catalog, stopped while a pass
+is stored, and named in the served datasheet alone (`view_making`, then `view_file` and
+`view_path`, with `bytes`). The pass does not wait for it and `splat.ply` is not changed; the stored
+datasheet, the phone's light copy and the full file a phone is offered read the splat itself. Of a
+splat of 4,600,000 splats and 1,093 MB the copy takes 2 s to make on a laptop, and the view draws it
+2.6 s after its bytes arrive (generated data).
 
 **Extras are not waited for.** As it posts the job, the Studio reads `GET /nodes`. A splat, or a
 dense mesh where a fused mesh remains, is left out of the job, with its settings and targets, when
@@ -2872,3 +2883,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** `GET /projects/{id}/phone` gains `latest_job`, and `kind`, `viewing`, `carried`
   and `step` on a product; a failed dense mesh is named as such. The phone app reads the advice and
   the gaps on a project's screen. No route changes its caller.
+- **2026-12-30.** A splat above 84 MB gets a viewing copy when the Studio asks for its pass, served
+  as the dense mesh's is (no schema, protocol or stage version changes).

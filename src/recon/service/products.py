@@ -62,6 +62,7 @@ PRODUCT_STEPS = {
 _STEP_OF_KIND = {"mesh_dense": "dense", "points": "dense", "splat": "splat"}
 VIEW_FILE = "points_view.ply"
 MESH_VIEW_FILE = "mesh_dense_view.glb"
+SPLAT_VIEW_FILE = "splat_view.ply"
 _VIEWS = {"points": VIEW_FILE, "mesh_dense": MESH_VIEW_FILE}
 MADE_WITH = "made_with.json"
 
