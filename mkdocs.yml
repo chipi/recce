@@ -136,6 +136,7 @@ nav:
       - ADR-0039 A render node fits the laptop it is on: adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md
       - ADR-0040 A catalog is backed up as one streamed zip: adr/ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md
       - ADR-0042 A pass records everything that was chosen: adr/ADR-0042-a-pass-records-everything-that-was-chosen.md
+      - ADR-0046 Native programs, the point distance and the program's name: adr/ADR-0046-native-programs-are-run-as-they-are-and-named.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
