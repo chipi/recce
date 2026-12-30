@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.30 · 2026-12-30
+> Status · v0.31 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -478,8 +478,9 @@ owner or member, and a surface offers only what the role may do.
 | Part | What it shows |
 |---|---|
 | Pools | Only while "Rented render nodes" is on, and only on a server the Studio owns: one pool, "Yours", the paired nodes, "no cost", and a line that cloud accounts and GPU rental services are not built ([RFC-0027](../rfc/RFC-0027-rented-render-nodes.md)) |
-| Pipeline | Capture (the phone), Preview (this Studio), then one cell per stage in order: its plain name and id, a bar of busy, free and out, and one line ("2 free · 1 busy · 1 out"). "Out" is offline, paused or older than the server. A stage no node can run now is outlined as a gap and says why; with no free node it says "none free", and "work waits" in the warning colour only when tasks do wait for it; the queued tasks of a stage are counted under it (a member's own). The cell's title says what the stage makes, which product needs it and which nodes can take it |
+| Pipeline | Capture (the phone), Preview (this Studio), then one cell per stage in order: its plain name and id, a bar of busy, free and out, and one line ("2 free · 1 busy · 1 out"). "Out" is offline, paused, resting or older than the server; with every node of a stage resting the line says so. A stage no node can run now is outlined as a gap and says why; with no free node it says "none free", and "work waits" in the warning colour only when tasks do wait for it; the queued tasks of a stage are counted under it (a member's own). The cell's title says what the stage makes, which product needs it and which nodes can take it |
 | Needs attention | Under the page's heading, at the left and no wider than its words need, one list for every server: a line per node that needs something (its server named where there are several), with every reason on one line: offline, paused, marked down after its own failures, older than the server or than the Studio's build, under 10 GB of disk free, results waiting that could not be sent, left-over task folders, and the server's own warnings. A line opens the node's detail in its server's group. With nothing to say, the heading alone: "Needs attention · nothing" |
+| A resting node | A reachable node that takes no new work just now shows "Resting: on battery" or "Resting: short of memory" as its state, with the paused dot, here, in a node's detail, in the setup and on Workflows ([ADR-0039](../adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md)). It is not under "Needs attention". A waiting job names it instead of calling it offline. Memory that is the machine's default says so in the node's detail |
 | Nodes | A table: node, state, doing (stage and job), a square per pipeline stage it offers with the running one marked, memory allowed, disk free, build (marked "behind"), last seen. A column header sorts and, again, reverses. Filters: a search over name and job, state, offered stage, needs attention; "3 of 3 nodes". A row takes the focus and Enter, Space or a click opens the node |
 | A node's detail | A column of its own at the right from 1,100 px, from the top of the server's group (under its buttons) beside the pipeline and the table; below them under that width. **Machine**: hardware, memory, what it can run, last seen, build, cache, results waiting, disk, left-overs. **Work**: task, offered stages, task counts, measured speed, warnings, and the server's "Give tasks to the fastest node". **Care**, the owner's only: Clean up (Clear cache, Limits, Reset), Pause or Resume, Unpair. Esc or the close button closes it |
 
@@ -724,6 +725,7 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.31, 2026-12-30.** A resting render node says why it takes no work; default memory is said.
 - **v0.30, 2026-12-30.** The plan before the next pass is drawn in 3D, on the Live page behind a
   Plan switch and on the phone as a picture from above that opens a page of its own (owner).
 - **v0.29, 2026-12-30.** With a finished pass, the phone's project screen and the Live page say

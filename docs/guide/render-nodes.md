@@ -47,13 +47,41 @@ server** and enter the address `https://127.0.0.1:8711`, the code and the pin.
    and starts it as a service.
 
 The code works once, for a few minutes; the page says how long. Options go at the end of the line:
-`--name`, `--max-memory-gb`, `--threads`, `--stages`. To move a node to the Studio's current
+`--name`, `--max-memory-gb`, `--threads`, `--stages`, `--on-battery`. To move a node to the Studio's current
 build, run the line again.
 
 The install line does not include OpenMVS or Brush: see
 [external programs](install.md#external-programs-for-a-full-pass).
 
 ![The Render nodes page: the pipeline with the node that runs each stage, and three node cards](../assets/screenshots/studio-nodes.png)
+
+## A node on a laptop
+
+You need to set nothing. A node on a machine with a battery:
+
+- uses at most half the memory and half the cores;
+- runs behind your own programs;
+- takes no new work on battery, or while your programs leave little memory free;
+- finishes a running task on battery down to 40% charge, then hands it back;
+- keeps the computer from falling asleep from idleness while it works on mains power. The screen
+  may still go dark, and closing the lid may still put it to sleep. A task interrupted that way
+  goes on when you open it, unless another node has taken it meanwhile.
+
+A machine without a battery leaves 2 GB or a tenth of its memory, whichever is more, to the system.
+
+The **Render nodes** page shows a node that waits as **Resting: on battery** or **Resting: short of
+memory**.
+
+To choose for yourself, add to the install line:
+
+| Option | Effect |
+| --- | --- |
+| `--max-memory-gb N`, `--threads N` | The node's own limits, in place of the defaults |
+| `--on-battery` | It works on battery too, at any charge (`--no-on-battery` to undo) |
+
+A laptop with 8 GB cannot make a dense mesh with these defaults, and 16 GB cannot do the thorough
+(guided) matching. See
+[ADR-0039](../adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) for what each size runs.
 
 ## Which node runs a task
 

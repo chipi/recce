@@ -1667,6 +1667,17 @@ holder. A heartbeat takes it back as the same attempt, which records the silence
 back or is unpaired; the holder itself, asking for work, is not kept from it by this rule. A camera
 solve that is waited for is not made without guided matching meanwhile.
 
+##### A node that rests
+
+A node on battery, or short of memory, sends `"resting"` (at most 64 characters) with its ask for
+work ([ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md)). It is answered `204`, or the
+owner's commands, and stays live. `GET /nodes` keeps its state `idle` and adds `resting`; a waiting
+task's `can_run` leaves it out, and `reason` names it (`waiting: laptop is resting (on battery)`).
+No task is left to a resting node, in placing or for its larger memory. The next ask without the
+field, or a new registration, ends it. A node sends it only to a server whose health lists the
+`resting` feature, and does not ask at all while it rests at one that does not. A node on battery
+below 40% charge hands its running task back as a stopped service does.
+
 A heartbeat answered `409` ends the task on the node. So do ten in a row answered `403` or `404`
 (`BEATS_REFUSED_END_TASK`): the server no longer has the task or the node.
 
@@ -2685,6 +2696,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md) | A paired phone may start and stop passes | Accepted; built, not yet tried from a phone |
 | [ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md) | A pass brings a rough surface with its evidence | Accepted; built, not yet drawn |
 | [ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md) | A side never photographed is told from the cameras | Accepted; built, tried on stored solves, not at a place |
+| [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
 
 ### Decisions awaiting an ADR
 
@@ -2701,6 +2713,10 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** A render node with no limits set gives by what its machine is, takes no new work
+  on battery or short of memory and says so (`resting`, the `resting` feature), hands a task back
+  below 40% charge and holds off idle sleep while it works (ADR-0039; `agents.resting`, no stage
+  version changes).
 - **2026-12-30.** `next-pass` gives a fixed task's places, and with `map=true` the photographs'
   positions in 3D and `plan_page`, for the plan drawn before the next pass
   ([RC-IA](../uxs/RC-IA.md#the-plan-before-the-next-pass)).
