@@ -147,7 +147,7 @@ def _alive(pid: int) -> bool:
 
 # Outputs an older server refuses, with the whole result: each is sent only to a server whose
 # health lists the feature.
-_NEEDS_FEATURE = {"rough_ply": "rough_surface"}
+_NEEDS_FEATURE = {"rough_ply": "rough_surface", "splat_stats": "splat_stats"}
 
 
 def mismatch(protocol: object) -> str | None:
