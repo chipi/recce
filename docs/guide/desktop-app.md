@@ -14,7 +14,7 @@ cd apps/studio && npm run build
 cd ../desktop && npm ci && npm run package
 ```
 
-A Mac writes a `.dmg`, a Linux machine a `.deb` and a `.tar.gz`. Each is about 1 GB installed.
+A Mac writes a `.dmg`, a Linux machine a `.deb` and a `.tar.gz`. Installed, the app is about 1.1 GB on a Mac and 1.6 GB on Linux.
 
 ## Install on a Mac
 
