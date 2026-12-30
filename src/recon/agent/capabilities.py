@@ -152,8 +152,8 @@ def _linux_power(supplies: Path = _POWER_SUPPLIES) -> Power:
     return Power(True, on_battery, percent)
 
 
-def _mac_power() -> Power:
-    """From IOKit's list of power sources, which is what `pmset` prints."""
+def _mac_libraries():
+    """CoreFoundation and IOKit, with the types of the calls made of them."""
     import ctypes
 
     cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -172,6 +172,14 @@ def _mac_power() -> Power:
         (iokit.IOPSGetPowerSourceDescription, ref, (ref, ref)),
     ):
         function.restype, function.argtypes = result, arguments
+    return cf, iokit
+
+
+def _mac_sources() -> list[dict[str, str | int]]:
+    """IOKit's list of power sources, which is what `pmset` prints, with the fields read here."""
+    import ctypes
+
+    cf, iokit = _mac_libraries()
     utf8, signed_int = 0x08000100, 9  # kCFStringEncodingUTF8, kCFNumberIntType
 
     def value(entry: int, name: str) -> int | None:
@@ -181,39 +189,49 @@ def _mac_power() -> Power:
         finally:
             cf.CFRelease(key)
 
-    def text(entry: int, name: str) -> str:
-        buffer = ctypes.create_string_buffer(64)
-        found = value(entry, name)
-        if not found or not cf.CFStringGetCString(found, buffer, len(buffer), utf8):
-            return ""
-        return buffer.value.decode()
-
-    def number(entry: int, name: str) -> int | None:
-        out, found = ctypes.c_int(), value(entry, name)
-        if not found or not cf.CFNumberGetValue(found, signed_int, ctypes.byref(out)):
-            return None
-        return out.value
+    def fields(entry: int) -> dict[str, str | int]:
+        found: dict[str, str | int] = {}
+        for name in ("Type", "Power Source State"):
+            buffer = ctypes.create_string_buffer(64)
+            if (v := value(entry, name)) and cf.CFStringGetCString(v, buffer, 64, utf8):
+                found[name] = buffer.value.decode()
+        for name in ("Current Capacity", "Max Capacity"):
+            out = ctypes.c_int()
+            if (v := value(entry, name)) and cf.CFNumberGetValue(v, signed_int, ctypes.byref(out)):
+                found[name] = out.value
+        return found
 
     info = iokit.IOPSCopyPowerSourcesInfo()
     if not info:
-        return _UNKNOWN_POWER
+        raise OSError("IOKit gives no power sources")
     sources = iokit.IOPSCopyPowerSourcesList(info)
     try:
         if not sources:
-            return _UNKNOWN_POWER
-        for i in range(cf.CFArrayGetCount(sources)):
-            entry = iokit.IOPSGetPowerSourceDescription(info, cf.CFArrayGetValueAtIndex(sources, i))
-            # A UPS is listed too, and is not the machine's own battery.
-            if not entry or text(entry, "Type") != "InternalBattery":
-                continue
-            now, full = number(entry, "Current Capacity"), number(entry, "Max Capacity")
-            percent = min(round(100 * now / full), 100) if now is not None and full else None
-            return Power(True, text(entry, "Power Source State") == "Battery Power", percent)
-        return Power(False, False, None)
+            raise OSError("IOKit gives no list of power sources")
+        entries = (
+            iokit.IOPSGetPowerSourceDescription(info, cf.CFArrayGetValueAtIndex(sources, i))
+            for i in range(cf.CFArrayGetCount(sources))
+        )
+        return [fields(entry) for entry in entries if entry]
     finally:
         if sources:
             cf.CFRelease(sources)
         cf.CFRelease(info)
+
+
+def _mac_reading(sources: list[dict[str, str | int]]) -> Power:
+    for source in sources:
+        # A UPS is listed too, and is not the machine's own battery.
+        if source.get("Type") != "InternalBattery":
+            continue
+        now, full = source.get("Current Capacity"), source.get("Max Capacity")
+        percent = min(round(100 * now / full), 100) if now is not None and full else None
+        return Power(True, source.get("Power Source State") == "Battery Power", percent)
+    return Power(False, False, None)
+
+
+def _mac_power() -> Power:
+    return _mac_reading(_mac_sources())
 
 
 def _windows_reading(line: int, flag: int, percent: int) -> Power:

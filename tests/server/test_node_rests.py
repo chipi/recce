@@ -5,7 +5,6 @@ import dataclasses
 import time
 
 import pytest
-import scene
 from test_server_hardening import B, _job, _lease, _pair, _register
 
 from recon.agent import Agent, capabilities, conditions

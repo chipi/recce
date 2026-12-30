@@ -740,7 +740,10 @@ class Agent:
         resting = self.conditions.resting()
         if resting != self._resting:
             self._resting = resting
-            log.info("resting, taking no new work: %s" % resting if resting else "taking work")
+            if resting:
+                log.info("resting, taking no new work: %s", resting)
+            else:
+                log.info("taking work")
         return resting
 
     def _can_say_resting(self) -> bool:
@@ -751,23 +754,30 @@ class Agent:
             self.features, self._features_at = self._server_features(), time.monotonic()
         return "resting" in self.features
 
-    def _lease_and_run(self) -> bool:
+    def _ask(self) -> dict | None:
+        """Ask for work, saying why none is wanted when the node rests; the task, if one came."""
         resting = self._why_resting()
         if resting and not self._can_say_resting():
-            return False
+            return None
         said = self._to_say()
         body = {"agent_id": self.agent_id} | said | ({"resting": resting} if resting else {})
         r = self.client.post(f"{API}/tasks/lease", json=body)
         r.raise_for_status()
         self._was_said(said)
         if r.status_code == 204:
-            return False
+            return None
         task = r.json()
         if "commands" in task:  # no task with them: the outcome goes with the next ask
             self._obey(task["commands"], idle=True)
-            return False
+            return None
         if resting:  # a server replaced by an older one since it said it knows resting
             self._hand_back(task["task_id"])
+            return None
+        return task
+
+    def _lease_and_run(self) -> bool:
+        task = self._ask()
+        if task is None:
             return False
         self._handing_back.clear()
         stop, lost = threading.Event(), threading.Event()

@@ -814,9 +814,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
     ) -> list[dict[str, Any]]:
         """Tasks waiting, oldest first, with the nodes that could take each now; a member's own
         with `member_id`. `viewer`'s tasks say their place among other members'."""
-        nodes = [
-            n for n in self.nodes() if n["state"] in ("idle", "busy") and not n.get("resting")
-        ]
+        nodes = [n for n in self.nodes() if n["state"] in ("idle", "busy") and not n.get("resting")]
         with self._lock:
             held = self._holds(viewer)
             rows = [r for r in self._queued() if member_id in (None, r["member_id"])]
@@ -1022,9 +1020,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             return None
         targets = None if task["targets"] is None else json.loads(task["targets"])
         able = self._matching_nodes(task["need_gb"], targets, task["member_id"])
-        if not able or any(
-            not a["paused"] and not a["resting"] and self._live(a) for a in able
-        ):
+        if not able or any(not a["paused"] and not a["resting"] and self._live(a) for a in able):
             return None
         names = ", ".join(dict.fromkeys(a["name"] for a in able))
         return (

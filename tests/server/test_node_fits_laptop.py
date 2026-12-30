@@ -8,8 +8,8 @@ import textwrap
 
 import pytest
 
-from recon.agent import capabilities, settings
 from recon.agent import __main__ as cli
+from recon.agent import capabilities, settings
 
 
 @pytest.mark.parametrize(
@@ -61,7 +61,8 @@ def test_a_run_holds_itself_to_the_defaults_and_writes_none_of_them(monkeypatch,
     for name in ("RECCE_MAX_MEMORY_GB", "OMP_NUM_THREADS"):
         monkeypatch.setenv(name, "")  # put back after the test
         monkeypatch.delenv(name)
-    stored = settings.Settings(server="http://x:8711", token="not-a-token", node_id="n1")
+    fake = "not-a-token"
+    stored = settings.Settings(server="http://x:8711", token=fake, node_id="n1")
     settings.save(stored, config)
     monkeypatch.setattr(cli, "Agent", _Built)
     monkeypatch.setattr(cli, "_client", lambda *a: None)
@@ -124,6 +125,23 @@ def test_windows_power_status_is_read(line, flag, percent, want):
     assert capabilities._windows_reading(line, flag, percent) == capabilities.Power(*want)
 
 
+@pytest.mark.parametrize(
+    ("sources", "want"),
+    [
+        ([], (False, False, None)),
+        ([{"Type": "UPS", "Power Source State": "Battery Power"}], (False, False, None)),
+        (
+            [{"Type": "InternalBattery", "Power Source State": "Battery Power",
+              "Current Capacity": 31, "Max Capacity": 100}],
+            (True, True, 31),
+        ),
+        ([{"Type": "InternalBattery", "Power Source State": "AC Power"}], (True, False, None)),
+    ],
+)  # fmt: skip
+def test_the_macs_power_sources_are_read(sources, want):
+    assert capabilities._mac_reading(sources) == capabilities.Power(*want)
+
+
 def test_reading_the_power_never_raises(monkeypatch):
     def broken(*a):
         raise RuntimeError("no such call")
@@ -176,22 +194,21 @@ def test_a_real_stage_child_has_the_priority_of_the_agent(tmp_path):
         import os
         from pathlib import Path
         from recon.stages import child
-        os.nice({LOW} - os.getpriority(os.PRIO_PROCESS, 0))
+        os.nice(max({LOW} - os.getpriority(os.PRIO_PROCESS, 0), 0))
         out = child.run("mesh/tsdf", {{}}, {{}}, Path({str(tmp_path)!r}), memory_gb=None,
                         time_s=60, entry="told:run")
         print(out["nice"].read_text())
     """)
     path = os.pathsep.join([str(tmp_path), *(p for p in sys.path if p)])
-    if os.getpriority(os.PRIO_PROCESS, 0) > LOW:
-        pytest.skip("the tests themselves run at a lower priority than the node's")
-    said = subprocess.run(
+    want = max(os.getpriority(os.PRIO_PROCESS, 0), LOW)  # the tests may themselves be niced
+    said = subprocess.run(  # noqa: S603 - this interpreter, a fixed program
         [sys.executable, "-c", agent],
         env=os.environ | {"PYTHONPATH": path},
         capture_output=True,
         text=True,
         timeout=120,
     )
-    assert said.stdout.strip() == str(LOW), said.stderr
+    assert said.stdout.strip() == str(want), said.stderr
 
 
 def test_a_windows_stage_is_started_below_normal(monkeypatch, tmp_path):
