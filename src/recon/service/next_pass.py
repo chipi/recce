@@ -180,8 +180,14 @@ def _coached(
     """The coach's analysis where it is there now, and whether it is still to come."""
     try:
         found = coaching.of(
-            folder, lambda: agent_view.runs_of(project), agent_view.photo_ids(project), wait=0
+            folder,
+            lambda: agent_view.runs_of(project),
+            agent_view.photo_ids(project),
+            wait=0,
+            catalog=project.path.parent,
         )
+    except agent_view.CoachError:
+        return None, False
     except Exception:  # its findings are an addition: the block stands without them
         log.warning("no analysis of %s", folder.name, exc_info=True)
         return None, False

@@ -267,8 +267,13 @@ def add_routes(
             raise HTTPException(503, "the project's files are not there") from exc
         try:
             found = coaching.of(
-                folder, lambda: agent_view.runs_of(project), agent_view.photo_ids(project)
+                folder,
+                lambda: agent_view.runs_of(project),
+                agent_view.photo_ids(project),
+                catalog=project.path.parent,
             )
+        except agent_view.CoachError as exc:
+            raise HTTPException(500, "the analysis of this pass failed") from exc
         except Exception as exc:  # whatever a damaged file raises: the answer names no path
             log.warning("no findings for %s", folder.name, exc_info=True)
             raise HTTPException(500, "the analysis of this pass failed") from exc

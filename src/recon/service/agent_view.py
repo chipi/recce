@@ -11,15 +11,18 @@ Studio's own: ids, states, kinds and times."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import json
 import logging
 import re
+import shutil
 import sqlite3
 import threading
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as StillRunning
+from concurrent.futures import wait as finished_within
 from pathlib import Path
 from typing import Literal
 
@@ -27,16 +30,19 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from recon import workflows as wf
+from recon.agent.capabilities import total_memory_gb
 from recon.coach import COACH_VERSION
 from recon.project import Project, ProjectError, inventory, layout, library, measure
 from recon.project.layout import LocationError
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError, resolve_within
-from recon.service import agent_logins, measure_api, servers
+from recon.service import agent_logins, measure_api, phone_copies, servers
 from recon.service.auth import Auth
 from recon.service.gate import AGENT
+from recon.service.moving import Quiet
 from recon.service.photo_info import photo_info
 from recon.service.servers_api import Links
+from recon.stages import child, external, memory
 
 log = logging.getLogger("recon.service")
 
@@ -54,6 +60,12 @@ MOST_EVIDENCE = 20
 # seconds for a set of tens of photographs.
 COACH_WAIT_S = 3.0
 COACH_RETRY_S = 10
+# The most of this computer's memory an analysis may take, and the longest it may run, at low
+# priority on a machine that is in use.
+COACH_MEMORY_SHARE = memory.USABLE_TIGHT
+COACH_TIME_S = 1800.0
+# Analyses that failed or could not be written, remembered.
+MOST_REMEMBERED = 32
 # The coach's sentences are longer than a name.
 OWN_CHARS = 1000
 
@@ -179,14 +191,34 @@ def coach_view(document: dict) -> dict:
     }
 
 
-class Coaching:
-    """Analyses being computed: one at a time, off the request. The thread only reads; the cache
-    file is written by the request that collects the result, which a move waits for."""
+class CoachError(Exception):
+    """An analysis that failed. It was logged when it did, and is not tried again for the same
+    pass and photographs while the Studio runs."""
 
-    def __init__(self) -> None:
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="coach")
+
+# The thread that runs analyses carries its Coaching's stop: `Coaching._analyse` has no more
+# than the pass and its photographs.
+_worker = threading.local()
+
+
+class Coaching:
+    """Analyses being computed: one at a time, off the request, each in a process of its own, so
+    that what it holds in memory ends with it."""
+
+    def __init__(self, quiet: Quiet | None = None) -> None:
+        self._quiet = quiet
+        self._stop = threading.Event()
+        self._pool = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="coach",
+            initializer=lambda: setattr(_worker, "stop", self._stop),
+        )
         self._lock = threading.Lock()
         self._running: dict[str, Future] = {}
+        self._failed: dict[str, str] = {}
+        # Computed while its catalog could not be written.
+        self._held: dict[str, dict] = {}
+        self._moves = 0
 
     def of(
         self,
@@ -194,9 +226,11 @@ class Coaching:
         runs_of: Callable[[], object],
         photos: list[str],
         wait: float | None = None,
+        catalog: Path | None = None,
     ) -> dict | None:
         """The analysis of the reconstruction in `folder`, or None while it is being computed,
-        after `wait` seconds (COACH_WAIT_S when not given).
+        after `wait` seconds (COACH_WAIT_S when not given). `catalog` is the folder a move of
+        which holds back writing.
 
         The kept copy is named by the coach's version and by what was read: the reconstruction,
         its datasheet and the project's `photos`. A copy of anything else is left where it is."""
@@ -207,37 +241,122 @@ class Coaching:
         read = json.dumps([folder.name, sheet, sorted(photos)]).encode()
         kept = folder / f"coach-{COACH_VERSION}-{hashlib.sha256(read).hexdigest()[:16]}.json"
         key = str(kept)
-        with contextlib.suppress(OSError, ValueError):
-            found = json.loads(kept.read_bytes())
-            if isinstance(found, dict) and found.get("coach_version") == COACH_VERSION:
-                return found
         with self._lock:
+            with contextlib.suppress(OSError, ValueError):
+                found = json.loads(kept.read_bytes())
+                if isinstance(found, dict) and found.get("coach_version") == COACH_VERSION:
+                    return found
+            if key in self._failed:
+                raise CoachError(self._failed[key])
+            if (held := self._held.get(key)) is not None:
+                if self._write(folder, kept, held, catalog):
+                    del self._held[key]
+                return held
             job = self._running.get(key)
-            if job is None:
-                job = self._running[key] = self._pool.submit(self._analyse, folder, runs_of())
+            fresh = job is None
+            if fresh:
+                job = self._running[key] = self._pool.submit(self._job, folder, key, runs_of())
+            moves = self._moves
+        settle = functools.partial(self._settle, folder, kept, catalog, moves)
+        if fresh:  # written when it is done, whether or not anybody asks again
+            job.add_done_callback(settle)
         try:
             found = job.result(timeout=COACH_WAIT_S if wait is None else wait)
-        except StillRunning:
+        except (StillRunning, CancelledError):
             return None
-        except Exception:
-            with self._lock:
-                self._running.pop(key, None)
-            raise
-        if folder.is_dir():
-            try:
-                atomic_write(kept, json.dumps(found, allow_nan=False).encode())
-            except OSError:
-                log.warning("the coach's analysis of %s was not kept", folder.name, exc_info=True)
-                return found  # held here, so that it is not computed again
-        with self._lock:
-            self._running.pop(key, None)
+        settle(job)
         return found
+
+    def busy(self) -> bool:
+        with self._lock:
+            return bool(self._running)
+
+    def moved(self) -> None:
+        """Files of a catalog are about to be moved: what is being computed now is not written,
+        as its folder may be an old copy by the time it is done."""
+        with self._lock:
+            self._moves += 1
+
+    def close(self) -> None:
+        """Ends the analysis that runs and forgets those that wait."""
+        self._stop.set()
+        with self._lock:
+            jobs = list(self._running.values())
+        for job in jobs:
+            job.cancel()
+        finished_within(jobs, timeout=30)
+        with self._lock:
+            self._running.clear()
+        self._stop.clear()
+
+    def _job(self, folder: Path, key: str, runs: object) -> dict | None:
+        try:
+            return self._analyse(folder, runs)
+        except external.StoppedError:
+            return None
+        except Exception as exc:  # whatever a damaged file raises, and a child that was killed
+            log.warning("the coach failed on %s", folder.name, exc_info=True)
+            with self._lock:
+                _bounded(self._failed, key, str(exc))
+                self._running.pop(key, None)
+            raise CoachError(str(exc)) from exc
+
+    def _settle(
+        self, folder: Path, kept: Path, catalog: Path | None, moves: int, job: Future
+    ) -> None:
+        """Keeps what `job` found, once: the thread that computed it or a request that was
+        waiting for it, whichever is first."""
+        if job.cancelled() or job.exception() is not None:
+            return
+        key, found = str(kept), job.result()
+        with self._lock:
+            if self._running.get(key) is not job:
+                return
+            if found is not None and moves == self._moves:
+                if not self._write(folder, kept, found, catalog):
+                    _bounded(self._held, key, found)
+            del self._running[key]
+
+    def _write(self, folder: Path, kept: Path, found: dict, catalog: Path | None) -> bool:
+        """False: not written, and worth writing later."""
+        quiet = self._quiet if catalog is not None else None
+        if quiet is not None and quiet.enter(catalog, "coach"):
+            return False
+        try:
+            if folder.is_dir():
+                atomic_write(kept, json.dumps(found, allow_nan=False).encode())
+            return True
+        except OSError:
+            log.warning("the coach's analysis of %s was not kept", folder.name, exc_info=True)
+            return False
+        finally:
+            if quiet is not None:
+                quiet.leave(catalog, "coach")
 
     @staticmethod
     def _analyse(folder: Path, runs: object) -> dict:
-        from recon.coach import report  # the ruler's libraries: loaded when first asked
+        total = total_memory_gb()
+        work = phone_copies.work_folder()
+        try:
+            made = child.run(
+                "coach",
+                {"reconstruction": folder, "records": runs.folder, "originals": runs.originals},
+                {},
+                work,
+                memory_gb=total * COACH_MEMORY_SHARE if total else None,
+                time_s=COACH_TIME_S,
+                stop=getattr(_worker, "stop", None),
+                entry="recon.coach.job:make",
+            )
+            return json.loads(made["out"].read_bytes())
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
-        return report.analyse(folder, runs=runs)
+
+def _bounded(kept: dict, key: str, value: object) -> None:
+    kept[key] = value
+    while len(kept) > MOST_REMEMBERED:
+        del kept[next(iter(kept))]
 
 
 def runs_of(project: Project) -> object:
@@ -626,7 +745,11 @@ def add_routes(  # noqa: C901 - one closure holds the route table
 
         head = {"about": about(project, "full", folder.name)}
         try:
-            found = coaching.of(folder, lambda: runs_of(project), photo_ids(project))
+            found = coaching.of(
+                folder, lambda: runs_of(project), photo_ids(project), catalog=project.path.parent
+            )
+        except CoachError as exc:
+            raise HTTPException(500, "the analysis of this pass failed") from exc
         except Exception as exc:  # whatever a damaged file raises: the answer names no path
             log.warning("the coach failed on %s", folder.name, exc_info=True)
             raise HTTPException(500, "the analysis of this pass failed") from exc

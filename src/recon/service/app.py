@@ -1389,6 +1389,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             yield
         finally:
             closing.set()
+            await run_in_threadpool(coaching.close)
             await run_in_threadpool(leave_catalogs)
             spool.stop()
 
@@ -4838,6 +4839,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     def move_stop(folder: Path, move_id: str) -> None:
         """Closes what holds files of a catalog open: its previews and its idle uploads."""
+        coaching.moved()
         locks.release(folder)
         writers.release(folder)
         for path, thread in list(closing_now):
@@ -4963,7 +4965,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         open_root=lambda: store.root,
     )
 
-    coaching = agent_view.Coaching()
+    coaching = agent_view.Coaching(quiet)
     findings_view.add_routes(protected, owner=owner, project_of=project_of, coaching=coaching)
     next_pass.add_routes(protected, project_of=project_of, coaching=coaching)
     passes.add_routes(protected, owner=owner, project_of=project_of, workflows=workflows)
