@@ -27,7 +27,7 @@ log = logging.getLogger("recon.service")
 _REFUSED = "no such full pass of this project"
 # The view of a pass's model, as the Studio took it: beside the datasheet, not under `products`, so
 # that nothing that reads products finds it.
-PICTURE = "picture.jpg"
+PICTURE = placement.CARD_VIEW
 PICTURE_MAX = 2 << 20
 # The products a pass from before `product_states` says it made, by the datasheet's kinds.
 _STEP_OF_KIND = {

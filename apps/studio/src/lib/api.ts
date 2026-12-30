@@ -852,8 +852,9 @@ export const api = {
       throw e;
     }
   },
-  setThumbnail: (id: string, jpeg: Blob, pinned = false) =>
-    fetch(`${API_BASE}/projects/${id}/thumbnail${pinned ? '?pinned=true' : ''}`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
+  /** `of` 'preview': the view shows no product, and the Studio keeps a picture that does. */
+  setThumbnail: (id: string, jpeg: Blob, pinned = false, of?: 'preview') =>
+    fetch(`${API_BASE}/projects/${id}/thumbnail${pinned ? '?pinned=true' : of ? `?of=${of}` : ''}`, { method: 'PUT', body: jpeg, headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' } }),
   clearThumbnail: (id: string) => request<{ thumbnail: null }>(`/projects/${id}/thumbnail`, { method: 'DELETE' }),
   /** The project's picture as an object URL (the bearer header rules out a plain img src). */
   async thumbnailUrl(id: string, signal?: AbortSignal): Promise<string | null> {

@@ -422,10 +422,19 @@ class Project:
     def thumbnail_path(self) -> Path:
         return self.recce_dir / "thumbnail.jpg"
 
+    @property
+    def card_path(self) -> Path:
+        """The picture the project's card shows: a pass without a product does not take the
+        place of one with a product, unless a person pinned theirs."""
+        from recon.project import placement  # it is built on this module
+
+        kept = None if self.picture_pinned else placement.kept_picture(self)
+        return kept or self.thumbnail_path
+
     def thumbnail_at(self) -> str | None:
-        """When the Studio last took the project's picture from its 3D view; None if never."""
+        """When the card's picture was taken; None if there is none."""
         try:
-            stamp = self.thumbnail_path.stat().st_mtime
+            stamp = self.card_path.stat().st_mtime
         except OSError:
             return None
         return datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

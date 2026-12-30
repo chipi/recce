@@ -4,6 +4,7 @@ the datasheet's list of what went in, and the cameras that came out."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
@@ -18,6 +19,12 @@ WHYS = (
     "not positioned",
     "not positioned reliably",
 )
+
+
+# The view of a pass's model as the Studio took it, in the pass's folder.
+CARD_VIEW = "picture.jpg"
+# The datasheet's kinds that are a product; cameras and their points are none.
+_PRODUCT_KINDS = ("mesh", "mesh_textured", "mesh_dense", "points", "splat")
 
 
 def _document(path: Path) -> dict:
@@ -260,3 +267,37 @@ def passed(folder: Path | None) -> dict:
 
 def outcome(folder: Path | None) -> dict | None:
     return None if folder is None else stated(_document(folder / "datasheet.json"))
+
+
+def _full_passes(project: Project) -> Iterator[tuple[Path, bool]]:
+    """Each finished full pass, newest first, and whether it holds a product."""
+    with project.db() as conn:
+        rows = conn.execute(
+            "select id from reconstructions where kind = 'full' and status = 'done'"
+            " order by rowid desc"
+        ).fetchall()
+    for row in rows:
+        folder = project.reconstruction(row["id"])
+        if folder is None:
+            continue
+        listed = _document(folder / "datasheet.json").get("products")
+        holds = isinstance(listed, list) and any(
+            isinstance(p, dict) and p.get("file") and p.get("kind") in _PRODUCT_KINDS
+            for p in listed
+        )
+        yield folder, holds
+
+
+def holds_products(project: Project) -> bool:
+    return any(holds for _, holds in _full_passes(project))
+
+
+def kept_picture(project: Project) -> Path | None:
+    """After a pass without a product, the picture of the newest pass that has one and was on
+    screen; None where the project's own picture stands."""
+    passes = _full_passes(project)
+    newest = next(passes, None)
+    if newest is None or newest[1]:
+        return None
+    pictures = (folder / CARD_VIEW for folder, holds in passes if holds)
+    return next((p for p in pictures if p.is_file()), None)

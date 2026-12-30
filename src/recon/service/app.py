@@ -1779,7 +1779,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     thumbnail_max = 2 << 20
 
     @protected.put("/projects/{project_id}/thumbnail", dependencies=owner)
-    async def thumbnail_put(project_id: str, request: Request, pinned: bool = False) -> dict:
+    async def thumbnail_put(
+        project_id: str, request: Request, pinned: bool = False, of: str = ""
+    ) -> dict:
+        """`of=preview`: the view shows no product, and does not replace a picture where a
+        pass of the project has one."""
         project = project_of(project_id)
         body = bytearray()
         async for chunk in request.stream():
@@ -1788,6 +1792,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 break
         if not body.startswith(b"\xff\xd8") or len(body) > thumbnail_max:
             raise HTTPException(422, "a JPEG of at most 2 MB")
+        if of == "preview" and project.card_path.is_file() and placement.holds_products(project):
+            raise HTTPException(409, "the project's picture shows a product: it stays")
         try:
             await run_in_threadpool(project.set_thumbnail, bytes(body), pinned)
         except ProjectError as exc:
@@ -1803,9 +1809,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     @protected.get("/projects/{project_id}/thumbnail")
     def thumbnail_get(project_id: str) -> FileResponse:
         project = project_of(project_id)
-        if not project.thumbnail_path.is_file():
+        path = project.card_path
+        if not path.is_file():
             raise HTTPException(404, "no picture yet")
-        return FileResponse(project.thumbnail_path, media_type="image/jpeg")
+        return FileResponse(path, media_type="image/jpeg")
 
     # The model for other tools and for a printer (recon.export): a zip of the asked formats.
     model_files = {

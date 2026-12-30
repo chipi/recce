@@ -150,13 +150,13 @@
     pictureTimer = setTimeout(async () => {
       if (!scene || Date.now() - pictureAt < 60_000) return;
       const jpeg = await scene.snapshot();
-      if (jpeg) await keepCard(jpeg);
+      if (jpeg) await keepCard(jpeg, 'preview');
     }, delayMs);
   }
-  async function keepCard(jpeg: Blob) {
+  async function keepCard(jpeg: Blob, of?: 'preview') {
     pictureAt = Date.now();
-    // A picture a person pinned answers 409: it stays.
-    await api.setThumbnail(store.id, jpeg).catch(() => undefined);
+    // A picture that stays (pinned, or of a product where this one is not) answers 409.
+    await api.setThumbnail(store.id, jpeg, false, of).catch(() => undefined);
   }
   // A full pass's model is on screen: one capture, for the card and for the pass's row.
   let modelTimer: ReturnType<typeof setTimeout> | undefined;

@@ -244,7 +244,10 @@ of options changed.
   captures it from the 3D view, once, a moment after the pass's model is on screen and framed: not
   while a pointer is down, not after the view was moved, not while the window is hidden. The newest
   pass's picture and the project's card come from one capture, so both show the opening angle unless
-  the view was moved. A pass keeps its first picture until
+  the view was moved. **The card keeps the best there is:** a view of the preview or of a pass
+  without a product does not replace a picture where a pass has one, and after such a pass the card
+  shows the picture of the newest pass with a product, unless a person pinned one. A project with no
+  product keeps the picture of its cameras. A pass keeps its first picture until
   a product newer than it is in the pass. A pass that was never on screen has no picture, and its
   row is as it was: no picture is rendered in the background.
 - **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
