@@ -21,6 +21,9 @@ A job is followed while the server says it is queued or running, however long th
 that does not answer is asked again; after `SILENT_S` the job says it is not followed, and it is
 followed again when the server answers.
 
+Several photographs are prepared and uploaded at once (recon.side_by_side); what the job is told of
+them is in the order of the photographs, which the server's cache keys depend on.
+
 Nothing is sent until every stored file has been checked against its hash (RFC-0022 section 3).
 The job declares its inputs item by item and the photographs it had to leave out, and the
 project keeps the job's inventory. Upload takes the first fifth of the progress bar; the
@@ -35,6 +38,7 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -44,7 +48,7 @@ import httpx
 import pi_heif
 from PIL import Image, ImageOps
 
-from recon import develop, gps, limits, pointcloud
+from recon import decode, develop, gps, limits, pointcloud, side_by_side
 from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
 from recon.server.late import LAPSE_ERROR
@@ -57,6 +61,9 @@ from recon.stages import camera_meta
 from recon.tlspin import server_client
 
 log = logging.getLogger("recon.service")
+
+# Developing goes through the decode pool; one of its workers stays for what a person looks at.
+_developing = threading.BoundedSemaphore(decode.WORKERS - 1)
 
 # The phone's photographs are HEIC; without the opener every working copy fails quietly and the
 # full pass has nothing to texture with.
@@ -295,7 +302,13 @@ def _camera_of(original: Path) -> dict | None:
     return camera_meta.read(original, size)
 
 
-def _working_image(project: Project, photo: dict, long_side: int, look: bool = False) -> bytes:
+def _working_image(
+    project: Project,
+    photo: dict,
+    long_side: int,
+    look: bool = False,
+    stop: threading.Event | None = None,
+) -> bytes:
     """The working copy of a photograph: of its matching rendition when it has one, or of its
     group's look. UnpreparableError when there can be none."""
     run, pid, record = photo["run"], photo["id"], photo["record"]
@@ -303,11 +316,15 @@ def _working_image(project: Project, photo: dict, long_side: int, look: bool = F
     if original is None:
         raise UnpreparableError("the original file is missing")
     try:
-        if look:
-            developed = renditions.rendition_path(project, run, pid, "look", long_side)
-        else:
-            developed = renditions.developed_path(project, run, pid, long_side=long_side)
-    except LocationError:  # a disk that is away stops the pass; no photograph is left out
+        develops = look or renditions.recipe_key(project, run, pid) is not None
+        with _developing if develops else contextlib.nullcontext():
+            if stop is not None and stop.is_set():  # the pass ended while this waited its turn
+                raise JobCancelledError("the pass no longer waits for this photograph")
+            if look:
+                developed = renditions.rendition_path(project, run, pid, "look", long_side)
+            else:
+                developed = renditions.developed_path(project, run, pid, long_side=long_side)
+    except (LocationError, JobCancelledError):  # they end the pass; no photograph is left out
         raise
     except Exception as exc:  # LibRaw's errors have no common base with OSError
         log.exception("no rendition of %s/%s", run, pid)
@@ -337,8 +354,9 @@ def full_side(photos: list[dict]) -> int:
 class _Sent:
     """What a job is given, item by item, and what was left out of it."""
 
-    def __init__(self, client: httpx.Client) -> None:
+    def __init__(self, client: httpx.Client, stop: threading.Event | None = None) -> None:
         self.client = client
+        self.stop = stop or threading.Event()
         self.inputs: dict = {"depth": [], "confidence": [], "working_images": []}
         self.items: list[dict] = []
         self.omitted: list[dict] = []
@@ -346,6 +364,8 @@ class _Sent:
         self.rows: list[dict] = []  # the job's inventory
 
     def put(self, photo: dict, listing: str, prefix: str, role: str, data: bytes) -> str:
+        if self.stop.is_set():
+            raise JobCancelledError("the pass no longer waits for this upload")
         sha = put_blob(self.client, data)
         run, pid = photo["run"], photo["id"]
         key = f"{prefix}/{run}/{pid}"
@@ -357,6 +377,15 @@ class _Sent:
         row = inventory.row(key, role, "unverified", sha, bytes=len(data))
         self.rows.append(row | {"source_sha256": source})
         return sha
+
+    def add(self, other: "_Sent") -> None:
+        """What was sent for one photograph, after what is here already."""
+        for listing, entries in other.inputs.items():
+            self.inputs.setdefault(listing, []).extend(entries)
+        self.items += other.items
+        self.omitted += other.omitted
+        self.photos += other.photos
+        self.rows += other.rows
 
     def leave_out(self, photo: dict, reason: str) -> None:
         name = f"{photo['run']}/{photo['id']}"
@@ -372,7 +401,7 @@ def _upload_photo(
     try:
         if (run, pid, "image") in gone:
             raise UnpreparableError("the original file is missing")
-        working = _working_image(project, photo, long_side)
+        working = _working_image(project, photo, long_side, stop=sent.stop)
     except UnpreparableError as exc:
         sent.leave_out(photo, str(exc))
         return False
@@ -392,13 +421,28 @@ def _upload_photo(
     said["recipe"] = renditions.recipe_key(project, run, pid)
     if look:
         try:
-            copy = _working_image(project, photo, long_side, look=True)
+            copy = _working_image(project, photo, long_side, look=True, stop=sent.stop)
         except UnpreparableError as exc:  # texture and splat read the working copy instead
             log.warning("no look copy of %s/%s: %s", run, pid, exc)
         else:
             said["look_sha256"] = sent.put(photo, "look_images", "look", "look", copy)
     sent.photos.append(said)
     return True
+
+
+def _prepare(
+    project: Project,
+    client: httpx.Client,
+    photo: dict,
+    long_side: int,
+    look: bool,
+    gone: set,
+    stop: threading.Event,
+) -> tuple[bool, _Sent]:
+    """`_upload_photo` on a thread of its own, into a `_Sent` of its own."""
+    own = _Sent(client, stop)
+    with decode.for_import():  # or a pass would hold every worker a person's requests may use
+        return _upload_photo(project, own, photo, long_side, look, gone), own
 
 
 def _record_job(project: Project, job_id: str | None, rows: list[dict]) -> None:
@@ -551,16 +595,20 @@ def job_inputs(
     runs: dict[str, dict] = {}
     intrinsics, poses = [], []
     sent = _Sent(client)
-    # Every photograph travels as a working copy; depth only where the camera had it. A capture
-    # without depth (an action camera, a DSLR) is built from the photographs alone.
-    for i, p in enumerate(photos):
-        kept = _upload_photo(project, sent, p, long_side, p["run"] in looks, gone)
-        publish("running", UPLOAD_SHARE * (i + 1) / len(photos))
+    stop = threading.Event()
+
+    def prepare(p: dict) -> tuple[bool, _Sent]:
+        return _prepare(project, client, p, long_side, p["run"] in looks, gone, stop)
+
+    def take(p: dict, made: tuple[bool, _Sent]) -> None:
+        kept, own = made
+        sent.add(own)
+        publish("running", UPLOAD_SHARE * len(sent.photos + sent.omitted) / len(photos))
         run = runs.setdefault(p["run"], project.run(p["run"]))
         rec = p["record"]
         # An imported photograph has no intrinsics or pose of its own.
         if not kept or "intrinsics" not in rec:
-            continue
+            return
         key = {"photo_id": p["id"], "run_id": p["run"]}
         # The photograph's hash is an identity here; the photograph itself never leaves.
         intrinsics.append(
@@ -581,6 +629,10 @@ def job_inputs(
                     "tracking_state": rec.get("tracking_state"),
                 }
             )
+
+    # Every photograph travels as a working copy; depth only where the camera had it. A capture
+    # without depth (an action camera, a DSLR) is built from the photographs alone.
+    side_by_side.in_order(photos, prepare, take, side_by_side.how_many(), stop)
     for p in stored:
         if not library.goes_in(p):
             rejected = p["flag"] == library.REJECTED

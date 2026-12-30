@@ -52,20 +52,22 @@ def _run_sfm(tmp_path, monkeypatch, size, cap_gb):
 
 def test_sfm_takes_only_the_threads_the_memory_allows(tmp_path, monkeypatch, configured):
     seen = _run_sfm(tmp_path, monkeypatch, (3200, 2400), 24)
-    threads = seen["threads"]
+    threads = seen["extract_threads"]
     assert 1 <= threads < 16 and seen["max_image_size"] == 3200
     # Measured: 2.29 GB per extraction thread at this size.
     assert threads * 2.29 < 0.85 * 24
+    assert seen["threads"] == 16  # what extraction holds does not slow the rest
 
 
 def test_sfm_keeps_the_configured_threads_where_they_fit(tmp_path, monkeypatch, configured):
     seen = _run_sfm(tmp_path, monkeypatch, (1600, 1200), 24)
-    assert seen["threads"] == 16 and seen["max_image_size"] == 1600
+    assert seen["threads"] == seen["extract_threads"] == 16
+    assert seen["max_image_size"] == 1600
 
 
 def test_sfm_fails_at_once_when_one_thread_does_not_fit(tmp_path, monkeypatch, configured):
     with pytest.raises(memory.StageMemoryError, match=r"working size of \d+ px or less"):
-        _run_sfm(tmp_path, monkeypatch, (3200, 2400), 4)
+        _run_sfm(tmp_path, monkeypatch, (3200, 2400), 3)
 
 
 def _jpeg_blob(server, size):
@@ -89,7 +91,7 @@ def _sfm_node(server, memory_gb):
 
 
 def test_the_lease_refuses_a_node_that_cannot_hold_one_thread(server):
-    small = _sfm_node(server, 4)
+    small = _sfm_node(server, 3)
     image = _jpeg_blob(server, (3200, 2400))
     photos = [{"photo_id": f"{i:06d}.jpg", "sha256": image} for i in range(4)]
     body = {"kind": "full_pass", "recipe": "e2e-1", "inputs": {"working_images": photos}}
@@ -98,7 +100,7 @@ def test_the_lease_refuses_a_node_that_cannot_hold_one_thread(server):
     assert server.post(f"{B}/tasks/lease", json={"agent_id": small}).status_code == 204
     stage = server.get(f"{B}/jobs/{job}").json()["stages"][0]
     assert stage["state"] == "waiting for a node"
-    assert "3200 px" in stage["reason"] and "GB" in stage["reason"] and "gb4" in stage["reason"]
+    assert "3200 px" in stage["reason"] and "GB" in stage["reason"] and "gb3" in stage["reason"]
 
     big = _sfm_node(server, 8)
     assert server.post(f"{B}/tasks/lease", json={"agent_id": big}).json()["stage"] == "sfm/colmap"
@@ -117,8 +119,9 @@ def test_guided_matching_takes_only_the_threads_its_keypoints_allow():
     from recon.stages import memory
 
     rich = [19_800, 19_700, 12_900, 12_700, *[4_000] * 145]
-    # The largest pair alone is 6.6 GB; a 24 GB node holds three such threads, a 64 GB one eight.
-    assert memory.guided_threads(24, 149, rich, 8) == 3
-    assert memory.guided_threads(64, 149, rich, 8) == 8
-    assert memory.guided_threads(10, 149, rich, 8) == 0
-    assert memory.guided_threads(10, 149, [8_000] * 149, 8) == 5
+    # The largest pair alone is 6.6 GB; a 24 GB node holds four threads, a 64 GB one eight.
+    assert memory.guided_threads(24, rich, 8) == 4
+    assert memory.guided_threads(64, rich, 8) == 8
+    assert memory.guided_threads(10, rich, 8) == 1
+    assert memory.guided_threads(8, rich, 8) == 0
+    assert memory.guided_threads(10, [8_000] * 149, 8) == 7

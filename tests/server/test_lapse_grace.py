@@ -224,9 +224,9 @@ def test_a_solve_that_is_waited_for_keeps_its_holder_and_its_guided_matching(
     """The wait for a silent node outlasts the wait for a node that can match guided."""
     monkeypatch.setattr(coordinator, "LAPSE_GRACE_AFTER_S", 0.0)
     monkeypatch.setattr(coordinator, "LAPSE_GRACE_SHARE", 10.0)
-    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 12.0)
+    coord, ids = _sfm_fleet(tmp_path, clock, 1024.0, 8.0)
     coord.LIVE_S, coord.guided_wait_s = 30.0, 10.0
-    big, small = (ids[1024.0], _sha("n1024.0")), (ids[12.0], _sha("n12.0"))
+    big, small = (ids[1024.0], _sha("n1024.0")), (ids[8.0], _sha("n8.0"))
     _sfm_job(coord, photos=500)
     task = coord.lease(*big)
     for _ in range(2):

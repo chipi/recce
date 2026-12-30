@@ -3,7 +3,7 @@
 // Every setter is idempotent: the caller pushes the whole current value and the scene works out
 // what changed. Whatever the scene removes it disposes.
 import * as THREE from 'three';
-import { fitDistance, trimmedBox } from './sceneFit.ts';
+import { fitDistance, trimmedBox, viewDirection, FROM, type Shot } from './sceneFit.ts';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -204,6 +204,8 @@ export class StudioScene {
   private pressed = new Set<number>();
   /** The person has moved the view since it was last framed. */
   moved = false;
+  /** The frame's z is up, so the cameras' side has a horizon. */
+  upKnown = false;
   /** A pointer is down on the view. */
   get held() {
     return this.pressed.size > 0;
@@ -777,17 +779,33 @@ export class StudioScene {
     }
     const got = trimmedBox(xs, ys, zs);
     if (!got) return null;
-    const box = new THREE.Box3(new THREE.Vector3(...got.min), new THREE.Vector3(...got.max));
-    // Where the photographs were taken from is part of the picture, and has no far strays.
-    for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
-    return box;
+    return new THREE.Box3(new THREE.Vector3(...got.min), new THREE.Vector3(...got.max));
   }
 
-  /** Frames the model once there is something to see; later calls only refit when asked. */
-  fit(force = false) {
+  private shots(): Shot[] {
+    return [...this.markers.values()].map((m) => {
+      const q = m.cam.orientation!;
+      // OpenCV camera axes: z forward.
+      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w));
+      return { position: m.mesh.position.toArray() as Shot['position'], forward: forward.toArray() as Shot['position'] };
+    });
+  }
+
+  /** Frames the model once there is something to see; later calls only refit when asked. It is
+   * seen from where it was photographed; `usual` asks for the fixed direction instead, and
+   * `kept` for the one it is seen from now, once it has been framed. */
+  fit(force = false, seenFrom: 'photographs' | 'usual' | 'kept' = 'photographs') {
     if (this.fitted && !force) return;
+    const kept = seenFrom === 'kept' && this.fitted ? this.camera.position.clone().sub(this.controls.target) : null;
     const model = this.mesh ?? this.surface;
-    let box = (model && modelBox(model)) ?? this.cloudBox();
+    let subject = model && modelBox(model);
+    let box = subject;
+    if (!box) {
+      subject = this.cloudBox();
+      // Where the photographs were taken from is part of the picture, and has no far strays.
+      box = subject?.clone() ?? null;
+      if (box) for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
+    }
     if (!box) {
       box = new THREE.Box3();
       for (const m of this.markers.values()) box.expandByPoint(m.mesh.position);
@@ -798,7 +816,15 @@ export class StudioScene {
     this.level();
     const centre = box.getCenter(new THREE.Vector3());
     const r = Math.max(0.3, box.getSize(new THREE.Vector3()).length() / 2);
-    const from = new THREE.Vector3(0.9, -1.3, 1.2).normalize();
+    const seen = subject ?? box;
+    const side = seenFrom === 'usual' || kept
+      ? null
+      : viewDirection(
+          this.shots(),
+          { min: seen.min.toArray() as [number, number, number], max: seen.max.toArray() as [number, number, number] },
+          this.upKnown ? [0, 0, 1] : null
+        );
+    const from = (kept ?? new THREE.Vector3(...(side ?? FROM))).normalize();
     const d = Math.max(
       0.3,
       fitDistance(
@@ -816,7 +842,7 @@ export class StudioScene {
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this.fitted = true;
-    this.moved = false;
+    if (!kept) this.moved = false;
   }
 
   // Measuring
@@ -891,7 +917,7 @@ export class StudioScene {
 
   /** Looks at the model from a direction (world vector), keeping its framing. */
   viewFrom(dir: [number, number, number]) {
-    this.fit(true);
+    this.fit(true, 'usual');
     const r = this.camera.position.distanceTo(this.controls.target);
     this.camera.position.copy(this.controls.target).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
     this.controls.update();

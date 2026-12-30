@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.25 · 2026-12-29
+> Status · v0.26 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -144,6 +144,27 @@ What the scene (§surfaces/live) shows follows what the project has.
 - A project of photographs alone, without the phone's poses or depth, shows no depth surface
   layer and no "Placed by the phone" count.
 
+### The opening angle
+
+The view opens from the side the photographs were taken from, so that a wall is not met from behind.
+Each photograph counts by the direction it looked, turned around: that holds in a room, where a
+camera's position names no side. The cameras are those of the pass shown, else the preview's. Below,
+"one side" means that the mean of these directions, its horizontal part, is at least 0.5 long, as for
+photographs spread over up to about 217 degrees.
+
+| Photographs | The view opens |
+| --- | --- |
+| One side: a wall, a facade, one wall of a room, an oblique flight from one side | From that side, 20 to 60 degrees above the horizon |
+| All round: an object on a table, a room looked at all round, a circling flight | From the usual direction |
+| Looking straight down: a flight over ground | From the usual direction, which is above |
+| All lower than the model and looking up: a ceiling, an underside | From below |
+| Fewer than three | From the usual direction |
+| Up is not known | From the side the photographs name, with no rule about the horizon |
+
+The usual direction is from the front, a little to the right and above. **Fit** and F return to the
+opening angle. Top, Front and Side are fixed directions. The phone's model view keeps the usual
+direction.
+
 ### Measure
 
 The Measure button over the scene, or M, turns the tool on. Two clicks on the model draw a line
@@ -210,7 +231,8 @@ of options changed.
   so that a bent model, a hole or a part of the scene shows before the pass is opened. The Studio
   captures it from the 3D view, once, a moment after the pass's model is on screen and framed: not
   while a pointer is down, not after the view was moved, not while the window is hidden. The newest
-  pass's picture and the project's card come from one capture. A pass keeps its first picture until
+  pass's picture and the project's card come from one capture, so both show the opening angle unless
+  the view was moved. A pass keeps its first picture until
   a product newer than it is in the pass. A pass that was never on screen has no picture, and its
   row is as it was: no picture is rendered in the background.
 - **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
@@ -567,6 +589,9 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.26, 2026-12-30.** The Live view and Compare in 3D open from the side the photographs were
+  taken from, and Fit returns there (owner). While photographs arrive the view makes room for them
+  and does not turn.
 - **v0.25, 2026-12-29.** A workflow for photographs with every product off says that it makes the
   cameras and their points; a pass with none offers "+ Dense mesh" and "+ Splat"; where a mesh is
   expected, the Share and Export panels say that the pass has none. Two passes are compared in 3D: one view and an A | B switch, from the

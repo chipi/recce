@@ -125,6 +125,7 @@ nav:
       - ADR-0032 The server's database has a write-ahead log: adr/ADR-0032-the-servers-database-has-a-write-ahead-log.md
       - ADR-0033 A pass may make only cameras: adr/ADR-0033-a-pass-may-make-only-cameras.md
       - ADR-0034 Two passes are brought into one frame by their cameras: adr/ADR-0034-two-passes-share-a-frame-by-their-cameras.md
+      - ADR-0035 Each phase of the camera solve has its own threads: adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
