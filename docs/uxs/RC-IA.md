@@ -307,13 +307,25 @@ chooses, ranks and words; the app and the Studio draw (`GET /projects/{id}/next-
 | Buttons | Capture, Photographs, and Full pass where [the Studio offers it](#starting-a-pass-from-the-phone) |
 
 The order, most useful first: parts that do not connect; a focal length the pass could not tell;
-stretches not placed, when a fifth or more of the set is missing; the places of the rough surface
+stretches not placed, when a fifth or more of the set is missing; a side of the subject never
+photographed, 90 degrees wide or more; the places of the rough surface
 ([ADR-0037](../adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md)) that few
 photographs see, then those whose photographs were all taken from almost one direction; places
 located but not on the mesh; smaller
 stretches; scattered photographs; photographs that could not be read; several lenses. A handful is
 no task: fewer than three scattered photographs, or under 5% of the set; a short stretch under 1% of
-the set. A part well above or below the cameras is said to be so ("It is high up, above where you
+the set.
+
+**A side never photographed**
+([ADR-0038](../adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md)). Where the
+photographs clearly go round a subject and leave 75 degrees or more out: "You have not photographed
+it from this side. If you can get there, take 8 to 10 photographs in small steps.", why ("No
+photograph was taken from about 130 degrees of the circle round it."), and the two photographs it
+lies between. Where something stands there, the sentence says "Something seems to stand there" and
+the task ranks below the parts, as a gap under 90 degrees does. A wall, a room seen from inside and
+a flight straight down get no such task.
+
+A part well above or below the cameras is said to be so ("It is high up, above where you
 photographed from."); no sentence names left or right. A place far behind the subject is left out. A
 measured finding that is not shown by default elsewhere ([the findings](#the-full-passs-findings))
 is not used here. The size is a line, not a thing to do. Once a full pass stands, the live preview

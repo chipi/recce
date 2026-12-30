@@ -3,14 +3,39 @@ phone and the Studio show, and what changed since the pass before (PRD-0002).
 
 It says only what a pass measured: once a pass stands, the live preview says nothing here. It
 computes nothing on a render node; the service (recon.service.next_pass) reads what is stored and
-hands it in as `Seen`."""
+hands it in as `Seen`.
+
+The task "the side you have not photographed" is one thing among `things`, at most one a pass. It
+has every field of any other thing (`place` is None; `picture` is the photograph at the first edge)
+and these:
+
+    "id": "side",
+    "kind": "side",
+    "arc": {
+        "centre": [x, y, z],  # what the photographs look at together, in the pass's frame
+        "radius": r,          # how far from it the other photographs stand, seen from above
+        "from_deg": a,        # the gap's first edge, 0 <= a < 360
+        "to_deg": b,          # its other edge, a < b < a + 360
+        "mid": m,             # its middle in degrees, (a + b) / 2
+    },
+    "stand": [{"position": [x, y, z], "toward": [x, y, z], "suggested": True}, ...],
+    "between": [photo, photo],  # the photographs at `from_deg` and at `to_deg`, in that order
+
+Angles are degrees counterclockwise from the frame's +x, seen from above (+z), as directions from
+`centre`; the gap runs counterclockwise from `from_deg` to `to_deg`. `stand` is ordered the same
+way, on the arc. A photo is {"run_id", "photo_id", "turn", "mark": None, "number"}, `number` its
+place among the pass's photographs in the order of capture, from 1. Only a pass with a known up
+has the task. Its `id` is "side:<run>/<photograph at the first edge>"."""
 
 from __future__ import annotations
 
+import itertools
 import math
 import statistics
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+
+from recon import unseen
 
 Key = tuple[str, str]
 
@@ -39,6 +64,11 @@ RADIUS = 0.15
 SEEN_BY = 6
 # A step to either side of a photograph that already looks at a place, around the place.
 STEP_DEG = 15.0
+# A side never photographed this wide ranks above the parts few photographs see.
+WIDE_DEG = 90.0
+# With this many photographs not placed, and this share of the set, that side may be theirs.
+MAY_BE_THEIRS = (3, 0.05)
+STAND_SPOTS = 12
 # What a phone reads over a weak connection.
 MAP_POINTS = 3000
 
@@ -498,18 +528,93 @@ def _rest(seen: Seen) -> list[dict]:
     return out
 
 
+def _around(centre: list[float], point: list[float]) -> float:
+    """The direction of `point` from `centre` seen from above, 0 to 360."""
+    return math.degrees(math.atan2(point[1] - centre[1], point[0] - centre[0])) % 360
+
+
+def _on_arc(centre: Iterable[float], radius: float, deg: float, z: float) -> list[float]:
+    x, y, _ = centre
+    a = math.radians(deg)
+    return [x + radius * math.cos(a), y + radius * math.sin(a), z]
+
+
+def _side(seen: Seen) -> tuple[dict, bool] | None:
+    """The side never photographed, and whether it ranks above the parts (recon.unseen)."""
+    least, share = MAY_BE_THEIRS
+    lost = len(seen.missing) >= max(least, share * len(seen.given))
+    if not seen.up or seen.pieces > 1 or lost:
+        return None
+    order = {key: index for index, key in enumerate(seen.given)}
+    cameras = sorted(
+        (c for c in seen.cameras if (c["run_id"], c["photo_id"]) in order),
+        key=lambda c: order[c["run_id"], c["photo_id"]],
+    )
+    found = unseen.ring(cameras, seen.points)
+    gap = unseen.side(found)
+    if gap is None:
+        return None
+    width, *edges = gap
+    start = float(found.azimuths[found.members.index(edges[0])])
+    blocked = unseen.standing(found, seen.points, start, width)
+    step = min(max(found.step, unseen.STEP_DEG[0]), unseen.STEP_DEG[1])
+    count = max(3, math.ceil(width / step - 0.01) - 1)
+    spots = min(count, STAND_SPOTS)
+    keys = [(cameras[i]["run_id"], cameras[i]["photo_id"]) for i in edges]
+    between = [_picture(seen, k) | {"number": order[k] + 1} for k in keys]
+    centre = _rounded(found.centre)
+    stand = [
+        {
+            "position": _rounded(
+                _on_arc(found.centre, found.radius, start + width * n / (spots + 1), found.level)
+            ),
+            "toward": centre,
+            "suggested": True,
+        }
+        for n in range(1, spots + 1)
+    ]
+    there = "Something seems to stand there. If you can still" if blocked else "If you can"
+    a, b = (photo["number"] for photo in between)
+    from_deg = round(start, 1) % 360
+    thing = _thing(
+        f"side:{keys[0][0]}/{keys[0][1]}",
+        f"You have not photographed it from this side. {there} get there, take {count} to"
+        f" {count + 2} photographs in small steps.",
+        f"No photograph was taken from about {round(width / 10) * 10} degrees of the circle"
+        " round it.",
+        f"The side is between photograph {a} and photograph {b}. The picture is photograph {a}.",
+        _picture(seen, keys[0]),
+        seen_by=[{"run_id": k[0], "photo_id": k[1]} for k in keys],
+        stand=stand,
+        kind="side",
+        arc={
+            "centre": centre,
+            "radius": round(found.radius, 3),
+            "from_deg": from_deg,
+            "to_deg": round(from_deg + width, 1),
+            "mid": round(from_deg + width / 2, 1),
+        },
+        between=between,
+    )
+    thing["places"] = [_here(thing)]
+    return thing, width >= WIDE_DEG and not blocked
+
+
 def things(seen: Seen) -> list[dict]:
     """Every thing to do, the most useful first: what spoils the whole result, a large part of
-    the set not placed, the places, what else did not fit."""
+    the set not placed, a wide side never photographed, the places, what else did not fit."""
     long, alone = _stretches(seen)
     given = max(len(seen.given), 1)
     lost = [_stretch(seen, keys) for keys in long if len(keys) >= HANDFUL_SIDE_BY_SIDE * given]
     much = len(seen.missing) >= NOT_PLACED_MUCH * given
     first, then = (lost, []) if much else ([], lost)
+    side, wide = _side(seen) or (None, False)
     return [
         *_whole_set(seen),
         *first,
+        *([side] if side and wide else []),
         *_parts(seen),
+        *([side] if side and not wide else []),
         *then,
         *_scattered(seen, alone),
         *_rest(seen),
@@ -604,6 +709,38 @@ def _place_after(
     return True if looked >= LOOKED_AGAIN and not full else "unknown"
 
 
+def _side_after(
+    old: dict, now: list[dict], seen: Seen, before: Seen, fit: dict | None
+) -> bool | str:
+    """Whether a side never photographed now is; "unknown" where it cannot be told."""
+    if fit is None or not seen.up:
+        return "unknown"
+    arc = old["arc"]
+    centre = _moved(arc["centre"], fit)
+    a, b = (
+        _around(centre, _moved(_on_arc(arc["centre"], arc["radius"], d, arc["centre"][2]), fit))
+        for d in (arc["from_deg"], arc["to_deg"])
+    )
+    width = (b - a) % 360
+    for thing in now:
+        if thing.get("kind") != "side":
+            continue
+        new = thing["arc"]
+        apart = abs((new["mid"] - a - width / 2 + 180) % 360 - 180)
+        if apart < max(width, new["to_deg"] - new["from_deg"]) / 2:
+            _carry(thing, old)
+            return False
+    added = set(seen.given) - set(before.given)
+    inside = [
+        (turned, (c["run_id"], c["photo_id"]) in added)
+        for c, _ in _looking(seen, centre)
+        if (turned := (_around(centre, c["position"]) - a) % 360) < width
+    ]
+    marks = [0.0, *sorted(turned for turned, _ in inside), width]
+    closed = max(q - p for p, q in itertools.pairwise(marks)) < unseen.GAP_DEG
+    return True if closed and sum(new for _, new in inside) >= LOOKED_AGAIN else "unknown"
+
+
 def _carry_whole(now: list[dict], earlier: list[dict]) -> None:
     """What concerns the whole set and was already to do."""
     whole = {"pieces", "tilt", "lenses", "left-out"}
@@ -621,6 +758,8 @@ def _after(
     for old in members:
         if "keys" in old:
             results.append(_stretch_after(old, now, seen))
+        elif "arc" in old:
+            results.append(_side_after(old, now, seen, before, fit))
         elif old["place"]:
             results.append(_place_after(old, now, seen, before, fit))
     return results
