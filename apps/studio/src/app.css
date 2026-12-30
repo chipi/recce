@@ -18,6 +18,8 @@
   --accent-ink: var(--accent); --new-ink: var(--new); --truth-ink: var(--truth);
   --warn-ink: var(--warn); --error-ink: var(--error);
   --on-fill: #1a1206; --on-photo: #fff;
+  /* Words on the solid blue: the scene's blue is too light for white and too dark for ink. */
+  --button: var(--accent); --on-button: #1a1206;
   --view-glow: #141a24; --view-edge: var(--bg-app); --bg-label: rgba(12, 15, 20, .86); --scrim: rgba(5, 7, 10, .55);
   --shadow-pop: 0 20px 60px rgba(0, 0, 0, .5); --seg-shadow: 0 1px 2px rgba(0, 0, 0, .3);
   --grid-major: #2c3442; --grid-minor: #1b2029; --surface-tint: #9aa3b2;
@@ -49,7 +51,7 @@
   --accent: #1f7ad6; --accent-soft: rgba(31, 122, 214, .12);
   --new: #d9711c; --new-soft: rgba(217, 113, 28, .12); --truth: #18a865; --warn: #8a5a00; --error: #d23b3b;
   --accent-ink: #175fb0; --new-ink: #9a4a00; --truth-ink: #0a7142; --warn-ink: #7a5000; --error-ink: #b42323;
-  --on-fill: #1a1206;
+  --on-fill: #1a1206; --button: #175fb0; --on-button: #ffffff;
   --view-glow: #f4f6f8; --view-edge: #d5dae1; --bg-label: rgba(255, 255, 255, .92); --scrim: rgba(20, 24, 32, .35);
   --shadow-pop: 0 20px 60px rgba(20, 24, 32, .2); --seg-shadow: 0 1px 2px rgba(20, 24, 32, .12);
   --grid-major: #c9cfd8; --grid-minor: #e3e7ed; --surface-tint: #7c8594;
