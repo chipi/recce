@@ -209,3 +209,6 @@ nav:
       - "Plan: version 2": wip/v2-plan-2026-12-26.md
       - "Review: pipeline and nodes (2026-12-28)": wip/review-pipeline-and-nodes-2026-12-28.md
       - "Plan: version 3, rough": wip/v3-plan-2026-12-26.md
+      - "Release notes, 0.2 (draft)": wip/release-notes-0.2.md
+      - "The user guide for 0.2: review and plan": wip/guide-plan-0.2.md
+      - "README for 0.2 (proposal)": wip/readme-0.2.md
