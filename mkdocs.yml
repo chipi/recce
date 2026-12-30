@@ -129,6 +129,7 @@ nav:
       - ADR-0035 Each phase of the camera solve has its own threads: adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md
       - ADR-0036 A paired phone may start and stop passes: adr/ADR-0036-a-paired-phone-may-start-and-stop-passes.md
       - ADR-0037 A pass brings a rough surface with its evidence: adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md
+      - ADR-0038 A side never photographed is told from the cameras: adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
