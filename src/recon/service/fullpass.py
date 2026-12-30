@@ -1116,9 +1116,7 @@ def _cameras(
         raise ServerError(f"the pass's cameras cannot be used: {exc}"[:500]) from exc
 
 
-def _keep_rough(
-    client: httpx.Client, outputs: dict, datasheet: dict, products: Path
-) -> None:
+def _keep_rough(client: httpx.Client, outputs: dict, datasheet: dict, products: Path) -> None:
     """The solve's rough surface (ADR-0037) beside the products, where it is the one the datasheet
     names. A drawing and advice are made of it, so no pass fails for want of it."""
     if not (sha := outputs.get("rough_ply")):

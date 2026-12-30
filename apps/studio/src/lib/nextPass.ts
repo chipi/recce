@@ -20,6 +20,8 @@ export interface NextPass {
   top: number;
   note: string | null;
   cannot_tell: string[];
+  /** The block stands, and the Studio is still reading the pass: a later answer may hold more. */
+  more?: { state: 'computing'; retry_after_s: number };
 }
 
 export type NextPassAnswer = NextPass | { state: 'none' } | { state: 'computing'; retry_after_s: number };
@@ -32,14 +34,15 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true });
   });
 
-/** Asks until the Studio has read the pass, telling each answer; nothing after `signal` aborts. A
+/** Asks until the Studio has read the whole pass, telling each answer; nothing after `signal` aborts. A
     failure is thrown. */
 export async function watchNextPass(ask: () => Promise<NextPassAnswer>, tell: (a: NextPassAnswer) => void, signal: AbortSignal, wait = sleep) {
   while (!signal.aborted) {
     const got = await ask();
     if (signal.aborted) return;
     tell(got);
-    if (got.state !== 'computing') return;
-    await wait(got.retry_after_s * 1000, signal);
+    const later = got.state === 'computing' ? got : got.state === 'ready' ? got.more : undefined;
+    if (!later) return;
+    await wait(later.retry_after_s * 1000, signal);
   }
 }

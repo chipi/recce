@@ -3,10 +3,12 @@ Studio and a paired phone."""
 
 import json
 
+import numpy as np
 import pytest
 from test_agent_view import API, NAMED, agent_of, app, passed, start, studio, upload, wait_for
 from test_roles import phone
 
+from recon import next_pass, rough
 from recon.coach import COACH_VERSION
 from recon.service import agent_view
 
@@ -25,6 +27,25 @@ def analysed(monkeypatch):
 def folder_of(tmp_path, studio, pid):
     name = studio.get(f"{API}/projects/{pid}/passes").json()[0]["id"]
     return next(tmp_path.rglob(f"{name}/datasheet.json")).parent
+
+
+def wall() -> rough.Surface:
+    """A square of wall at y = 4, seen by two photographs everywhere."""
+    side = 40
+    x, z = np.meshgrid(np.linspace(-2, 2, side), np.linspace(-1.5, 1.5, side))
+    vertices = np.column_stack([x.ravel(), np.full(side**2, 4.0), z.ravel()]).astype(np.float32)
+    at = np.arange(side**2).reshape(side, side)
+    a, b, c, d = (at[i : side - 1 + i, j : side - 1 + j].ravel() for i in (0, 1) for j in (0, 1))
+    triangles = np.vstack([np.column_stack([a, b, c]), np.column_stack([b, d, c])])
+    count = len(vertices)
+    return rough.Surface(
+        vertices,
+        triangles.astype(np.int32),
+        np.full((count, 3), 90, np.uint8),
+        np.full(count, 2, np.uint8),
+        np.full(count, 3, np.uint8),
+        np.zeros(count, np.uint16),
+    )
 
 
 def rewrite(folder, pid, run, studio, unplaced: int) -> None:
@@ -109,10 +130,48 @@ def test_a_second_pass_is_held_against_the_one_before(tmp_path, studio, passed, 
     assert said["things"] == []
 
 
-def test_the_block_waits_while_the_pass_is_read(studio, passed, monkeypatch):
-    monkeypatch.setattr(agent_view.Coaching, "of", lambda *_: None)
-    said = get(studio, passed[0])
-    assert said == {"state": "computing", "retry_after_s": agent_view.COACH_RETRY_S}
+def test_the_block_does_not_wait_for_the_coach(tmp_path, studio, passed, monkeypatch):
+    pid, run, _, _ = passed
+    rewrite(folder_of(tmp_path, studio, pid), pid, run, studio, unplaced=3)
+    monkeypatch.setattr(agent_view.Coaching, "of", lambda *_, **__: None)
+    said = get(studio, pid)
+    assert said["state"] == "ready" and [t["id"].split(":")[0] for t in said["things"]] == [
+        "missed"
+    ]
+    assert said["more"] == {"state": "computing", "retry_after_s": agent_view.COACH_RETRY_S}
+    assert said["rough"] is None and next_pass.NO_ROUGH in said["cannot_tell"]
+
+
+def test_the_rough_surfaces_places_are_told_with_its_address(tmp_path, studio, passed, analysed):
+    pid, run, _, _ = passed
+    folder = folder_of(tmp_path, studio, pid)
+    rewrite(folder, pid, run, studio, unplaced=0)
+    (folder / "products").mkdir(exist_ok=True)
+    # A wall four units ahead of the five cameras, which all stand in one spot.
+    rough.write(folder / "products" / "rough.ply", wall())
+    said = get(phone(studio), pid)
+    address = said["rough"]["url"]
+    assert address == (
+        f"{API}/projects/{pid}/files/recce/reconstructions/{folder.name}/products/rough.ply"
+    )
+    assert said["rough"]["few_views"] == rough.FEW_VIEWS and "more" not in said
+    thing = said["things"][0]
+    assert thing["id"].startswith(f"thin:{run}/") and thing["why"] == "Only 2 photographs see it."
+    assert thing["picture"]["run_id"] == run and thing["places"][0]["place"]["radius"] > 0
+    got = phone(studio).get(address)
+    assert got.status_code == 200 and got.content.startswith(b"ply")
+    text = json.dumps(said)
+    assert NAMED not in text and str(tmp_path) not in text
+
+
+def test_a_rough_surface_that_cannot_be_read_is_as_none(tmp_path, studio, passed, analysed):
+    pid, run, _, _ = passed
+    folder = folder_of(tmp_path, studio, pid)
+    rewrite(folder, pid, run, studio, unplaced=0)
+    (folder / "products").mkdir(exist_ok=True)
+    (folder / "products" / "rough.ply").write_bytes(b"ply\nnonsense")
+    said = get(studio, pid)
+    assert said["state"] == "ready" and said["rough"] is None
 
 
 def test_an_agent_login_is_refused(app, studio, passed):
