@@ -52,9 +52,9 @@ if (scratch) rmSync(scratch, { recursive: true, force: true });
 
 const about = JSON.parse(readFileSync(path.join(desktop, 'package.json'), 'utf8'));
 const dmg = path.join(out, artifacts('darwin', about.version)[0]);
+// No image: it would take the place of the one for download with an app signed for a test.
 if (rehearsal) {
-  diskImage(app, dmg);
-  console.log(`sign: rehearsed: signed ad hoc under the hardened runtime, nothing sent to Apple; ${dmg}`);
+  console.log(`sign: rehearsed: ${app} is signed ad hoc under the hardened runtime, nothing sent to Apple`);
   process.exit(0);
 }
 
