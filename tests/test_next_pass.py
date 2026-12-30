@@ -333,3 +333,135 @@ def test_a_part_few_photographs_see_comes_before_one_seen_from_one_direction():
         seen(rough=[rough_place(1.0, why="one-side", views=9), rough_place(3.0)])
     )
     assert [t["why"].split()[0] for t in said["things"]] == ["Only", "All"]
+
+
+def round_camera(n: int, angle: float, radius: float = 4.0) -> dict:
+    """A camera on a circle round the origin, level, that looks at its middle."""
+    a = math.radians(angle)
+    return camera(n, x=radius * math.cos(a), y=radius * math.sin(a)) | {
+        "rotation": [
+            [-math.sin(a), 0, -math.cos(a)],
+            [math.cos(a), 0, -math.sin(a)],
+            [0, -1, 0],
+        ]
+    }
+
+
+def middle(count: int = 200) -> list[list[float]]:
+    """Sparse points of a subject at the origin."""
+    return [[(n % 10) * 0.1 - 0.45, (n % 7) * 0.1 - 0.3, 1.0 + (n % 5) * 0.1, 1, 2, 3]
+            for n in range(count)]  # fmt: skip
+
+
+def walked(angles, **more) -> Seen:
+    """A pass of photographs taken on a circle at these angles."""
+    cameras = [round_camera(n, a) for n, a in enumerate(angles)]
+    fields = {"cameras": cameras, "points": middle()}
+    return seen(len(cameras), **(fields | more))
+
+
+def side_thing(block: dict) -> dict:
+    [thing] = [t for t in block["things"] if t.get("kind") == "side"]
+    return thing
+
+
+def test_a_side_never_photographed_is_offered_with_what_a_drawing_needs():
+    said = next_pass.block(walked(range(0, 241, 12)))
+    thing = side_thing(said)
+    assert thing["id"] == "side:run-a/020.jpg"
+    assert thing["do"] == (
+        "You have not photographed it from this side. If you can get there, take 9 to 11"
+        " photographs in small steps."
+    )
+    assert thing["why"] == "No photograph was taken from about 120 degrees of the circle round it."
+    assert thing["where"] == (
+        "The side is between photograph 21 and photograph 1. The picture is photograph 21."
+    )
+    arc = thing["arc"]
+    assert arc["centre"] == [0.0, 0.0, 1.5] and arc["radius"] == 4.0
+    assert (arc["from_deg"], arc["to_deg"], arc["mid"]) == (240.0, 360.0, 300.0)
+    assert [(p["photo_id"], p["number"]) for p in thing["between"]] == [
+        ("020.jpg", 21),
+        ("000.jpg", 1),
+    ]
+    assert len(thing["stand"]) == 9 and all(s["suggested"] for s in thing["stand"])
+    at = [
+        math.degrees(math.atan2(s["position"][1], s["position"][0])) % 360 for s in thing["stand"]
+    ]
+    assert at == sorted(at) and 240 < at[0] < at[-1] < 360
+    assert all(
+        math.isclose(math.hypot(*s["position"][:2]), 4, abs_tol=0.01) for s in thing["stand"]
+    )
+    assert thing["stand"][0]["toward"] == arc["centre"]
+    assert thing["place"] is None and thing["picture"]["photo_id"] == "020.jpg"
+    assert thing["places"][0]["stand"] == thing["stand"]
+    assert said["headline"] is None
+
+
+def test_a_wide_gap_ranks_above_thin_parts_and_a_narrow_one_below():
+    thin = [{"centre": [0.0, 0.0, 1.5], "radius": 0.5, "views": 2, "angle": 4, "why": "few",
+             "photo": key(0)}]  # fmt: skip
+    wide = next_pass.block(walked(range(0, 241, 12), rough=thin))
+    assert kinds(wide) == ["side", "thin"]
+    narrow = next_pass.block(walked(range(0, 281, 10), rough=thin))
+    assert kinds(narrow) == ["thin", "side"]
+
+
+def test_something_standing_in_the_gap_is_said_and_ranks_lower():
+    wall = [
+        [3.5 * math.cos(math.radians(a)), 3.5 * math.sin(math.radians(a)), 1.5 + z, 1, 2, 3]
+        for a in range(250, 351, 2)
+        for z in (0.0, 0.3, 0.6)
+    ]
+    thin = [{"centre": [0.0, 0.0, 1.5], "radius": 0.5, "views": 2, "angle": 4, "why": "few",
+             "photo": key(0)}]  # fmt: skip
+    said = next_pass.block(walked(range(0, 241, 12), points=middle() + wall, rough=thin))
+    assert kinds(said) == ["thin", "side"]
+    assert side_thing(said)["do"] == (
+        "You have not photographed it from this side. Something seems to stand there. If you can"
+        " still get there, take 9 to 11 photographs in small steps."
+    )
+
+
+def test_no_side_is_claimed_where_photographs_were_left_unplaced_or_up_is_unknown():
+    assert next_pass.block(walked(range(0, 241, 12), up=False))["things"] == []
+    lost = walked(range(0, 241, 12))
+    lost.given += [key(n) for n in range(100, 103)]
+    lost.missing = {key(n): "Looks blurred" for n in range(100, 103)}
+    assert "side" not in kinds(next_pass.block(lost))
+    assert "side" not in kinds(next_pass.block(walked(range(0, 241, 12), pieces=2)))
+
+
+def test_a_side_since_photographed_is_fixed():
+    before = walked(range(0, 241, 12), name="full-a")
+    after = walked(range(0, 360, 12))
+    said = next_pass.block(after, before, fit=next_pass.SAME_FRAME)
+    assert said["things"] == []
+    [fixed] = said["fixed"]
+    assert fixed["id"] == "side:run-a/020.jpg" and fixed["number"] == 1
+    assert said["change"] == "Since the pass before: +9 placed, 1 of 1 place fixed."
+
+
+def test_a_side_still_open_keeps_its_name_and_number():
+    before = walked(range(0, 241, 12), name="full-a")
+    said = next_pass.block(walked(range(0, 265, 12)), before, fit=next_pass.SAME_FRAME)
+    thing = side_thing(said)
+    assert (thing["id"], thing["number"], thing["state"]) == ("side:run-a/020.jpg", 1, "open")
+    assert said["fixed"] == [] and "0 of 1 place fixed" in said["change"]
+
+
+def test_a_side_of_a_pass_in_another_frame_cannot_be_compared():
+    before = walked(range(0, 241, 12), name="full-a")
+    said = next_pass.block(walked(range(0, 360, 12)), before, fit=None)
+    assert said["fixed"] == [] and "1 place cannot be compared" in said["change"]
+
+
+def test_a_side_is_compared_through_the_way_between_the_frames():
+    before = walked(range(0, 241, 12), name="full-a")
+    quarter = {
+        "scale": 1.0,
+        "rotation": [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+        "translation": [0, 0, 0],
+    }
+    said = next_pass.block(walked([a + 90 for a in range(0, 360, 12)]), before, fit=quarter)
+    assert [f["id"] for f in said["fixed"]] == ["side:run-a/020.jpg"]
