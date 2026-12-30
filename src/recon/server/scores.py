@@ -229,7 +229,7 @@ class Placing:
         self.down = coord._down(now)
         self.others = [
             o for o in coord._node_rows()
-            if o["token_sha256"] != agent["token_sha256"] and not o["paused"]
+            if o["token_sha256"] != agent["token_sha256"] and not o["paused"] and not o["resting"]
         ]  # fmt: skip
         self.others = [o for o in (self._other(row) for row in self.others) if o is not None]
         self.reserved: dict[str, float] = {}

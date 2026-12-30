@@ -723,7 +723,8 @@ def add_routes(  # noqa: C901 - one closure holds the route table
 
     def node_row(node: dict) -> dict:
         task = node.get("task") if isinstance(node.get("task"), dict) else None
-        return {
+        resting = {"resting": marked(node["resting"])} if node.get("resting") else {}
+        return resting | {
             "name": marked(node.get("name")),
             "state": safe(node.get("state"), "state"),
             "last_seen_s": safe(node.get("last_seen_s")),

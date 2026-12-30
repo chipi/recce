@@ -63,11 +63,13 @@ export type RenderNode = {
   name: string;
   paired_as: string;
   state: NodeState;
+  /** Why an idle node takes no new work just now: "on battery", "short of memory". */
+  resting?: string;
   last_seen_s: number;
   stages: string[];
   backends: string[];
   memory_gb: number | null;
-  machine: { os?: string; arch?: string; cores?: number; memory_total_gb?: number; tools?: string[]; version?: string; build?: string | null; host?: string };
+  machine: { os?: string; arch?: string; cores?: number; memory_total_gb?: number; tools?: string[]; version?: string; build?: string | null; host?: string; defaults?: string[] };
   task: { job_id: string; stage: string; created_at: number; attempts: number } | null;
   /** Counts over everyone's tasks: the server's owner only. */
   done?: number;

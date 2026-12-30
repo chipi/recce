@@ -6,7 +6,7 @@
   import { beforeNavigate } from '$app/navigation';
   import { api, type CatalogueStep, type NodesView, type SettingSpec, type Workflow, type WorkflowList, type WorkflowSteps } from '#lib/api.ts';
   import { auth } from '#lib/auth.svelte.ts';
-  import { CAMERAS_ONLY, camerasOnly, changed, choiceOptions, choiceWords, shownSettings, SETTING_WHY, numberField, defaultWorkflowId, draftOf, nodeStep, offers, olderRuns, skipNote, stateWords, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
+  import { CAMERAS_ONLY, camerasOnly, changed, choiceOptions, choiceWords, shownSettings, SETTING_WHY, numberField, defaultWorkflowId, draftOf, nodeDot, nodeStep, nodeWords, offers, olderRuns, skipNote, stepsOn, targetsOf, toggleNode, usedWords, waitReason } from '#lib/workflows.ts';
   import { chosenServer, nodesOf } from '#lib/servers.ts';
   import Banner from '#lib/ui/Banner.svelte';
   import Segmented from '#lib/ui/Segmented.svelte';
@@ -323,13 +323,13 @@
                         {#if !state.nodes}
                           <span>any node</span>
                           {#each targetsOf(s.stage, null, nodes ?? []) as t (t.name)}
-                            <span class={['dot', t.state]} title="{t.name}: {stateWords[t.state!]}"></span><span class="sr">{t.name} {stateWords[t.state!]}</span>
+                            <span class={['dot', nodeDot(t)]} title="{t.name}: {nodeWords({ state: t.state!, resting: t.resting })}"></span><span class="sr">{t.name} {nodeWords({ state: t.state!, resting: t.resting })}</span>
                           {/each}
                         {:else}
                           {#each state.nodes as name (name)}
                             {const n = $derived(nodes?.find((x) => x.name === name))}
-                            <span class="target" title={n ? stateWords[n.state] : undefined}>
-                              {#if nodes}<span class={['dot', n?.state]}></span>{/if}{name}{#if n}<span class="sr">{stateWords[n.state]}</span>{/if}
+                            <span class="target" title={n ? nodeWords(n) : undefined}>
+                              {#if nodes}<span class={['dot', n && nodeDot(n)]}></span>{/if}{name}{#if n}<span class="sr">{nodeWords(n)}</span>{/if}
                             </span>
                           {/each}
                         {/if}
@@ -387,8 +387,8 @@
                 <span class="picks">
                   <button type="button" class={['chipbtn', !state.nodes && 'on']} aria-pressed={!state.nodes} disabled={shown.system} onclick={() => (state.nodes = null)}>Any node that can</button>
                   {#each offering as n (n.id)}
-                    <button type="button" class={['chipbtn', state.nodes?.includes(n.name) && 'on']} aria-pressed={state.nodes?.includes(n.name) ?? false} disabled={shown.system} title={stateWords[n.state]} onclick={() => (state.nodes = toggleNode(state.nodes, n.name))}>
-                      <span class={['dot', n.state]}></span>{n.name}<span class="sr">{stateWords[n.state]}</span>
+                    <button type="button" class={['chipbtn', state.nodes?.includes(n.name) && 'on']} aria-pressed={state.nodes?.includes(n.name) ?? false} disabled={shown.system} title={nodeWords(n)} onclick={() => (state.nodes = toggleNode(state.nodes, n.name))}>
+                      <span class={['dot', nodeDot(n)]}></span>{n.name}<span class="sr">{nodeWords(n)}</span>
                     </button>
                   {/each}
                   {#each others as name (name)}

@@ -27,7 +27,7 @@
   {/each}
 </ol>
 <p class="legend">
-  <span><i class="busy"></i>busy</span><span><i class="free"></i>free</span><span><i class="out"></i>out: offline, paused or older than the server</span>
+  <span><i class="busy"></i>busy</span><span><i class="free"></i>free</span><span><i class="out"></i>out: offline, paused, resting or older than the server</span>
 </p>
 
 <style>

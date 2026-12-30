@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { api, type NodesView, type ServerRole } from '../api.ts';
   import { onlyHere } from '../setup.ts';
-  import { stateWords } from '../workflows.ts';
+  import { nodeWords } from '../workflows.ts';
   import Segmented from '../ui/Segmented.svelte';
   import Icon from '../Icon.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
@@ -78,7 +78,7 @@
       {:else if nodes.length}
         <ul>
           {#each nodes as n (n.id)}
-            <li><Icon of={n.state === 'offline' || n.state === 'paused' ? MinusCircle : CheckCircle} /><span>{n.name}</span><b>{stateWords[n.state]}</b></li>
+            <li><Icon of={n.state === 'offline' || n.state === 'paused' || n.resting ? MinusCircle : CheckCircle} /><span>{n.name}</span><b>{nodeWords(n)}</b></li>
           {/each}
         </ul>
       {:else}
