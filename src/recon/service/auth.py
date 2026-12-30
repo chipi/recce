@@ -76,6 +76,11 @@ ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/projects/{project_id}/passes/{reconstruction}/picture"): "owner",
     ("GET", "/api/v1/projects/{project_id}/phone"): "phone",
     ("GET", "/api/v1/projects/{project_id}/phone/{product}"): "phone",
+    # The owner's widening (ADR-0036): these take no free parameters, and the owner can switch
+    # them off.
+    ("POST", "/api/v1/projects/{project_id}/phone/start/{what}"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/phone/add/{step}"): "phone",
+    ("POST", "/api/v1/projects/{project_id}/phone/stop/{job_id}"): "phone",
     ("GET", "/api/v1/projects/{project_id}/full-pass/cameras"): "phone",
     ("GET", "/api/v1/projects/{project_id}/thumbnail"): "phone",
     ("GET", "/api/v1/projects/{project_id}/photos"): "phone",

@@ -867,10 +867,10 @@ def run_full_pass(
     )
 
 
-def nodes_view(client: httpx.Client) -> dict | None:
+def nodes_view(client: httpx.Client, timeout: tuple | None = None) -> dict | None:
     """The server's render nodes; None when it cannot say."""
     try:
-        resp = client.get("nodes")
+        resp = client.get("nodes", **({"timeout": timeout} if timeout else {}))
         view = resp.json() if resp.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return None
