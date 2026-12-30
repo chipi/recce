@@ -190,8 +190,11 @@ they know what tomorrow has to cover.
 - **Small copies first, originals later.** The work uses copies of 3,200 pixels today: about 1.1 MB
   each on one set, so 1.1 GB for a thousand photographs where the RAW files are 50 GB. The originals
   follow over Wi-Fi, for the archive and for developing.
-- **Before sending, the phone says how much**, now and later, and the person decides what may go over
-  mobile data.
+- **The person decides what is sent** (owner): smaller copies first, the originals at once, or only
+  copies and the originals from the card at home. Before sending, the phone says how much, now and
+  later, and what may go over mobile data. The choice is kept, and a recipe can hold it.
+- **An original joins its copy.** It takes the copy's place in the project, by itself, wherever it
+  comes from; nobody gets the same photograph twice.
 - **What is only on the card is always said.** Nobody clears a card on the word of a small copy.
 - To be measured: how long a phone takes to make a thousand copies from RAW files, and what of its
   battery that costs.
