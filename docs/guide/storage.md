@@ -45,6 +45,10 @@ Protection does not copy anything. It is no substitute for a backup.
 **Delete…** asks for the project's name. The project leaves the Studio and its folder moves to the
 trash folder in the projects folder, where you can recover it by hand.
 
+## Back up a catalog
+
+**Back up this catalog** downloads every project as one file: see [Back up a catalog](backup.md).
+
 ## Archive a project
 
 From the project card's menu:
