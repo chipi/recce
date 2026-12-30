@@ -4,6 +4,8 @@
   import { api, ApiError, type Catalog, type DeletePreview, type Disk, type Location, type LocationKind, type Move, type StorageView } from './api.ts';
   import { damagedNotice, defaultPath, diskText, folderName, formatBytes, FOUND_NAME_NOTE, reason, stillMeasuring, usedShare } from './catalogs.ts';
   import MoveDialog from './MoveDialog.svelte';
+  import BackupDialog from './BackupDialog.svelte';
+  import { lastWords, type BackupLast } from './backup.ts';
   import { PROTECTED_HINT } from './projects.ts';
   import StorageRows from './StorageRows.svelte';
   import { asksToGiveUp, moveMark, type OldCopiesView } from './storage.ts';
@@ -22,6 +24,8 @@
   import MinusCircle from 'phosphor-svelte/lib/MinusCircleIcon';
   import Trash from 'phosphor-svelte/lib/TrashIcon';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
+  import Download from 'phosphor-svelte/lib/DownloadSimpleIcon';
+  import Upload from 'phosphor-svelte/lib/UploadSimpleIcon';
 
   let storage = $state<StorageView | null>(null);
   let each = $state<Record<string, StorageView>>({});
@@ -29,6 +33,8 @@
   let moving = $state<{ c: Catalog; kind: LocationKind; current: string; backInside: boolean; existing: Move | null } | null>(null);
   let preview = $state<DeletePreview | null>(null);
   let storageError = $state('');
+  let backups = $state<Record<string, BackupLast | null>>({});
+  let backing = $state<{ c: Catalog; kind: 'backup' | 'import' } | null>(null);
   let round = $state(0);
   let name = $state('');
   let path = $state('');
@@ -56,9 +62,15 @@
     );
     each = Object.fromEntries(found.filter((f) => f !== null));
   }
+  async function loadBackups() {
+    const found = await Promise.all(
+      list.map((c) => api.backupStatus(c.id).then((s) => [c.id, s.last] as const, () => null))
+    );
+    backups = Object.fromEntries(found.filter((f) => f !== null));
+  }
   async function refresh() {
     await loadCatalogs();
-    await Promise.all([loadStorage(), loadEach()]);
+    await Promise.all([loadStorage(), loadEach(), loadBackups()]);
     round += 1;
   }
   // Which catalogs there are, and which are moving: their rows are asked for again with them.
@@ -66,6 +78,7 @@
   $effect(() => {
     void shown;
     void untrack(loadEach);
+    void untrack(loadBackups);
   });
   function change(c: Catalog, kind: LocationKind, row: Location) {
     moving = { c, kind, current: row.path, backInside: kind !== 'catalog' && !row.default, existing: null };
@@ -215,6 +228,13 @@
           {#if each[c.id]}
             <StorageRows storage={each[c.id]} onchange={(kind, row) => change(c, kind, row)} onrefresh={refresh} onoldcopies={(got) => (oldCopies[c.id] = got)} />
           {/if}
+          {#if c.exists}
+            <div class="acts backup">
+              <button class="btn" onclick={() => (backing = { c, kind: 'backup' })}><Icon of={Download} />Back up this catalog</button>
+              <button class="btn" onclick={() => (backing = { c, kind: 'import' })}><Icon of={Upload} />Import a backup</button>
+              {#if c.id in backups}<span class="faint">{lastWords(backups[c.id])}</span>{/if}
+            </div>
+          {/if}
           <div class="acts">
             {#if !c.open && c.exists}<button class="btn primary" disabled={catalogs.switching} onclick={() => openCatalog(c.id)}><Icon of={FolderOpen} />Open</button>{/if}
             <button class="btn" onclick={() => ask('rename', c)}><Icon of={Pencil} />Rename</button>
@@ -263,6 +283,17 @@
     existing={moving.existing}
     onclose={() => {
       moving = null;
+      void refresh();
+    }}
+  />
+{/if}
+
+{#if backing}
+  <BackupDialog
+    catalog={backing.c}
+    kind={backing.kind}
+    onclose={() => {
+      backing = null;
       void refresh();
     }}
   />
@@ -340,6 +371,7 @@
   .going li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); overflow-wrap: anywhere; }
   .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .acts.end { justify-content: flex-end; }
+  .acts.backup { align-items: center; }
   .new { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: var(--sp-2); align-items: end; }
   .new h3, .wide { grid-column: 1 / -1; }
   .home { display: flex; gap: var(--sp-3); align-items: flex-start; }

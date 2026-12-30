@@ -233,6 +233,22 @@ def mark_gone(project, places: list[tuple], reason: str) -> None:
                 put(conn, scope, run, [row(item_id, role, "missing", sha, reason=reason)])
 
 
+def mark_damaged(project, places: list[tuple], reason: str) -> None:
+    """The files at `places`, (run, id, role, sha256), are not what was recorded of them."""
+    with project.db(durable_commit=True) as conn:
+        headers = dict(conn.execute("select id, header from runs").fetchall())
+        for run, item_id, role, sha in places:
+            done = conn.execute(
+                "update inventory set was = case when status in ('missing', 'mismatch')"
+                " then was else status end, status = 'mismatch', reason = ?, at = ?"
+                " where scope != 'job' and scope_id = ? and item_id = ? and role = ?",
+                (reason, _now(), run, item_id, role),
+            )
+            if done.rowcount == 0:
+                scope = "import" if '"import"' in (headers.get(run) or "") else "run"
+                put(conn, scope, run, [row(item_id, role, "mismatch", sha, reason=reason)])
+
+
 def gone(project, prefix: str) -> dict[tuple[str, str, str], str]:
     """(run, id, role) of the files missing since a folder was forgotten: the folder."""
     with project.db() as conn:

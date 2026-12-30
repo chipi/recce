@@ -117,7 +117,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /projects/{id}/export/{key}` | | The zip `export?prepare=true` made, once |
 | `DELETE /projects/{id}/jobs/{job_id}/server` | | `{"freed_bytes"}`: a finished job deleted from its server, the project keeping the job and its results; `409` while it runs or when nothing of it is there; `502` when the server does not delete it; `on_server` in the job list says whether it is still there |
 | `GET`, `PUT /servers/{server_id}/public-url` | `{"url": "https://..." or null}` | The address the server's share links start with, asked of the server with the owner's login; each share in `GET /projects/{id}/shares` carries `reach` and `reach_words` |
-| `GET /activity` | | `{"items": [{"kind", "label", "project": {"id", "name"} or null, "catalog": {"id", "name"} or null}]}`: the work a quit would cut, in every catalog; the Studio's own token only. `kind` is `import`, `upload_intake`, `upload_arriving` (a request being answered, or an upload touched in the last 120 s), `export`, `share` (being published), `capture_open` (an open run that had a photograph in the last 60 s; held in memory, so lost at a restart), `archive_import`, `take_in`, `move`, `check` or `full_pass_send` (a pass its server does not have yet) |
+| `GET /activity` | | `{"items": [{"kind", "label", "project": {"id", "name"} or null, "catalog": {"id", "name"} or null}]}`: the work a quit would cut, in every catalog; the Studio's own token only. `kind` is `import`, `upload_intake`, `upload_arriving` (a request being answered, or an upload touched in the last 120 s), `export`, `share` (being published), `capture_open` (an open run that had a photograph in the last 60 s; held in memory, so lost at a restart), `archive_import`, `backup`, `take_in`, `move`, `check` or `full_pass_send` (a pass its server does not have yet) |
 | `POST /pairing/start` | | `{"code": "6 digits", "expires_in_s": 300, "addresses": ["https://host:port", ...], "usable_addresses": [those an iPhone can use], "scheme": "https" or "http", "fingerprint": "sha256/<base64 SPKI>" or null, "studio_name", "pair_url": "recce://pair?v=1&code=...&name=...&fp=...&addr=...&addr=...", "catalog": {"id", "name"}}`; addresses leave out bridge interfaces and come [in the order the phone tries them](#which-addresses-a-phone-can-reach-a-studio-at); the Studio UI shows it |
 | `GET /pairing/qr` | | `image/svg+xml`: the QR of `pair_url` for the live pairing code (starts one when none is live; never extends a code) |
 | `GET /pairing/addresses` | | `{"addresses": [{"host", "url", "kind", "works", "reason"}], "recommended": {the same, "why"} or null, "blockers": [{"id": "loopback", "tls_off" or "no_network", "text"}], "warnings": []}`: [which addresses a phone can use](#which-addresses-a-phone-can-reach-a-studio-at), loopback left out; starts no pairing code |
@@ -497,7 +497,27 @@ records each in `recce/missing.json` with the row's size and hash, the answer co
 (`X-Recce-Missing`; with `prepare=true`, `{"missing", "files": [the first 5], "download"}`), and an
 import marks those rows missing in the inventory, never present. An import refuses an archive in
 which a photograph, depth or confidence file is missing without being recorded so, or is not what
-was recorded (`422`).
+was recorded (`422`). An entry of `recce/missing.json` with `found_sha256` is a damaged file that a
+[backup](#backups-of-a-catalog) took as it was: it is accepted only with that hash, and marked
+`mismatch`. An import passes over `__MACOSX/` and `.DS_Store`.
+
+#### Backups of a catalog
+
+[ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md). The Studio's own token only.
+
+| Route | Answer |
+|---|---|
+| `GET /catalogs/{id}/backup` | `{"last", "running", "ended"}`. `last` is the newest download that reached its end, or null: `{"at", "lean", "bytes", "projects", "photographs", "missing", "damaged", "left_out", "named": [at most 200], "more"}`, kept in `backups.json` of the Studio's home. `running` is `{"sent", "total"}` or null, `total` an estimate. `ended` is `{"times", "whole"}` since the Studio started, or null |
+| `GET /catalogs/{id}/backup/contents` | `{"projects", "photographs", "everything": {"bytes"}, "lean": {"bytes"}}`; `409` while the catalog moves or when the folder of its photographs or results is not there |
+| `GET /catalogs/{id}/backup/file?what=everything or lean` | The zip, streamed, with no length; fetched with a [ticket](#downloads). `409` as above, and while another download of the catalog runs |
+| `POST /catalogs/{id}/backup/import` | The body is the zip. `{"projects": [{"folder", "name", "state": "imported", "already_there" or "refused", "detail"}], "settings": n}`; `422` for what is not a whole backup, `507` without room for the file |
+
+**The archive.** A folder a project, laid out as a project's export; `Studio settings/workflows/`
+and `Studio settings/develop-presets/`; `READ ME.txt`, whose first line `Recce catalog backup`
+is how the import knows a backup. Each project's database is a copy made through SQLite's backup,
+with its share rows removed, a run's pairing and a phone's name cleared, unfinished jobs `failed`,
+open runs ended and the reconstructions that are not in the archive `lost`. An import brings back
+a workflow or preset whose id this Studio lacks, and imports each project by the project import.
 
 **Who may call what.** There are three kinds of token: the Studio's own (the launch token), a
 paired phone's and an [agent login](#agent-logins)'s. `ROUTES` in `src/recon/service/auth.py` is the single table of callers: `public`
@@ -520,7 +540,7 @@ where they start with `/projects` or a name under it.
 | Jobs and shares | | Read jobs, one job, its inventory; read shares; with `phones_run_passes` on, [start a first look or a full pass, add a product, stop a pass](#what-a-phone-may-start) | Full pass, cancel, `verify`; publish and remove a share |
 | Develop | | Read groups, presets and a photograph's information; white balance, neutral pick, preview | Change or reset a group; save, import, delete presets |
 | Workflows | | Read, read one, export | Create, save, import, delete |
-| Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; clear or finish staging |
+| Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; back up a catalog and import a backup; clear or finish staging |
 | Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Every `/servers` route; link or forget the default server; node pair code, pause, resume, unpair; mark notifications read |
 | Agents | | | `GET`, `POST /agent-logins`, `DELETE /agent-logins/{id}`; every `/agent-view` route (and an agent login, below) |
 
@@ -2711,6 +2731,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md) | A pass brings a rough surface with its evidence | Accepted; built, not yet drawn |
 | [ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md) | A side never photographed is told from the cameras | Accepted; built, tried on stored solves, not at a place |
 | [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
+| [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md) | A catalog is backed up as one streamed zip | Accepted; built, unpacked on macOS only |
 
 ### Decisions awaiting an ADR
 
@@ -2727,6 +2748,10 @@ ADR (no RFC) once the first build confirms it:
 
 ## Changelog
 
+- **2026-12-30.** A catalog is backed up as one streamed zip and brought back project by project:
+  four [routes](#backups-of-a-catalog) of the Studio's own token, the activity kind `backup`, and
+  `found_sha256` in an export's `recce/missing.json`
+  ([ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md)).
 - **2026-12-30.** A render node with no limits set gives by what its machine is, takes no new work
   on battery or short of memory and says so (`resting`, the `resting` feature), hands a task back
   below 40% charge and holds off idle sleep while it works (ADR-0039; `agents.resting`, no stage

@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.32 · 2026-12-30
+> Status · v0.33 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -33,7 +33,7 @@ model" card.
 | §surfaces/import | Add photographs | `/projects/{id}/import` | Built: browse the Studio's computer (cards first, then disks and the home folder) or send from the browser's own computer; only new photographs are read; a deleted one stays out until asked back; on macOS a first step asks for the system's permissions ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)) |
 | §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
 | §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
-| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, the [linked servers](#servers), the theme and motion, paired phones, [Rented render nodes](#render-nodes) |
+| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, [a catalog's backup](#backup), the [linked servers](#servers), the theme and motion, paired phones, [Rented render nodes](#render-nodes) |
 | §surfaces/nodes | Render nodes | `/nodes` | Built: [the pipeline, what needs attention, a table of nodes and one node's detail](#render-nodes), [grouped by server](#servers) |
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
 | §surfaces/phone-capture | [The phone app](#the-phone-app): pair, projects, a project, capture, add photographs and video, settings | `apps/ios/` | Built |
@@ -537,6 +537,20 @@ from what the catalog was called before.
 Removing a catalog whose half-finished move cannot be resumed says to connect the disk, and offers
 **Give up the move and remove**.
 
+### Backup
+
+Each catalog card whose folder is there has **Back up this catalog**, **Import a backup** and,
+quietly beside them, `Last backup: 12 days ago` or `Last backup: Never`. Nothing asks for a backup.
+
+**Back up this catalog** opens a dialog: the number of projects and photographs, a choice of
+**Everything** or **Without what can be made again**, each with about how large it is, and
+**Download the backup**. While the browser saves the file the dialog says how much is written;
+closing it does not stop the download. At the end it says what was written and names what was
+missing, damaged or left out, or that the download did not finish.
+
+**Import a backup** takes the `.zip` and says which projects were imported, which the catalog had
+already and left as they are, and which were not imported and why.
+
 ## Topbar patterns
 
 The top bar is contextual, not a global menu of surfaces (RC-05 §5).
@@ -727,6 +741,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.33, 2026-12-30.** Back up a catalog as one download, and import a backup, on each catalog
+  card in Settings.
 - **v0.32, 2026-12-30.** One stray photograph from another lens is not "several lenses", in the
   findings or before the next pass.
 - **v0.31, 2026-12-30.** A resting render node says why it takes no work; default memory is said.

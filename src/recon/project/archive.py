@@ -3,6 +3,7 @@ its member names and sizes from the zip's directory, then, unpacked in a staging
 path, id and file name its catalog and JSON files hold. Anything wrong refuses the whole archive.
 """
 
+import contextlib
 import hashlib
 import json
 import re
@@ -37,12 +38,19 @@ class ArchiveError(ValueError):
     """The archive is not one to install; the message says why."""
 
 
-def unpack(archive: Path, staging: Path, apart: dict[str, Path] | None = None) -> Path:
-    """The archive's one project folder, unpacked under `staging` and checked. `apart` gives the
-    staging folders of the kinds that are kept outside their projects."""
+def unpack(
+    archive: Path | zipfile.ZipFile,
+    staging: Path,
+    apart: dict[str, Path] | None = None,
+    only: str | None = None,
+) -> Path:
+    """The archive's one project folder, or `only` of several, unpacked under `staging` and
+    checked. `apart` gives the staging folders of the kinds that are kept outside their
+    projects."""
     apart = apart or {}
-    with zipfile.ZipFile(archive) as z:
-        members = z.infolist()
+    opened = isinstance(archive, zipfile.ZipFile)
+    with contextlib.nullcontext(archive) if opened else zipfile.ZipFile(archive) as z:
+        members = [m for m in z.infolist() if _wanted(m.orig_filename, only)]
         top = _check_members(members)
 
         def target(info: zipfile.ZipInfo) -> Path:
@@ -55,6 +63,13 @@ def unpack(archive: Path, staging: Path, apart: dict[str, Path] | None = None) -
     _check_contents(folder, apart.get("results", folder))
     _check_whole(folder, apart.get("originals", folder), found)
     return folder
+
+
+def _wanted(name: str, only: str | None) -> bool:
+    """Not what macOS's "Compress" adds beside the files of a folder."""
+    if name.startswith("__MACOSX/") or name.rpartition("/")[2] == ".DS_Store":
+        return False
+    return only is None or name.partition("/")[0] == only
 
 
 def _unsafe_part(part: str) -> bool:
@@ -139,7 +154,7 @@ def _check_whole(folder: Path, originals: Path, found: dict) -> None:
     """Every photograph the catalog names is there with what was recorded of it: a damaged
     archive does not import as if it were whole."""
     wrong = []
-    lost = _recorded_missing(folder / "recce" / "missing.json")
+    lost, damaged = _recorded_missing(folder / "recce" / "missing.json")
     with closing(sqlite3.connect(folder / _CATALOG)) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("pragma trusted_schema=off")
@@ -162,6 +177,9 @@ def _check_whole(folder: Path, originals: Path, found: dict) -> None:
                 if held is None:
                     if relative not in lost:
                         wrong.append(f"{relative} is missing")
+                elif relative in damaged:  # as damaged as the backup says, and no further
+                    if damaged[relative] != held[1]:
+                        wrong.append(f"{relative} is not what the archive records")
                 elif (size and size != held[0]) or (sha and sha != held[1]):
                     wrong.append(f"{relative} is not what was recorded")
     if wrong:
@@ -169,11 +187,12 @@ def _check_whole(folder: Path, originals: Path, found: dict) -> None:
         raise ArchiveError(f"the archive is damaged: {wrong[0]}{more}")
 
 
-def _recorded_missing(path: Path) -> set[str]:
-    """The files the export itself says it could not include."""
+def _recorded_missing(path: Path) -> tuple[set[str], dict[str, str]]:
+    """The files the export itself says it could not include, and those a backup took although
+    they differ from their record, with the sha256 they had."""
+    found, damaged = set(), {}
     if not path.is_file():
-        return set()
-    found = set()
+        return found, damaged
     for entry in _list(_json(path, "missing.json").get("files"), "missing files"):
         entry = _dict(entry, "a missing file")
         for key in ("run_id", "photo_id"):
@@ -184,7 +203,11 @@ def _recorded_missing(path: Path) -> set[str]:
         if not isinstance(entry.get("file"), str) or not isinstance(sha, str | None):
             raise ArchiveError("a missing file is not named")
         found.add(entry["file"])
-    return found
+        if "found_sha256" in entry:
+            if not isinstance(entry["found_sha256"], str):
+                raise ArchiveError("a damaged file has no sha256")
+            damaged[entry["file"]] = entry["found_sha256"]
+    return found, damaged
 
 
 def _relative(value: object, folder: str) -> None:

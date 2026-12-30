@@ -6,6 +6,7 @@ agent login is judged by `AGENT_ROUTES` alone, and a route not listed there refu
 """
 
 import shutil
+import sys
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
@@ -54,6 +55,8 @@ _PHOTOGRAPHS = {
     "/api/v1/develop/presets/import",
 }
 _ARCHIVE = "/api/v1/projects/import-archive"
+# A catalog's backup may be of any size; the route stops it at the room on its catalog's disk.
+_BACKUP = "/api/v1/catalogs/{catalog_id}/backup/import"
 _VIDEO = "/api/v1/projects/{project_id}/uploads/{upload_id}/videos"
 # A run's ledger: three items a photograph, each an id, a hash and a size.
 _END = "/api/v1/projects/{project_id}/runs/{run_id}/end"
@@ -170,6 +173,8 @@ class Gate:
             self.auth.agents.used(agent["id"])
 
     def _cap(self, template: str | None) -> int:
+        if template == _BACKUP:
+            return sys.maxsize
         if template in _PHOTOGRAPHS:
             return limits.PHOTOGRAPH_BYTES + limits.MULTIPART_MARGIN_BYTES
         if template in (_ARCHIVE, _VIDEO):

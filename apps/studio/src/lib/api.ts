@@ -1,6 +1,7 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
+import type { BackupChoice, BackupContents, BackupStatus, Brought } from './backup.ts';
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
 import type { Findings } from './findings.ts';
@@ -801,6 +802,18 @@ export const api = {
   /** Takes it off the list; with `confirm` (its name) its folder is deleted too. */
   removeCatalog: (id: string, confirm?: string, giveUpMove?: boolean) =>
     send(`/catalogs/${enc(id)}${confirm !== undefined ? `?delete_files=true&confirm=${enc(confirm)}` : giveUpMove ? '?give_up_move=true' : ''}`, { method: 'DELETE' }),
+  backupStatus: (id: string) => request<BackupStatus>(`/catalogs/${enc(id)}/backup`),
+  backupContents: (id: string) => request<BackupContents>(`/catalogs/${enc(id)}/backup/contents`),
+  /** Saved by the browser itself: the page never holds the file. */
+  async downloadBackup(id: string, what: BackupChoice, refused: (said: string) => void) {
+    download(await ticketed(`/catalogs/${enc(id)}/backup/file?what=${what}`), refused);
+  },
+  async importBackup(id: string, file: File): Promise<Brought> {
+    const headers = { ...authHeaders(), 'Content-Type': 'application/zip' };
+    const res = await fetch(`${API_BASE}/catalogs/${enc(id)}/backup/import`, { method: 'POST', body: file, headers });
+    if (!res.ok) await fail(res);
+    return (await res.json()) as Brought;
+  },
   storage: (signal?: AbortSignal) => request<StorageView>('/storage', { signal }),
   storageOf: (id: string) => request<StorageView>(`/storage?catalog=${enc(id)}`),
   /** `to` null: back inside each project. */

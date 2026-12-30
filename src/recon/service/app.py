@@ -79,6 +79,7 @@ from recon.service import (
     activity,
     adding,
     agent_view,
+    backup_api,
     browse,
     catalogs_api,
     client_json,
@@ -1378,6 +1379,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     studio_bus = EventBus()
     # The catalog folders an archive is being imported into.
     archiving: list[Path] = []
+    backups = backup_api.Backups(catalogs.home)
     spool = SpoolOnCatalog(lambda: store.root, lambda root: quiet.blocked(root) is not None)
 
     @asynccontextmanager
@@ -4754,6 +4756,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 raise CatalogError(f"a run is still open for {project.name}: end it first")
         if not delete_files:
             return
+        if backups.reading(folder):
+            raise CatalogError("a backup of this catalog is being downloaded")
         if any(same_folder(root, folder) for root in archiving):
             raise CatalogError("an import is still running in this catalog")
         with uploads_lock:
@@ -4803,6 +4807,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """A thread at work in a catalog's files, or None."""
         if any(same_folder(root, folder) for root in archiving):
             return "an archive is being imported"
+        if backups.reading(folder):
+            return "a backup of it is being downloaded"
         if any(t.endswith("export") for t in quiet.answering(folder)):
             return "an export is running"
         for project in ProjectStore(folder, create=False).list():
@@ -4911,6 +4917,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         protected, catalogs, open_catalog, remove_catalog, require_owner, moves, staging
     )
     storage_api.add_routes(protected, catalogs, moves, staging, require_owner)
+    backup_api.add_routes(
+        protected,
+        backups,
+        catalogs=catalogs,
+        moves=moves,
+        store_of=lambda catalog: (
+            store.current
+            if catalog.id == catalogs.open_id
+            else ProjectStore(catalog.path, create=False)
+        ),
+        switch_lock=switch_lock,
+        archiving=archiving,
+        workflows=workflows,
+        presets=presets,
+        owner=owner,
+    )
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
@@ -4965,6 +4987,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         uploads=uploads,
         uploads_lock=uploads_lock,
         archiving=archiving,
+        backing_up=backups.folders,
         verifying=verifying,
         passes=running,
         open_root=lambda: store.root,
