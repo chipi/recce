@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.26 · 2026-12-30
+> Status · v0.27 · 2026-12-30
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -139,8 +139,17 @@ What the scene (§surfaces/live) shows follows what the project has.
   mesh without a copy has no such control. For an earlier pass stored without one, the view says
   **Making a viewing copy of the dense mesh**, offers **Load full detail (461 MB)**, and loads the
   copy when it is ready; where none can be made it loads the full mesh.
-- A splat is looked at from the photograph the timeline is on, where the cameras drawn are in the
-  splat's frame.
+- A large splat is drawn from its viewing copy too, with the same **Viewing copy · Full detail**
+  control and the same words while the copy is made. The copy holds at most 1,500,000 splats, those
+  that cover the most, without the higher colour terms, which the view does not draw.
+- While a splat loads or its copy is made, a mesh of the pass is in view where it has one.
+- A splat is looked at from a photograph, where the cameras drawn are in the splat's frame. At first
+  it is one that holds much of the subject near the middle of its picture, from no farther than is
+  usual, among its neighbours; once the timeline is on a photograph, it is that one.
+- A pass that placed cameras and holds no product is drawn with its cameras and their points, and one
+  line says so: "This pass holds 38 cameras and 40,204 points. A dense mesh or a splat can be added
+  above." The cameras are drawn at a size read in the whole. The person's own choice for the camera
+  layer stands.
 - A project of photographs alone, without the phone's poses or depth, shows no depth surface
   layer and no "Placed by the phone" count.
 
@@ -160,6 +169,9 @@ photographs spread over up to about 217 degrees.
 | All lower than the model and looking up: a ceiling, an underside | From below |
 | Fewer than three | From the usual direction |
 | Up is not known | From the side the photographs name, with no rule about the horizon |
+
+A pass that solved its cameras in a frame of its own is framed again as a whole when it arrives:
+what was framed before, the preview's, is elsewhere.
 
 The usual direction is from the front, a little to the right and above. **Fit** and F return to the
 opening angle. Top, Front and Side are fixed directions. The phone's model view keeps the usual
@@ -589,6 +601,10 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.27, 2026-12-30.** The Live view frames the whole of a pass with cameras of its own when it
+  arrives; a pass of cameras only is drawn with them and says what it holds; a large splat is drawn
+  from a viewing copy, with the dense mesh in view while it loads; a splat is first seen from a
+  photograph that sees much of the subject (owner).
 - **v0.26, 2026-12-30.** The Live view and Compare in 3D open from the side the photographs were
   taken from, and Fit returns there (owner). While photographs arrive the view makes room for them
   and does not turn.
