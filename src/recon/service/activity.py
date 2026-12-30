@@ -104,6 +104,7 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
     uploads: dict,
     uploads_lock: threading.Lock,
     archiving: list,
+    backing_up,
     verifying: set,
     passes: dict,
     open_root: Callable[[], Path],
@@ -234,6 +235,10 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
                 else:
                     add("move", "Files are being moved or copied in the catalog {catalog}",
                         catalog=catalog)  # fmt: skip
+
+        for root in backing_up():
+            add("backup", "A backup of the catalog {catalog} is being downloaded",
+                catalog=catalog_of(root))  # fmt: skip
 
         for key in list(verifying):
             add("check", "A check of the stored files of {project}", at(Path(key)))

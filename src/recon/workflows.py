@@ -523,6 +523,40 @@ class WorkflowStore:
         keys = ("id", "name", "system", "version", "description", "based_on", "steps")
         return {k: doc[k] for k in keys}
 
+    def restore(self, doc: object) -> bool:
+        """A workflow of a backup, with its id and every version; False when this Studio has
+        that id already, or the document is not one."""
+        if not isinstance(doc, dict) or not isinstance(doc.get("versions"), list):
+            return False
+        wid = doc.get("id")
+        if not isinstance(wid, str) or not _ID.fullmatch(wid) or wid in _SYSTEM:
+            return False
+        try:
+            history = [
+                {
+                    "version": int(v["version"]),
+                    "name": _text(v.get("name"), "name", MAX_NAME_CHARS),
+                    "description": _text(
+                        v.get("description") or "",
+                        "description",
+                        MAX_DESCRIPTION_CHARS,
+                        empty=True,
+                    ),
+                    "based_on": v.get("based_on") if isinstance(v.get("based_on"), dict) else None,
+                    "steps": _differences(v["steps"], self._presets()),
+                    "server": None,
+                    "saved_at": str(v.get("saved_at") or now_iso())[:40],
+                }
+                for v in doc["versions"]
+            ]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False
+        with self._lock:
+            if not history or self._path(wid).exists():
+                return False
+            self._write(wid, history)
+        return True
+
     def import_document(self, doc: object) -> dict:
         """An exported file as a person's workflow: its id when that is free, else a new one."""
         if not isinstance(doc, dict) or not isinstance(doc.get("steps"), dict):
