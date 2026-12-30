@@ -167,6 +167,15 @@ def test_a_second_pass_says_what_was_fixed_what_stayed_and_what_is_new():
     assert fresh["number"] == 3
 
 
+def test_a_fixed_place_is_told_where_it_lies_in_this_passes_frame():
+    before = seen(20, name="full-a", thin=[[1.0, 4.0, 1.5]])
+    after = seen(26)
+    after.cameras[20:] = [camera(n, x=1.0, z=1.5 + 0.1 * (n - 23)) for n in range(20, 26)]
+    was = next_pass.block(before)["things"][0]["place"]
+    said = next_pass.block(after, before, fit=next_pass.SAME_FRAME)
+    assert [p["place"] for p in said["fixed"][0]["places"]] == [was]
+
+
 def rough_place(x: float, z: float = 1.5, why: str = "few", photo: int = 5, views: int = 2) -> dict:
     return {
         "centre": [x, 4.0, z],

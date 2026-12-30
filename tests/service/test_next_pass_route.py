@@ -116,6 +116,8 @@ def test_the_places_of_a_shown_finding_are_things(tmp_path, studio, passed, anal
     assert thing["id"].startswith(f"thin:{run}/") and thing["place"]["centre"] == [0, 4, 0]
     mapped = studio.get(f"{API}/projects/{pid}/next-pass?map=true").json()
     assert len(mapped["map"]["cameras"]) == 5 and mapped["frame"]["up"] == "+z"
+    assert mapped["plan_page"] is True and "plan_page" not in said
+    assert [sorted(c) for c in mapped["cameras"]] == [["photo_id", "position", "run_id"]] * 5
     assert said["things"][0]["picture"]["mark"] == {"x": 0.5, "y": 0.5}
 
 

@@ -626,6 +626,22 @@ def _after(
     return results
 
 
+def _fixed_places(members: list[dict], fit: dict | None) -> list[dict]:
+    """Where the places of a fixed task lie in this pass's frame, for the plan to mark them."""
+    if fit is None:
+        return []
+    return [
+        {
+            "place": {
+                "centre": _rounded(_moved(old["place"]["centre"], fit)),
+                "radius": round(fit["scale"] * old["place"]["radius"], 3),
+            }
+        }
+        for old in members
+        if old["place"]
+    ]
+
+
 def _compare(now: list[dict], seen: Seen, before: Seen, fit: dict | None) -> tuple[str, list[dict]]:
     """The line against the pass before, and what was to do then and is fixed; marks in `now`
     what is still open."""
@@ -644,7 +660,10 @@ def _compare(now: list[dict], seen: Seen, before: Seen, fit: dict | None) -> tup
         found += results
         if results and all(r is True for r in results):
             task = _one(members)
-            fixed.append({k: task[k] for k in ("id", "number", "do", "why")} | {"state": "fixed"})
+            fixed.append(
+                {k: task[k] for k in ("id", "number", "do", "why")}
+                | {"state": "fixed", "places": _fixed_places(members, fit)}
+            )
     judged = [f for f in found if isinstance(f, bool)]
     said = [_placed_line(seen, before)]
     if judged:
