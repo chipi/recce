@@ -101,10 +101,14 @@ export function sourceLabel(source: Source, madeAt: string | null | undefined) {
   return `Full pass · ${day} ${time}`;
 }
 
-/** What the "Next capture" panel says of its source: the advice and the gap list are the preview's
-    alone, also where the page's numbers are the full pass's. Empty where there is no full pass. */
-export function adviceNote(shown: Results, pass: unknown) {
-  if (!pass) return '';
-  if (shown.source !== 'pass') return 'From the preview';
-  return `From the preview, not the full pass: the preview adds photographs one at a time, so what it could not place can differ, and only it lists the places that need photos. The full pass placed ${shown.placed} of ${shown.received} photographs.`;
+/** What the "Next capture" panel says of its source where the preview advises beside a full pass.
+    Empty where there is no full pass. */
+export const adviceNote = (pass: unknown) => (pass ? 'From the preview' : '');
+
+/** Whether what to photograph is the preview's gap list and advice: without a full pass, while
+    photographs are newer than the pass, or when the preview's numbers are asked for. Otherwise it
+    is "Before the next pass" alone. */
+export function previewAdvises(of: { stands: boolean; noPreview: boolean; named: boolean; pass: PassPhotographs | null; arrived: number; choice: Source | null }) {
+  if (of.named || of.noPreview) return false;
+  return !of.stands || (of.pass?.added ?? 0) + of.arrived > 0 || of.choice === 'preview';
 }

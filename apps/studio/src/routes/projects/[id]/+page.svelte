@@ -100,6 +100,8 @@
 
   onMount(() => {
     store.start();
+    // The report's link to the plan.
+    if (new URLSearchParams(location.search).has('plan')) plan.choice = true;
     if (!earlier) void measurer.load();
     const mq = window.matchMedia('(max-width: 1279px)');
     const mp = window.matchMedia('(max-width: 760px)');
@@ -172,7 +174,7 @@
         run: () => setView({ coverage: !(layers.cameras || layers.gaps) })
       },
       { id: 'plan', label: 'Show or hide the plan before the next pass', hint: 'P', run: togglePlan },
-      { id: 'next-gap', label: 'Next gap', hint: 'G', run: nextGap },
+      ...(store.previewAdvises ? [{ id: 'next-gap', label: 'Next gap', hint: 'G', run: nextGap }] : []),
       { id: 'live', label: 'Follow the capture live', run: () => (cursor = null) },
       {
         id: 'points',
@@ -278,8 +280,8 @@
       <PhotoPanel cam={pickedCam} fullPass={fromPass} {...passStanding(store.pass, camKey(pickedCam))} pictureSide={fromPass ? store.passPictureSide : store.previewPictureSide} {thumbs} onclose={() => (picked = null)} />
     {/if}
     <AdvicePanel {store} shared={plan} onshow={() => narrow && (sheet = null)} />
-    <!-- The plan speaks for the pass: a second numbered list, from the preview, only on asking for one of its gaps. -->
-    {#if !plan.block || selectedGap}<GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />{/if}
+    <!-- Never beside the pass's list: the preview's stands only while the preview advises. -->
+    {#if store.previewAdvises || (store.noPreview && !plan.block)}<GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />{/if}
     {#if !earlier}
       <WorkflowNote {info} />
       <FullPassPanel {store} bind:open={fullOpen} stored={info.detail?.photo_count ?? 0} workflow={info.detail?.workflow ?? null} />

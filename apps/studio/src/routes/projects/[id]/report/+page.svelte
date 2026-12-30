@@ -20,6 +20,7 @@
   import ProductIcon from '#lib/ProductIcon.svelte';
   import { productsLine } from '#lib/placement.ts';
   import { withPass } from '#lib/passes.ts';
+  import { shownThings, watchNextPass, type NextPassAnswer } from '#lib/nextPass.ts';
   import FileText from 'phosphor-svelte/lib/FileTextIcon';
 
   const info = projectInfo();
@@ -29,8 +30,10 @@
   let loaded = $state(false);
   let findings = $state.raw<Findings | null>(null);
   let findingsFailed = $state('');
-  // No full pass to have findings of; until one of the two is known, nothing is said.
-  let noPass = $state(false);
+  // "Before the next pass", as the Live page and the phone have it.
+  let next = $state.raw<NextPassAnswer | null>(null);
+  let nextFailed = $state('');
+  let all = $state(false);
   let error = $state('');
   let raw = $state(false);
 
@@ -58,9 +61,14 @@
     // 404: no full pass yet, so there is nothing to say of one.
     watchFindings(() => api.findings(info.id, ctrl.signal, info.pass), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
       if (ctrl.signal.aborted) return;
-      if (e instanceof ApiError && e.status === 404) noPass = true;
-      else findingsFailed = e.message;
+      if (!(e instanceof ApiError && e.status === 404)) findingsFailed = e.message;
     });
+    // It is said of the newest pass alone.
+    if (!info.pass) {
+      watchNextPass(() => api.nextPass(info.id, ctrl.signal), (a) => (next = a), ctrl.signal).catch((e: Error) => {
+        if (!ctrl.signal.aborted) nextFailed = e.message;
+      });
+    }
     return () => {
       ctrl.abort();
       clearFrame();
@@ -79,7 +87,10 @@
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
   const limits = $derived((sheet?.limits as string[] | undefined) ?? []);
   const made = $derived(productsLine(sheet?.product_states, reg));
-  const open = $derived((gaps?.gaps ?? []).filter((g) => g.status?.state !== 'closed'));
+  // A full pass says what to photograph itself: the preview's gaps stand only without one.
+  const full = $derived(sheet?.kind === 'full');
+  const open = $derived(full ? [] : (gaps?.gaps ?? []).filter((g) => g.status?.state !== 'closed'));
+  const plan = $derived(next?.state === 'ready' ? next : null);
   const ready = $derived(findings?.state === 'ready' ? findings : null);
   const size = $derived.by(() => {
     const a = mesh?.bbox_min;
@@ -140,42 +151,79 @@
         </dl>
 
         <h3>What to shoot next</h3>
-        {#if open.length}
-          <ol class="gaps">
-            {#each open as g (g.id)}
-              <li style:--kind={gapVar(g.kind)}>
-                <b>{g.text?.title ?? gapLabel(g.kind)}</b>
-                {#if g.text?.instruction}<span>{g.text.instruction}</span>{/if}
-                {#if g.text?.where}<span class="faint">{g.text.where}</span>{/if}
-              </li>
-            {/each}
-          </ol>
-        {/if}
-        {#if findingsFailed}
-          <p class="note">The findings of the full pass did not load: {findingsFailed}</p>
-        {:else if findings?.state === 'computing'}
-          <p class="note" role="status">Reading the full pass and its photographs for findings. A large set takes a few minutes.</p>
-        {/if}
-        {#if ready?.rerun}<p class="note">{ready.rerun}</p>{/if}
-        {#if ready && (ready.measured.length || ready.unchecked.length || ready.possible.length)}
-          <p class="note">From the full pass{open.length ? ', apart from the gaps above' : ''}:</p>
-          {#if ready.measured.length}
-            <ol class="findings">{#each ready.measured as f (f.id)}{@render finding(f)}{/each}</ol>
+        {#if !full}
+          {#if open.length}
+            <ol class="gaps">
+              {#each open as g (g.id)}
+                <li style:--kind={gapVar(g.kind)}>
+                  <b>{g.text?.title ?? gapLabel(g.kind)}</b>
+                  {#if g.text?.instruction}<span>{g.text.instruction}</span>{/if}
+                  {#if g.text?.where}<span class="faint">{g.text.where}</span>{/if}
+                </li>
+              {/each}
+            </ol>
           {:else}
-            <p class="note">Nothing checked on real sets was found.</p>
+            <p class="note">{gaps ? 'No open gaps.' : 'The gap list did not load.'}</p>
           {/if}
-          {#if ready.unchecked.length}
-            <details class="unchecked">
-              <summary>{UNCHECKED_TITLE} ({ready.unchecked.length})</summary>
-              <ul class="findings">{#each ready.unchecked as f (f.id)}{@render finding(f)}{/each}</ul>
-            </details>
+        {:else if info.pass}
+          <p class="note">This is an earlier pass. <a href={`/projects/${info.id}/report`}>Before the next pass is said for the newest one.</a></p>
+        {:else if nextFailed}
+          <p class="note">Before the next pass did not load: {nextFailed}</p>
+        {:else if !plan}
+          <p class="note" role="status">Reading the full pass and its photographs. A large set takes a few minutes.</p>
+        {:else}
+          {#if plan.change}<p>{plan.change}</p>{/if}
+          {#if plan.added}<p class="why warn">{plan.added}</p>{/if}
+          {#if plan.headline}<p>{plan.headline}</p>{/if}
+          {#if plan.things.length}
+            <ol class="tasks">
+              {#each shownThings(plan, all) as thing (thing.id)}
+                <li>
+                  <span class="number">{thing.number}</span>
+                  <b>{thing.do}</b>
+                  <span>{thing.why}</span>
+                  <span class="faint">{thing.where}{thing.state === 'open' ? ' Still to do since the pass before.' : ''}</span>
+                </li>
+              {/each}
+            </ol>
           {/if}
-          {#if ready.possible.length}
-            <h4>{POSSIBLE_TITLE}</h4>
-            <ul class="findings">{#each ready.possible as f (f.id)}{@render finding(f)}{/each}</ul>
+          {#if plan.things.length > plan.top}
+            <button class="btn small more" onclick={() => (all = !all)}>{all ? 'Show fewer' : `Show all (${plan.things.length})`}</button>
           {/if}
-        {:else if !open.length && !ready?.rerun && (ready || noPass)}
-          <p class="note">{ready ? 'No findings from the full pass.' : gaps ? 'No open gaps.' : 'The gap list did not load.'}</p>
+          {#if plan.fixed?.length}
+            <ul class="limits" aria-label="Fixed since the pass before">{#each plan.fixed as f (f.id)}<li>Fixed, {f.number}: {f.do}</li>{/each}</ul>
+          {/if}
+          {#if plan.note}<p class="note">{plan.note}</p>{/if}
+          <p class="note">{plan.cannot_tell.join(' ')}</p>
+          {#if plan.things.length}<p class="note"><a href={`/projects/${info.id}?plan=1`}>Open the plan on the model</a></p>{/if}
+        {/if}
+        {#if full || findings}
+          <h3>What the pass found</h3>
+          {#if findingsFailed}
+            <p class="note">The findings of the full pass did not load: {findingsFailed}</p>
+          {:else if findings?.state === 'computing'}
+            <p class="note" role="status">Reading the full pass and its photographs for findings. A large set takes a few minutes.</p>
+          {/if}
+          {#if ready?.rerun}<p class="note">{ready.rerun}</p>{/if}
+          {#if ready && (ready.measured.length || ready.unchecked.length || ready.possible.length)}
+            {#if ready.measured.length}
+              <ol class="findings">{#each ready.measured as f (f.id)}{@render finding(f)}{/each}</ol>
+            {:else}
+              <p class="note">Nothing checked on real sets was found.</p>
+            {/if}
+            {#if ready.unchecked.length}
+              <details class="unchecked">
+                <summary>{UNCHECKED_TITLE} ({ready.unchecked.length})</summary>
+                <ul class="findings">{#each ready.unchecked as f (f.id)}{@render finding(f)}{/each}</ul>
+              </details>
+            {/if}
+            {#if ready.possible.length}
+              <h4>{POSSIBLE_TITLE}</h4>
+              <ul class="findings">{#each ready.possible as f (f.id)}{@render finding(f)}{/each}</ul>
+            {/if}
+          {:else if ready && !ready.rerun}
+            <p class="note">No findings from the full pass.</p>
+          {/if}
         {/if}
         {#if ready?.not_computed.length}
           <details class="note">
@@ -242,6 +290,11 @@
     background: var(--kind); color: var(--pin-text); font: 600 var(--fs-xs)/18px var(--mono); text-align: center;
   }
   .gaps b { font-weight: 500; }
+  .tasks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-3); }
+  .tasks li { display: grid; gap: 2px; padding-left: var(--sp-6); position: relative; max-width: 64ch; }
+  .tasks b { font-weight: 500; }
+  .number { position: absolute; left: 0; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--plan-weak); color: var(--plan-ink); font: 600 var(--fs-xs)/18px var(--mono); text-align: center; }
+  .more { justify-self: start; }
   .findings { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-4); }
   .findings > li { display: grid; gap: 2px; max-width: 64ch; overflow-wrap: anywhere; }
   .findings b { font-weight: 500; }
