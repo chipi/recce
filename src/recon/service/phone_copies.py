@@ -40,6 +40,7 @@ from recon.project import Project, placement
 from recon.project.moves import durable_write
 from recon.safe import UnsafeNameError, resolve_within
 from recon.service import measure_api, pass_cameras, renditions
+from recon.service import products as pass_products
 from recon.stages import child, external
 
 log = logging.getLogger("recon.service")
@@ -82,6 +83,12 @@ _STAGES = {
 }
 # The pass's steps whose failure leaves a phone's product out: the first that failed is said.
 _STEPS = {"mesh": ("fused", "textured", "dense"), "points": ("dense",), "splat": ("splat",)}
+_STEP_NAMES = {
+    "fused": "Mesh",
+    "textured": "Textured mesh",
+    "dense": "Dense mesh",
+    "splat": "Splat",
+}
 _PENDING = ("waiting", "waiting for a node", "queued", "running")
 
 
@@ -672,6 +679,19 @@ def _running(project: Project) -> dict | None:
     return next((j for j in project.jobs() if j["state"] in ("queued", "running")), None)
 
 
+def _latest_job(project: Project) -> dict:
+    """`latest_job` for the answer, where the newest full pass asked for is under way or failed."""
+    job = next((j for j in project.jobs() if j["kind"] == "full_pass"), None)
+    if job is None or job["state"] not in ("queued", "running", "failed"):
+        return {}
+    said = {"state": job["state"]}
+    if job["state"] == "failed":
+        said["error"] = str(job["error"] or "")[:300]
+    else:
+        said["progress"] = job["progress"]
+    return {"latest_job": said}
+
+
 def _products(project: Project, rec: Path, sheet: dict, job: dict | None) -> list[dict]:
     pending = {
         s.get("stage")
@@ -683,28 +703,40 @@ def _products(project: Project, rec: Path, sheet: dict, job: dict | None) -> lis
         for f in sheet.get("failed") or []
         if isinstance(f, dict)
     }
+    carried = {
+        kind
+        for state in placement.product_states(sheet)
+        if state["state"] == "carried"
+        for kind in pass_products.PRODUCT_STEPS[state["step"]][3]
+    }
     out = []
     for product in PRODUCTS:
         if found := _listed(sheet, product):
+            # A mesh that stands in for another is that one, under the name a phone asks for.
+            kind = found.get("same_as") or found["kind"]
             source = project.layout.where(found["path"])
             # What "Full quality" loads: the copy the Studio itself draws, where there is one.
             full = found.get("view_path") or found["path"]
             light = _ready(project, rec, product, source)
-            out.append(
-                {
-                    "id": product,
-                    "state": "ready",
-                    "bytes": light.stat().st_size if light else None,
-                    "full_bytes": project.layout.where(full).stat().st_size,
-                    "path": full,
-                }
-            )
+            entry = {
+                "id": product,
+                "kind": kind,
+                "state": "ready",
+                "bytes": light.stat().st_size if light else None,
+                "full_bytes": project.layout.where(full).stat().st_size,
+                "path": full,
+            }
+            if found.get("view_path"):
+                entry["viewing"] = True
+            if kind in carried:
+                entry["carried"] = True
+            out.append(entry)
             continue
         entry = {"id": product, "bytes": None, "full_bytes": None, "path": None}
         if pending & set(_STAGES[product]):
             out.append(entry | {"state": "running"})
         elif step := next((s for s in _STEPS[product] if s in failed), None):
-            out.append(entry | {"state": "failed", "error": failed[step][:300]})
+            out.append(entry | {"state": "failed", "step": step, "error": failed[step][:300]})
     return out
 
 
@@ -714,9 +746,7 @@ def _warnings(project: Project, sheet: dict) -> list[str]:
     for f in sheet.get("failed") or []:
         if isinstance(f, dict):
             step = f.get("step")
-            name = {"fused": "Mesh", "textured": "Textured mesh", "splat": "Splat"}.get(
-                step, "Points"
-            )
+            name = _STEP_NAMES.get(step, "A product")
             said.append(f"{name} failed: {str(f.get('error') or '')[:300]}")
     done = next(
         (j for j in project.jobs() if j["kind"] == "full_pass" and j["state"] == "done"), None
@@ -829,6 +859,7 @@ def add_routes(
                 "name": project.name,
                 "pass": None,
                 "running": job is not None,
+                **_latest_job(project),
                 "products": [],
                 "preview": registration if isinstance(registration, dict) else None,
                 "warnings": [],
@@ -844,6 +875,7 @@ def add_routes(
             "name": project.name,
             "pass": {"reconstruction": rec.name, "made_at": sheet.get("made_at")},
             "running": job is not None,
+            **_latest_job(project),
             "products": _products(project, rec, sheet, job),
             "photographs": photographs,
             # A pass that placed nothing by matching is told from its datasheet.
