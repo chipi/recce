@@ -278,7 +278,8 @@
       <PhotoPanel cam={pickedCam} fullPass={fromPass} {...passStanding(store.pass, camKey(pickedCam))} {thumbs} onclose={() => (picked = null)} />
     {/if}
     <AdvicePanel {store} shared={plan} onshow={() => narrow && (sheet = null)} />
-    <GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />
+    <!-- The plan speaks for the pass: a second numbered list, from the preview, only on asking for one of its gaps. -->
+    {#if !plan.block || selectedGap}<GapList {store} selected={selectedGap} {thumbs} onselect={selectGap} onshow={showGap} onstand={(c: Camera) => pickPhoto(camKey(c))} />{/if}
     {#if !earlier}
       <WorkflowNote {info} />
       <FullPassPanel {store} bind:open={fullOpen} stored={info.detail?.photo_count ?? 0} workflow={info.detail?.workflow ?? null} />

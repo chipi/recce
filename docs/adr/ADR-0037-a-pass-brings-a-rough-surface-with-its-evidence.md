@@ -47,8 +47,9 @@ is a few megabytes.
 
 - The surface stands only where the solve has points. A side of the subject that no photograph
   shows is not on it, and the advice cannot send the person there.
-- A node that is newer than its server sends an output the server refuses. Nodes take their build
-  from the server, so this does not arise in the supported setup.
+- An older server refuses a result with an output it does not know, and with it the whole solve. A
+  node sends the surface only to a server whose health lists `rough_surface`; a pass on an older
+  server has none.
 - The camera solve takes seconds longer: see [RC-TA](RC-TA.md#contractsagent-stage).
 - The limits of a weak part (at most four photographs, or less than 10 degrees between them, less
   for what is farther than usual) and of a place are first guesses, held against a few sets and no

@@ -140,6 +140,11 @@ def _alive(pid: int) -> bool:
     return True
 
 
+# Outputs an older server refuses, with the whole result: each is sent only to a server whose
+# health lists the feature.
+_NEEDS_FEATURE = {"rough_ply": "rough_surface"}
+
+
 def mismatch(protocol: object) -> str | None:
     """Why a server of this protocol cannot be worked with; None when it can."""
     if protocol == SERVER_PROTOCOL:
@@ -265,6 +270,7 @@ class Agent:
         self.name = name or platform.node() or "agent"
         self.poll_s = poll_s
         self.agent_id: str | None = None
+        self.features: frozenset[str] = frozenset()  # what the server's health lists
         self.machine = machine
         # Looks at the machine's tools again (ADR-0023); None: what `machine` said stays.
         self.probe = probe
@@ -583,6 +589,7 @@ class Agent:
         health.raise_for_status()
         if why := mismatch(health.json().get("protocol")):
             raise ServerMismatchError(why)
+        self.features = frozenset(health.json().get("features") or ())
         offered = self.offered()
         r = self.client.post(
             f"{API}/agents/register",
@@ -963,6 +970,7 @@ class Agent:
                 if answer == "unwanted":
                     shutil.rmtree(folder, ignore_errors=True)
                 return
+            files = {n: f for n, f in files.items() if self._server_takes(n)}
             outputs = self._send(files, sized=record["sized"])
             body = {"agent_id": self.agent_id, "outputs": outputs} | record["measured"]
             _retried(lambda: self.client.post(f"{task}/complete", json=body), "complete")\
@@ -979,6 +987,10 @@ class Agent:
                 log.error("the server will not take the result of task %s: %s", task_id, exc)
                 self._report_failure(task_id, TransferError(f"uploading outputs: {exc}"))
         shutil.rmtree(folder, ignore_errors=True)
+
+    def _server_takes(self, output: str) -> bool:
+        needs = _NEEDS_FEATURE.get(output)
+        return needs is None or needs in self.features
 
     def _claim(self, task_id: str) -> str:
         """Ask for the task back: "ours", "busy" (another node is at it, and may yet fail

@@ -811,6 +811,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 "from_scratch",
                 "positions",
                 "cameras_only",
+                "rough_surface",
             ],
             "scheme": scheme,
             "fingerprint": pin,

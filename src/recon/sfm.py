@@ -655,8 +655,9 @@ def _ring_up(views: np.ndarray, centres: np.ndarray | None) -> np.ndarray | None
 
 
 def _average_up(ups: np.ndarray, views: np.ndarray) -> np.ndarray | None:
-    """The photographs' own up on average, where they look around from many sides: each one's
-    tilt and roll cancel out there. From one side the tilt stays in, and there is no answer."""
+    """The photographs' own up on average, where they look around from many sides: each one's roll
+    cancels out there. A look downwards leans it towards where the photographs look, unless they
+    stand all round: that part is taken out. From one side there is no answer."""
     mean = ups.mean(axis=0)
     up = _unit(mean)
     flat = views - np.outer(views @ up, up)
@@ -664,6 +665,14 @@ def _average_up(ups: np.ndarray, views: np.ndarray) -> np.ndarray | None:
     one_way = np.linalg.norm((flat / length[:, None].clip(1e-9)).mean(axis=0))
     if np.linalg.norm(mean) < 0.6 or length.mean() < 0.4 or one_way > 0.6:
         return None
+    for _ in range(20):
+        sink = -(views @ up)
+        ahead = views + np.outer(sink, up)
+        ahead /= np.linalg.norm(ahead, axis=1)[:, None].clip(1e-9)
+        level = np.sqrt(np.clip(1 - sink**2, 0, 1))
+        unrolled = level[:, None] * up + sink[:, None] * ahead
+        held = np.mean(np.sum(ups * unrolled, axis=1))
+        up = _unit((ups - held * sink[:, None] * ahead).mean(axis=0))
     return up
 
 
