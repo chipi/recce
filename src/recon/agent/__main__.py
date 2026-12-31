@@ -94,6 +94,9 @@ def _keep_limits(changes: dict) -> None:
 def run(s: settings_mod.Settings) -> None:
     if not s.server or not s.token:
         sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
+    # Before anything below loads pycolmap: from then on a stop without this ends in its crash
+    # handler, which can hang.
+    stop_hands_back()
     # The machine's defaults, where the owner set nothing; never written to the settings file.
     memory_gb, threads, defaults = fitted(s.max_memory_gb, s.threads)
     if threads:
@@ -146,9 +149,32 @@ def run(s: settings_mod.Settings) -> None:
         defaults=defaults,
         beat_client=lambda: _client(s.server, s.pin, s.token),
     )
-    # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     agent.loop()
+
+
+def hold_stop() -> None:
+    """A stop that arrives from here on waits for `stop_hands_back`. Called before a thread is
+    started, so that every thread holds it and the main thread is the one that takes it."""
+    if hasattr(signal, "pthread_sigmask"):
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+
+
+def stop_hands_back() -> None:
+    """The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
+
+    pycolmap's logging library takes SIGTERM for itself while it is loaded, and its handler can
+    hang there. So a stop is held while pycolmap loads, this handler is set after it, and only then
+    is the stop let through, to this handler."""
+    hold_stop()
+    try:
+        try:
+            import pycolmap  # noqa: F401
+        except ImportError:  # no wheel for every platform (none for ARM Linux)
+            pass
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    finally:
+        if hasattr(signal, "pthread_sigmask"):
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
 
 
 def _another_key(old: str, new: str) -> bool:

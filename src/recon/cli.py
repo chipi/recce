@@ -4,6 +4,7 @@
 import argparse
 import importlib
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -98,9 +99,20 @@ PROCESSES = {
 
 
 def _run_process(name: str, rest: list[str]) -> int:
-    module = importlib.import_module(PROCESSES[name][0])
-    sys.argv = [f"recon {name}", *rest]
-    result = module.main() if "argv" not in module.main.__code__.co_varnames else module.main(rest)
+    held = name == "agent" and rest[:1] == ["run"] and hasattr(signal, "pthread_sigmask")
+    if held:
+        # A node's stop is held until it has set its handler (`stop_hands_back`), from before the
+        # import below starts the first threads: a stop taken while pycolmap loads ends in its
+        # crash handler, which can hang.
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    try:
+        module = importlib.import_module(PROCESSES[name][0])
+        sys.argv = [f"recon {name}", *rest]
+        takes = "argv" in module.main.__code__.co_varnames
+        result = module.main(rest) if takes else module.main()
+    finally:
+        if held:  # a node that ended before it set its handler
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
     return int(result or 0)
 
 
