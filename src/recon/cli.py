@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from recon import __version__, capture_set, components
+from recon import __version__, capture_set, components, supervised
 from recon.coach import cli as coach_cli
 from recon.ruler import cli as ruler_cli
 
@@ -98,9 +98,19 @@ PROCESSES = {
 
 
 def _run_process(name: str, rest: list[str]) -> int:
-    module = importlib.import_module(PROCESSES[name][0])
-    sys.argv = [f"recon {name}", *rest]
-    result = module.main() if "argv" not in module.main.__code__.co_varnames else module.main(rest)
+    held = name == "agent" and rest[:1] == ["run"]
+    if held:
+        # A node's stop is held until it has set its handler (`stop_hands_back`), from before the
+        # import below starts the first threads.
+        supervised.hold_stop()
+    try:
+        module = importlib.import_module(PROCESSES[name][0])
+        sys.argv = [f"recon {name}", *rest]
+        takes = "argv" in module.main.__code__.co_varnames
+        result = module.main(rest) if takes else module.main()
+    finally:
+        if held:  # a node that ended before it set its handler
+            supervised.release_stop()
     return int(result or 0)
 
 

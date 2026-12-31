@@ -107,12 +107,14 @@ from recon.service import (
     phone_address,
     phone_copies,
     phone_passes,
+    photo_views,
     programs_api,
     renditions,
     retry,
     servers,
     servers_api,
     setup_api,
+    sheet_look,
     stopping,
     storage_api,
     stray,
@@ -5062,6 +5064,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner, named_pass)
     check_points.add_routes(protected, project_of, runtime, owner, named_pass)
+    sheet_look.add_routes(protected, project_of, named_pass, owner)
+    photo_views.add_routes(protected, project_of, named_pass)
     passes_of_phones = phone_passes.Studio(
         home=catalogs.home,
         project_of=project_of,

@@ -8,7 +8,7 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from ..supervised import watch_parent
+from ..supervised import hold_stop, watch_parent
 from . import link
 
 # How long the server goes on for a node whose Studio died, so that the node can hand its task
@@ -26,6 +26,10 @@ def main(argv: list[str]) -> int:
     before = None
     if role == "server":
         before = partial(link.wait_free, local / "node.lock", _HAND_BACK_S)
+    else:
+        # Held until the node has set its handler (`stop_hands_back`), from before any other
+        # thread exists: a stop taken while pycolmap loads ends in its crash handler.
+        hold_stop()
     watch_parent(fd=pipe, before=before)
     with link.hold(local / f"{role}.lock"):
         if role == "server":

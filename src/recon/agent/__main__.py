@@ -13,7 +13,6 @@ import argparse
 import logging
 import os
 import platform
-import signal
 import socket
 import subprocess
 import sys
@@ -21,6 +20,7 @@ from pathlib import Path
 
 import httpx
 
+from .. import supervised
 from ..tlspin import normal_pin, same_server, server_client
 from . import settings as settings_mod
 from .capabilities import fitted, probe, total_memory_gb
@@ -94,6 +94,9 @@ def _keep_limits(changes: dict) -> None:
 def run(s: settings_mod.Settings) -> None:
     if not s.server or not s.token:
         sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
+    # Until the loop below starts, a stop ends this process at once: it holds no task yet, and a
+    # stop raised in the middle of loading a library can be swallowed there.
+    supervised.hold_stop()
     # The machine's defaults, where the owner set nothing; never written to the settings file.
     memory_gb, threads, defaults = fitted(s.max_memory_gb, s.threads)
     if threads:
@@ -146,9 +149,25 @@ def run(s: settings_mod.Settings) -> None:
         defaults=defaults,
         beat_client=lambda: _client(s.server, s.pin, s.token),
     )
-    # The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    stop_hands_back()
     agent.loop()
+
+
+def stop_hands_back() -> None:
+    """The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
+
+    pycolmap's logging library takes SIGTERM for itself while it is loaded, and its handler can
+    hang. So a stop is held while pycolmap loads (`supervised.hold_stop`), this handler is set
+    after it, and from then on a stop comes here, whichever thread the system gives it to."""
+    supervised.hold_stop()
+    try:
+        try:
+            import pycolmap  # noqa: F401
+        except ImportError:  # no wheel for every platform (none for ARM Linux)
+            pass
+        supervised.stop_wakes_main(lambda: sys.exit(0))
+    finally:
+        supervised.release_stop()
 
 
 def _another_key(old: str, new: str) -> bool:

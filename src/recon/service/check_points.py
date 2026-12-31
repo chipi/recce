@@ -63,7 +63,7 @@ _UNIT_UNKNOWN = (
     " the fit sized the model for this check only."
 )
 # Kept with a result for the words made of it, and not served.
-_PRIVATE = ("model_unit_in_points", "size_floor_percent")
+_PRIVATE = ("model_unit_in_points", "size_floor_percent", "sightings")
 
 _cache: OrderedDict[tuple, dict] = OrderedDict()
 _cache_lock = threading.Lock()
@@ -191,6 +191,33 @@ def _unjudged(why: str, points: int) -> dict:
         "size_floor_percent": None,
         "misfit": None,
         "near_line": False,
+        "sightings": {},
+    }
+
+
+def _rounded(values: np.ndarray | None, places: int) -> list[float] | None:
+    return None if values is None else [round(float(v), places) for v in values]
+
+
+def _sighting(view, runs: Runs, point: np.ndarray | None, back: np.ndarray | None) -> dict:
+    """One photograph that sees a point: where the person gave it, and where the model and the
+    survey put it, in pixels of the photograph at its full size."""
+    in_front, model = (None, None) if point is None else view.projected(point)
+    width, height = view.size
+    inside = model is not None and bool(0 <= model[0] <= width and 0 <= model[1] <= height)
+    off = None if model is None else float(np.linalg.norm(model - view.pixel))
+    return {
+        "run_id": view.camera.run_id,
+        "photo_id": view.camera.photo_id,
+        "name": names.name_of(view.camera.key, runs),
+        "width": width,
+        "height": height,
+        "given": _rounded(view.pixel, 2),
+        "model": _rounded(model, 2),
+        "survey": _rounded(None if back is None else view.projected(back)[1], 2),
+        "offset_px": None if off is None else round(off, 2),
+        "in_front": in_front,
+        "inside": inside,
     }
 
 
@@ -225,7 +252,20 @@ def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
     cameras, _why = cameras_of(rec, runs)  # its reasons are the accuracy tool's words
     if not cameras:
         return _unjudged("the pass kept no cameras", len(surveyed))
-    said, fit, _, _ = control_points.judged(surveyed, seen, rec.sheet, cameras, runs)
+    said, fit, _, views, positions = control_points.judged(surveyed, seen, rec.sheet, cameras, runs)
+    labels = list(positions)
+    mine = np.array([positions[n] for n in labels]).reshape(-1, 3)
+    theirs = np.array([surveyed[n] for n in labels]).reshape(-1, 3)
+    # Where the fit that left a point out has the survey's position, in the model.
+    fits = control_points.left_out_fits(labels, mine, theirs) if fit else {}
+    survey_at = {label: f.back(surveyed[label]) for label, f in fits.items()}
+    sightings = {
+        label: [
+            _sighting(v, runs, positions.get(label), survey_at.get(label))
+            for v in sorted(views.get(label, []), key=lambda v: v.camera.key)
+        ]
+        for label in surveyed
+    }
     left = (said.get("leave_one_out") or {}).get("per_point") or {}
     rows = []
     for label, found in said["per_point"].items():
@@ -239,6 +279,8 @@ def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
                 "error": left.get(label),
                 "why": why,
                 "usable": "not_measured" not in found,
+                "at": _rounded(positions.get(label), 6),
+                "survey_at": _rounded(survey_at.get(label), 6),
                 "pixels": found.get("triangulation_reprojection_px"),
             }
         )
@@ -278,6 +320,7 @@ def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
         "unknown_labels": sorted({label for _, label, _ in seen} - set(surveyed))[:MOST_LISTED],
         # Units of the points for one unit of the model, by the fit.
         "model_unit_in_points": fit.scale if fit else None,
+        "sightings": sightings,
         "size_floor_percent": floor,
         "misfit": said.get("misfit"),
         "near_line": near_line,
@@ -434,6 +477,31 @@ class GivenBody(BaseModel):
     unit: Literal["m", "mm", "ft", "unknown"]
 
 
+def _add_photographs_route(
+    router: APIRouter,
+    project_of: Callable[[str], Project],
+    named_pass: Callable[[Request, Project, str | None], Path | None],
+) -> None:
+    @router.get("/projects/{project_id}/check-points/photographs")
+    def check_points_photographs(
+        request: Request, project_id: str, point: str, reconstruction: str | None = None
+    ) -> dict:
+        project = project_of(project_id)
+        folder = named_pass(request, project, reconstruction)
+        if folder is not None:
+            project.layout.require("results")
+        folder = folder or project.latest_reconstruction("full", status="done")
+        result = judged(project, folder)
+        if result is None or all(row["label"] != point for row in result["points"]):
+            why = result["why"] if result and not result["points"] else "no such check point"
+            raise HTTPException(404, why)
+        return {
+            "label": point,
+            "reconstruction": folder.name,
+            "photographs": result["sightings"][point],
+        }
+
+
 def add_routes(
     router: APIRouter,
     project_of: Callable[[str], Project],
@@ -480,3 +548,5 @@ def add_routes(
         if not remove(project_of(project_id)):
             raise HTTPException(404, "no check points were given")
         return {"deleted": True}
+
+    _add_photographs_route(router, project_of, named_pass)
