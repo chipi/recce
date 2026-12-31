@@ -28,7 +28,7 @@ from ..stages import child as stage_child
 from ..tlspin import ServerIsTlsError
 from . import housekeeping
 from .capabilities import Machine
-from .conditions import Conditions
+from .conditions import ON_BATTERY, Conditions
 
 log = logging.getLogger("recon.agent")
 API = "/server/v1"
@@ -260,6 +260,9 @@ class Agent:
         beat_client: Callable[[], httpx.Client] | None = None,
         conditions: Conditions | None = None,
         defaults: list[str] | None = None,
+        resume_max_gb: float | None = None,
+        matching_max_gb: float | None = None,
+        keep_free_gb: float | None = None,
     ) -> None:
         """`in_process` runs stages without their child process and its limits: for tests and
         debugging."""
@@ -274,6 +277,10 @@ class Agent:
         self.cache = Path(cache_dir or default_cache_dir()) / "blobs"
         self.cache.mkdir(parents=True, exist_ok=True)
         self.cache_max_bytes = int(cache_max_gb * 1e9)
+        # None: housekeeping's own figure, and ROOM_MARGIN.
+        self.resume_max = None if resume_max_gb is None else int(resume_max_gb * 1e9)
+        self.matching_max = None if matching_max_gb is None else int(matching_max_gb * 1e9)
+        self.keep_free = None if keep_free_gb is None else int(keep_free_gb * 1e9)
         self.name = name or platform.node() or "agent"
         self.poll_s = poll_s
         self.agent_id: str | None = None
@@ -311,6 +318,10 @@ class Agent:
         self._features_at = float("-inf")
         self._executing = False
         self._handing_back = threading.Event()
+        # Of the running task: the power source as last looked at, and whether the server has said
+        # that no other node can do it on anything but this battery (ADR-0045).
+        self._on_battery: bool | None = None
+        self._only_here = False
 
     def _keep_for_report(self, folder: Path) -> bool:
         """Whether the folder says which task it was for; only that much of it is then kept,
@@ -452,7 +463,8 @@ class Agent:
 
     def _prune_work(self, room: int | None = None, but: Iterable[str] = ()) -> None:
         try:
-            housekeeping.prune_work(self.cache.parent, room, but)
+            steps = self.resume_max if room is None else room
+            housekeeping.prune_work(self.cache.parent, steps, but, self.matching_max)
         except (OSError, housekeeping.OutsideError) as exc:
             log.warning("the steps kept for a retry could not be cleaned: %s", exc)
 
@@ -491,7 +503,9 @@ class Agent:
             task["task_id"],
             bool(task.get("from_scratch")),
             sfm_matching.pictures_hash(task["inputs"]),
-            max_bytes=housekeeping.MATCHING_MAX_BYTES,
+            max_bytes=housekeeping.MATCHING_MAX_BYTES
+            if self.matching_max is None
+            else self.matching_max,
         )
         try:
             housekeeping.owned(self.cache.parent, self.cache.parent / housekeeping.RESUME_DIR)
@@ -501,7 +515,9 @@ class Agent:
 
     def _keep_matching(self, folder: Path) -> None:
         try:
-            size = housekeeping.keep_matching(self.cache.parent, folder)
+            size = housekeeping.keep_matching(
+                self.cache.parent, folder, self.matching_max, self.resume_max
+            )
         except (OSError, housekeeping.OutsideError) as exc:
             log.warning("the matching could not be kept: %s", exc)
             return
@@ -510,7 +526,9 @@ class Agent:
 
     def _keep_work(self, folder: Path) -> None:
         try:
-            size = housekeeping.keep_work(self.cache.parent, folder)
+            size = housekeeping.keep_work(
+                self.cache.parent, folder, self.resume_max, self.matching_max
+            )
         except (OSError, ValueError, KeyError, TypeError, housekeeping.OutsideError) as exc:
             log.warning("the finished steps could not be kept: %s", exc)
             return
@@ -560,14 +578,16 @@ class Agent:
             sizes.get(name) or 0 for name, sha in wanted.items() if not (self.cache / sha).is_file()
         )
         # The results are taken to be about as large as the inputs.
-        need = fetch + sum(n or 0 for n in sizes.values()) + ROOM_MARGIN
+        margin = ROOM_MARGIN if self.keep_free is None else self.keep_free
+        need = fetch + sum(n or 0 for n in sizes.values()) + margin
         if free_bytes(self.cache) < need:
             self._prune_diagnosis(room=0)
             self._prune_work(room=0, but=self._spared(wanted, resumes))
             self._evict(set(wanted.values()), keep_bytes=0)
         if (free := free_bytes(self.cache)) < need:
             raise NotThisNodeError(
-                f"no room on its disk: {free / 1e9:.1f} GB free, the task needs {need / 1e9:.1f} GB"
+                f"no room on its disk: {free / 1e9:.1f} GB free, the task needs"
+                f" {(need - margin) / 1e9:.1f} GB and {margin / 1e9:g} GB stay free"
             )
 
     def offered(self) -> list[str]:
@@ -740,7 +760,9 @@ class Agent:
         resting = self.conditions.resting()
         if resting != self._resting:
             self._resting = resting
-            if resting:
+            if resting and self.conditions.if_alone:
+                log.info("on battery: taking only work no other node can do")
+            elif resting:
                 log.info("resting, taking no new work: %s", resting)
             else:
                 log.info("taking work")
@@ -759,8 +781,11 @@ class Agent:
         resting = self._why_resting()
         if resting and not self._can_say_resting():
             return None
+        alone = resting == ON_BATTERY and self.conditions.if_alone
         said = self._to_say()
         body = {"agent_id": self.agent_id} | said | ({"resting": resting} if resting else {})
+        if alone:
+            body["battery_if_alone"] = True
         r = self.client.post(f"{API}/tasks/lease", json=body)
         r.raise_for_status()
         self._was_said(said)
@@ -770,7 +795,8 @@ class Agent:
         if "commands" in task:  # no task with them: the outcome goes with the next ask
             self._obey(task["commands"], idle=True)
             return None
-        if resting:  # a server replaced by an older one since it said it knows resting
+        # Else a server replaced by an older one since it said it knows resting.
+        if resting and not (alone and task.get("on_battery")):
             self._hand_back(task["task_id"])
             return None
         return task
@@ -784,6 +810,7 @@ class Agent:
         self._peak = 0
         self._steps, self._stage = [], task["stage"]
         self._kept_note = ""
+        self._on_battery, self._only_here = None, bool(task.get("on_battery"))
         self._running = True
         beating = self._start_beating(task["task_id"], task["lease_s"], stop, lost)
         try:
@@ -1104,14 +1131,16 @@ class Agent:
         return threads
 
     def _mind(self, stop: threading.Event, lost: threading.Event) -> None:
-        """While a task runs: hold the machine awake on mains power, and give the task back when
-        the battery runs low."""
+        """While a task runs: hold the machine awake on mains power, or for a task this computer
+        alone can do, and give the task back when the battery runs low."""
         release = None
         held = False
         try:
             while True:
                 try:
-                    if self.conditions.on_mains():
+                    on_mains = self.conditions.on_mains()
+                    self._on_battery = not on_mains
+                    if on_mains or self._only_here:
                         if not held:
                             release, held = self.conditions.keep_awake(), True
                     else:
@@ -1185,14 +1214,18 @@ class Agent:
     ) -> int:
         """One heartbeat; the status it was answered with."""
         said = self._to_say(look=False)
+        power = {} if self._on_battery is None else {"on_battery": self._on_battery}
         r = client.post(
             f"{API}/tasks/{task_id}/heartbeat",
-            json={"agent_id": self.agent_id} | said,
+            json={"agent_id": self.agent_id} | said | power,
             timeout=lease_s * BEAT_TIMEOUT_SHARE,
         )
         if r.status_code == 200:
             self._was_said(said)
-            if asked := r.json().get("commands"):
+            answer = r.json()
+            if answer.get("on_battery"):
+                self._only_here = True
+            if asked := answer.get("commands"):
                 commands.put(asked)
         return r.status_code
 

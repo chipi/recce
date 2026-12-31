@@ -632,7 +632,8 @@ def test_superseded_rows_collapse_and_keep_their_tasks(live, tmp_path):
         for n in range(50):
             coord._db.execute(
                 "INSERT INTO agents SELECT ?, name, backends, memory_gb, stages, registered_at+?,"
-                " last_seen, token_sha256, machine, versions, holds, resting FROM agents"
+                " last_seen, token_sha256, machine, versions, holds, resting, last_resort"
+                " FROM agents"
                 " WHERE agent_id=?",
                 (f"agt-{n}", n + 1, first),
             )
