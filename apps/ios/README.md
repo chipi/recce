@@ -20,7 +20,7 @@ The screens follow the RC-M8 mock-up (`mockups/RC-M8-capture/`), agreed by the o
 | Capture | Pro-camera style: a data strip (tracking, distance, ISO, shutter, white balance), a focus box (green at a usable distance with tracking, yellow too near or far, red when lost) with the distance, the way to the next frame and the last frame's tally under it, a level, the coverage veil, an edge arrow toward the unseen part of the room, one bar (the share done and the counts; for the first seconds the shades with their words), Video and Photo, the running time inside the stop button, a red border while recording, End (it waits for the queue), and "i" for what each element means. The rate and End controls grow with the text size and move under the shutter when they no longer fit beside it; the top bar and the counts stay compact |
 | Capture the gaps | The same view guiding to one gap at a time: a disc at the gap in the room, an edge chevron off screen, closed when the Studio drops it |
 | End of run | This run: what reached the Studio, how it placed the photographs, why it held the rest. The project so far: its advice and the open gaps, on a floor map with the chosen gap's card, its photograph outlined and "Show me" |
-| Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate, and Send photographs over mobile data (off) |
+| Settings | Image format (HEIC or JPEG), quality (HEIC at 90 by default), the Record rate, Send photographs over mobile data (off), and at the bottom the app's version |
 | Results | A project's finished full pass, from its screen: the Studio's page for a phone, full screen |
 
 **Over Wi-Fi only** (`Sources/MobileData.swift`). Every upload of a photograph or a video, in front and behind
@@ -308,6 +308,23 @@ xcodebuild -project Recce.xcodeproj -scheme Recce \
   -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
+**The version.** Settings ends with `Recce <version> (<build>)`, from `MARKETING_VERSION` and
+`CURRENT_PROJECT_VERSION`. A build that names its source shows it after that, such as
+`Recce 0.2 (2) · v0.2.0`. The source is the build setting `RECCE_SOURCE`, empty in the project, so a build from
+Xcode shows none. To build from a tag, check the tag out and give the command what Git calls the checkout:
+
+```sh
+git checkout <tag>
+cd apps/ios
+xcodebuild -project Recce.xcodeproj -scheme Recce \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO \
+  RECCE_SOURCE="$(git describe --tags --always --dirty)" build
+```
+
+A commit after the tag reads as `v0.2.0-3-gdf30455`, and uncommitted changes add `-dirty`. A build for a phone
+takes the same `RECCE_SOURCE=` argument beside its signing settings. The tags up to `v0.2.0` have neither the
+setting nor the line.
+
 Unit tests (the pose, intrinsics and record conversion against `simulate_phone.py --as-arkit` values, the
 depth and confidence PNG encoders, the HEIC and JPEG encoders, the request shapes):
 
@@ -339,6 +356,22 @@ makes a test draw the gap markers off screen into that folder.
 
 The simulator has no camera and no ARKit world tracking: the app builds and its screens run there, but the
 capture screen shows "ARKit world tracking is not available".
+
+## Releasing
+
+A release has one version, `X.Y.Z`, and these places state it:
+
+| Place | States |
+|---|---|
+| `pyproject.toml`, and `recon`'s entry in `uv.lock` (`uv lock`) | `X.Y.Z` |
+| `apps/studio/package.json`, `apps/desktop/package.json` | `X.Y.Z` |
+| `MARKETING_VERSION`, in every configuration of `Recce.xcodeproj` | `X.Y` |
+| `tests/test_smoke.py` | `X.Y.Z` |
+
+`Config/Info.plist` states none: it takes `$(MARKETING_VERSION)` and `$(CURRENT_PROJECT_VERSION)`, the build
+number. `tests/test_versions.py`, which CI runs, holds these together and refuses a release fixture
+(`tests/fixtures/releases/`) newer than the version. The tag is `vX.Y.Z`, and the iPhone app is built from it
+with `RECCE_SOURCE` (above).
 
 ## Run on a device
 
