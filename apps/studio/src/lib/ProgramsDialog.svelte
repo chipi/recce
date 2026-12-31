@@ -24,7 +24,10 @@
   function take(got: { programs: Program[] }) {
     if (over) return;
     listed = got.programs;
-    if (asked && standing(needed, listed).done) {
+    const now = standing(needed, listed);
+    // One already under way, started elsewhere, is waited for too.
+    asked ||= now.running;
+    if (asked && now.done) {
       over = true;
       dropAsk();
       void again();
@@ -56,7 +59,7 @@
   async function close() {
     over = true;
     dropAsk();
-    for (const p of at.programs.filter((x) => x.download && asked)) await api.cancelDownload(p.name).catch(() => {});
+    for (const p of at.programs.filter((x) => x.download)) await api.cancelDownload(p.name).catch(() => {});
   }
   function leave() {
     // A press beside the dialog must not throw away a download under way.
