@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { LICENCES } from '#lib/licences.ts';
-  // Settings: how the Studio looks and moves, which engine and Recce server it talks to, and what
-  // ships inside it, kept in this browser; the catalogs and rented render nodes the Studio keeps.
+  // Settings: how the Studio looks and moves and which engine and Recce server it talks to, kept in
+  // this browser; the catalogs and rented render nodes the Studio keeps.
   import { onMount } from 'svelte';
   import { api } from '#lib/api.ts';
   import { auth, setToken } from '#lib/auth.svelte.ts';
@@ -91,11 +90,9 @@
 
     <RentedNodes />
 
-    <Panel title="Bundled with the Studio">
-      <ul class="lic">
-        {#each LICENCES as l (l.from)}<li><span>{l.name}</span><a href={l.href}>{l.licence}</a></li>{/each}
-      </ul>
-      <p class="note">The Studio itself is MIT, as the rest of Recce.</p>
+    <Panel title="About and licences">
+      <p class="note">The version of Recce, and every part it carries with its licence.</p>
+      <p class="pages"><a href="/about">About Recce Studio</a><a href="/about/licences">Licences</a></p>
     </Panel>
   </div>
 </Page>
@@ -112,7 +109,6 @@
   .grow { flex: 1; min-width: 0; }
   .forget { justify-self: start; }
   .ok { color: var(--truth-ink); }
-  .lic { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--sp-2); }
-  .lic li { display: flex; justify-content: space-between; gap: var(--sp-3); }
+  .pages { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin: 0; }
   @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

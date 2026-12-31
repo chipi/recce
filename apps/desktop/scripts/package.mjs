@@ -2,7 +2,7 @@
 // On an Apple silicon Mac, "Recce Studio.app" (ad hoc signed) and a .dmg; on x86-64 Linux, a .deb
 // and a .tar.gz.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { MIN_MACOS, packed as isPacked, pythonVersion, tooNew, versionProblem } from './checks.mjs';
@@ -68,6 +68,11 @@ run(python, [...pip, '--require-hashes', '-r', path.join(built, said.REQUIREMENT
 const recon = readdirSync(built).find((f) => f.startsWith('recon-') && f.endsWith('.whl'));
 run(python, [...pip, path.join(built, recon)]);
 
+// Which commit this is, as a node's and a server's build say it: About shows it and a pass records it.
+const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+const build = git('rev-parse', '--short=12', 'HEAD') + (git('status', '--porcelain', '--untracked-files=no') ? '-dirty' : '');
+writeFileSync(path.join(engine, 'recce-build.json'), JSON.stringify({ build }));
+
 // Launchers and pip's records of where a wheel came from name this machine's folders.
 for (const file of readdirSync(path.join(engine, 'bin'))) {
   if (!file.startsWith('python')) rmSync(path.join(engine, 'bin', file));
@@ -83,8 +88,8 @@ if (compiled.error) fail(compiled.error.message);
 
 // What travels with the app to say what is in it and on what terms.
 const licences = path.join(stage, 'licenses');
-run(python, ['-I', '-B', path.join(repo, 'scripts', 'bundle_licences.py'), licences,
-  '--studio', ui, '--electron', about.devDependencies.electron]);
+run(python, ['-I', '-B', '-m', 'recon.licences', licences,
+  '--studio', ui, '--electron', about.devDependencies.electron, '--version', about.version]);
 
 const mac = process.platform === 'darwin';
 const { packager } = await import('@electron/packager');
@@ -126,7 +131,9 @@ put(engine, 'engine');
 put(ui, 'studio-ui');
 put(licences, 'licenses');
 put(path.join(desktop, 'python', 'supervised.py'), path.join('launcher', 'supervised.py'));
-put(path.join(repo, 'LICENSE'), 'LICENSE');
+// The package is passed on under the GPL (ADR-0047); Recce's own source stays MIT.
+put(path.join(desktop, 'assets', 'GPL-3.0.txt'), 'COPYING');
+put(path.join(repo, 'LICENSE'), 'LICENSE-MIT-recce-source.txt');
 for (const file of ['LICENSE', 'LICENSES.chromium.html']) put(path.join(packed, file), path.join('electron-licenses', file));
 
 // What a stock Electron lets another program do with the app's own permissions is switched off, and

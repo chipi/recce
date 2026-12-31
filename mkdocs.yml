@@ -143,6 +143,7 @@ nav:
       - ADR-0044 Two programs are fetched from their makers: adr/ADR-0044-two-programs-are-fetched-from-their-makers.md
       - ADR-0045 The only computer works on battery: adr/ADR-0045-the-only-computer-works-on-battery.md
       - ADR-0046 Native programs, the point distance and the program's name: adr/ADR-0046-native-programs-are-run-as-they-are-and-named.md
+      - ADR-0047 The app is passed on under the GPL: adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
@@ -191,6 +192,9 @@ nav:
       - Tools overview: reference/tools-overview.md
       - Product feature analysis: reference/product-feature-analysis.md
       - Public datasets: reference/public-datasets.md
+      - Licence inventory: reference/licence-inventory.md
+  - Release notes:
+      - "0.2": releases/0.2.md
   - Licensing: LICENSING.md
   - Working notes:
       - wip/index.md
@@ -218,6 +222,5 @@ nav:
       - "Plan: the easy start of 0.2": wip/easy-start-plan-2026-12-30.md
       - "Review: pipeline and nodes (2026-12-28)": wip/review-pipeline-and-nodes-2026-12-28.md
       - "Plan: version 3, rough": wip/v3-plan-2026-12-26.md
-      - "Release notes, 0.2 (draft)": wip/release-notes-0.2.md
       - "The user guide for 0.2: review and plan": wip/guide-plan-0.2.md
       - "README for 0.2 (proposal)": wip/readme-0.2.md

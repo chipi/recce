@@ -18,6 +18,7 @@
   import Sun from 'phosphor-svelte/lib/SunIcon';
   import Moon from 'phosphor-svelte/lib/MoonIcon';
   import Key from 'phosphor-svelte/lib/KeyIcon';
+  import Info from 'phosphor-svelte/lib/InfoIcon';
   import DeviceMobile from 'phosphor-svelte/lib/DeviceMobileIcon';
   import Folders from 'phosphor-svelte/lib/FoldersIcon';
   import Gear from 'phosphor-svelte/lib/GearIcon';
@@ -66,7 +67,9 @@
     { id: 'settings', label: 'Open settings', run: () => goto('/settings') },
     { id: 'theme', label: 'Switch to the other theme', hint: 'light, dark', run: () => setTheme(prefs.theme === 'dark' ? 'light' : 'dark') },
     { id: 'token', label: 'Sign in', run: () => openToken() },
-    { id: 'setup', label: 'Run the setup again', run: () => void runSetupAgain() }
+    { id: 'setup', label: 'Run the setup again', run: () => void runSetupAgain() },
+    { id: 'about', label: 'About Recce Studio', hint: 'version, help', run: () => goto('/about') },
+    { id: 'licences', label: 'Licences', run: () => goto('/about/licences') }
   ];
   const commands = $derived([...frame.commands, ...globalCommands]);
   const shown = $derived(
@@ -233,6 +236,7 @@
         <a class="iconbtn pair" href="/pairing" aria-label="Pair a phone" title="Pair a phone"><Icon of={DeviceMobile} /></a>
       {/if}
       <Notifications />
+      <a class="iconbtn" href="/about" aria-label="About and help" title="About and help" aria-current={path === '/about' ? 'page' : undefined}><Icon of={Info} on={path.startsWith('/about')} /></a>
       <button
         class="iconbtn"
         onclick={() => setTheme(prefs.theme === 'dark' ? 'light' : 'dark')}

@@ -202,6 +202,8 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `POST /projects/{id}/holdings/delete` | `{"shares"?: bool, "dry_run"?: bool}` | Deletes the project's jobs, and with `shares` its share links, on every linked server: `{"jobs", "shares", "freed_bytes", "cancelled"}` |
 | `GET /servers/{id}/usage?from=&to=&by=` | | The server's [usage](#usage-and-the-queue) passed through: everyone's for the owner's link, the member's own for a member's |
 | `GET`, `PATCH /servers/{id}/me` | `{"allows_owner_access"}` | The same; a member's link only |
+| `GET /about` | | `{"version", "build", "packaged", "python", "system", "release", "machine", "licence": {"package", "source"}, "api", "min_app_api", "this_computer": {"state", "reason"}, "programs": [{"name", "title", "version"}]}`: what a bug report needs, with no host name, address, folder or person; `build` is null for a checkout, `licence.package` null for a run from source, `programs` the downloaded ones that are installed; the Studio's own token only |
+| `GET /licences` | | `{"from": "package" or "environment", "package", "source", "families": [{"name", "licences", "asks", "parts"}], "components": [{"name", "version", "kind", "licence", "family", "permissive", "in"}]}`: [every part the Studio carries](../reference/licence-inventory.md), the packaged app's from the file its build wrote, a run from source's read from its environment once, with `package` null; the Studio's own token only |
 | `GET /this-computer` | | [This computer's state](#contractslocal-compute), without asking any server; the Studio's own token only |
 | `GET /programs` | | [The programs](#contractsprograms) as this computer has them; the Studio's own token, from this computer, with `--local-compute` (`409` without it, `403` from another computer) |
 | `POST /programs/{name}/download`, `DELETE /programs/{name}/download` | | Start the download, one at a time for each program, or stop it; the same list; the same refusals; `409` with the line when this computer cannot use the program |
@@ -569,6 +571,7 @@ where they start with `/projects` or a name under it.
 | Workflows | | Read, read one, export | Create, save, import, delete |
 | Catalogs and storage | | `GET /catalogs`, `GET /storage` | Create, open, rename, remove, move a catalog; move or confirm a location; the delete preview; every `/moves` route; back up a catalog and import a backup; clear or finish staging |
 | Server, nodes, notifications, markers | | `GET /server`, `/nodes`, `/notifications`, `/markers/sheet.pdf` | Every `/servers` route; link or forget the default server; node pair code, pause, resume, unpair; mark notifications read; `POST /this-computer/{retry,enable}` |
+| About and licences | | | `GET /about`, `GET /licences` |
 | Agents | | | `GET`, `POST /agent-logins`, `DELETE /agent-logins/{id}`; every `/agent-view` route (and an agent login, below) |
 
 #### Agent logins
@@ -2902,6 +2905,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
 | [ADR-0045](ADR-0045-the-only-computer-works-on-battery.md) | The only computer that can do the work does it on battery | Accepted; built, not yet run on a laptop on battery |
 | [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md) | A program in a file runs natively, the point distance is passed, and a result names its program | Accepted; built, 2.4.0 run natively on Linux x86_64 only; amends ADR-0019 |
+| [ADR-0047](ADR-0047-the-app-is-passed-on-under-the-gpl.md) | The desktop app is passed on under GPL-3.0-or-later, and the source stays MIT | Accepted; the build states it, no package published yet |
 
 ### Decisions awaiting an ADR
 
@@ -3235,3 +3239,5 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** A program found in a file runs natively, from the folder `RECCE_TOOLS_DIR` names
   first; `ReconstructMesh` is always given its point distance; results name their program
   (ADR-0046; `mesh/openmvs` 8, `datasheet/full` 28, the output `splat_stats` and its feature).
+- **2026-12-31.** `GET /about` and `GET /licences`, the Studio's own token only; the list of parts and
+  its command are `recon.licences` (no schema, protocol or stage version changes).

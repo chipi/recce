@@ -1,21 +1,12 @@
 """The list of what the desktop app carries: every package and native library, on what terms, and
 which of those are not permissive."""
 
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bundle_licences.py"
-
-
-@pytest.fixture(scope="module")
-def licences():
-    spec = importlib.util.spec_from_file_location("bundle_licences", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from recon import licences
 
 
 def _package(site: Path, name: str, lines: str, files: dict[str, str] | None = None) -> None:
@@ -43,11 +34,11 @@ def _package(site: Path, name: str, lines: str, files: dict[str, str] | None = N
         ("Some terms of our own", None),
     ],
 )
-def test_terms_are_told_apart(licences, said, permissive):
+def test_terms_are_told_apart(said, permissive):
     assert licences.permissive(said) is permissive
 
 
-def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
+def test_every_package_and_library_is_listed_with_its_terms(tmp_path):
     site = tmp_path / "site"
     _package(site, "plain", "License-Expression: MIT", {"plain/a.py": ""})
     _package(site, "certs", "Classifier: License :: OSI Approved :: Mozilla Public License 2.0")
@@ -87,3 +78,23 @@ def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
     for name in ("certs", "silent", "libavcodec", "libheif", "libmystery"):
         assert f"| {name} " in top
     assert "| plain " not in top
+    assert said["package"] == "GPL-3.0-or-later" and "`COPYING`" in top
+    assert names["plain"]["family"] == "permissive"
+    assert names["libheif"]["family"] == "library copyleft"
+    assert names["libgfortran"]["family"] == "copyleft with a runtime exception"
+    assert names["silent"]["family"] == "not determined"
+    assert "| library copyleft | LGPL |" in top and "| network copyleft |" not in top
+
+
+def test_the_kind_of_terms_takes_the_lighter_of_a_choice_and_the_heavier_of_a_sum():
+    assert licences.family("LGPL-2.1 OR CDDL-1.0") == "library copyleft"
+    assert licences.family("FTL OR GPL-2.0") == "permissive"
+    assert licences.family("MIT AND GPL-2.0-or-later") == "program copyleft"
+    assert licences.family("Apache-2.0 with the LLVM exception") == "permissive"
+    assert licences.family("AGPL-3.0") == "network copyleft"
+    assert licences.family("GPL-3.0-or-later WITH GCC-exception-3.1") == (
+        "copyleft with a runtime exception"
+    )
+    assert licences.family("Mozilla Public License 2.0 (MPL 2.0)") == "file copyleft"
+    assert licences.family("OFL-1.1") == "font licence"
+    assert licences.family("") == "not determined"

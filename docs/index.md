@@ -2,8 +2,9 @@
 
 An open-source reconstruction engine that turns photographs into 3D models (camera poses, point clouds, meshes and gaussian splats) and says what it knows and what it does not: scale, frame, coverage and uncertainty.
 
-Version 0.1.0 is version 1: the complete path from photographs to a model with a stated quality,
-on one's own machines. The [user guide](guide/index.md) is the place to start for using it. The
+Version 0.2.0 is the newest release ([release notes](releases/0.2.md)): the complete path
+from photographs to a model with a stated quality, on one's own machines, and what to photograph
+before the next pass. The [user guide](guide/index.md) is the place to start for using it. The
 other sections are the project's own documents: what Recce is, the decisions behind it and the
 working notes.
 

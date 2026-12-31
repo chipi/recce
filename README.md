@@ -32,7 +32,7 @@ Linux (Ubuntu 24.04 or newer). The app makes the models on the same computer. Wh
 needs OpenMVS or Brush, two separate free programs, the app asks and downloads them from their
 makers.
 
-**No app is published yet:** the newest release, 0.1.0, has none. Build it from the source code,
+**No app is published yet:** the newest release, 0.2.0, has none. Build it from the source code,
 with `git`, `make`, [`uv`](https://docs.astral.sh/uv/) and Node.js 22.17 or newer:
 
 ```sh
@@ -77,14 +77,16 @@ The documentation is published at **<https://chipi.github.io/recce/>**.
 | [Tools overview](docs/reference/tools-overview.md) | Libraries, models, formats and products, with licences and platform support |
 | [Public datasets](docs/reference/public-datasets.md) | Datasets for development, with ground truth and licences |
 | [Licensing](docs/LICENSING.md) | MIT, and the rules that keep it honest |
+| [Licence inventory](docs/reference/licence-inventory.md) | What the app carries, each part's licence, and what that means for you |
 
 Working notes and dated plans live in [`docs/wip/`](docs/wip/index.md); they may be superseded.
 
 ## Status
 
-Version 0.1.0 is the newest release: the path from photographs to a model with a stated quality,
-run from the source code. The code on `main` goes further, the desktop app included; it is version
-0.2 in work and not released.
+Version 0.2.0 is the newest release ([release notes](docs/releases/0.2.md)): the path from
+photographs to a model with a stated quality, what to photograph before the next pass, and one
+app that makes the models on its own computer. The app is built from the source code; a signed
+download is not published yet.
 
 ## Development
 
@@ -106,7 +108,9 @@ that did not pass; `make check` does the same on one machine. [AGENTS.md](AGENTS
 
 ## Licence
 
-[MIT](LICENSE). External tools run as separate programs and keep their own licences, as do
+[MIT](LICENSE) for the source code. The packaged desktop app is passed on under GPL-3.0-or-later,
+because of one part it carries: free to use for anything, and passed on only with its source
+([inventory](docs/reference/licence-inventory.md)). External tools run as separate programs and keep their own licences, as do
 optional plug-ins, model weights and datasets; see [Licensing](docs/LICENSING.md). No dataset or
 capture is in this repository. The screenshots show reconstructions of the
 [ETH3D](https://www.eth3d.net/) courtyard set (Schöps et al., CVPR 2017), which is licensed

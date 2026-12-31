@@ -20,8 +20,20 @@ export function trayItems({ phones, open, quit }) {
   return [{ label: 'Open Recce Studio', click: open }, { type: 'separator' }, ...phones, { type: 'separator' }, { label: 'Quit', click: quit }];
 }
 
+export const GUIDE_URL = 'https://github.com/chipi/recce/tree/main/docs/guide';
+
+// `show` opens a page of the Studio's in the window, `openExternal` an address in the browser.
+export function helpItems({ show, openExternal }) {
+  return [
+    { label: 'User guide', click: () => openExternal(GUIDE_URL) },
+    { type: 'separator' },
+    { label: 'About and version', click: () => show('/about') },
+    { label: 'Licences', click: () => show('/about/licences') }
+  ];
+}
+
 // Electron's own menu on macOS, with the switch in the app's part of it.
-export function appMenu({ name, phones }) {
+export function appMenu({ name, phones, help }) {
   const roles = (...names) => names.map((role) => ({ role }));
   const line = { type: 'separator' };
   return [
@@ -29,6 +41,7 @@ export function appMenu({ name, phones }) {
       label: name,
       submenu: [...roles('about'), line, ...phones, line, ...roles('services'), line, ...roles('hide', 'hideOthers', 'unhide'), line, ...roles('quit')]
     },
-    ...roles('fileMenu', 'editMenu', 'viewMenu', 'windowMenu')
+    ...roles('fileMenu', 'editMenu', 'viewMenu', 'windowMenu'),
+    { role: 'help', submenu: help }
   ];
 }

@@ -2,6 +2,9 @@
 
 Messages are grouped by where you meet them.
 
+**About** (the button at the top right of the Studio, or the **Help** menu of the Mac app) shows the
+version. **Copy details** there, and paste it into a bug report.
+
 ## This computer and its programs
 
 These come from the [desktop app](desktop-app.md), which runs a server and a node of its own.
