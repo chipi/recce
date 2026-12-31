@@ -1,8 +1,7 @@
 # Release notes, 0.2 (draft)
 
 Status: draft of 2026-12-30, for the owner. 0.2 is not released, and the version the programs state
-is still 0.1.0. It describes the changes since 0.1.0 that are merged. What is marked **IN WORK** is
-not merged: it is left out of the release text, or moved up and rewritten, when its state is known.
+is still 0.1.0. It describes the changes since 0.1.0 that are built.
 What 0.2 waits for is in [the plan](v2-plan-2026-12-26.md#what-02-is-and-what-waits-for-03-owner-2026-12-30).
 
 Every figure below comes from one set or one run unless it says otherwise. The machines differ, so
@@ -38,6 +37,15 @@ photographs is no longer presented as accuracy: where nothing checked the size o
 report says so. **What the pass found** lists measured problems, such as photographs that were not
 placed or a model in pieces.
 
+**One app, and this computer makes your models.** On a Mac with Apple silicon or on Ubuntu 24.04,
+the Recce app carries the Studio, a server and a render node, and links them itself: there is nothing
+to pair and nothing to install beside it. The first model from photographs alone needs OpenMVS, and a
+splat needs Brush; Recce asks once and downloads each from its makers' own release page, in the
+version it was tested with. A laptop that is the only computer works on battery too, down to 40%, and
+says so. Tried from start to end on one Mac: the pair was ready 2 seconds after the Studio, OpenMVS
+arrived in under 10 seconds, and 30 photographs became cameras and a textured mesh in 10.5 minutes.
+**The packages are built and not yet published** (see "To settle").
+
 **You can back up a whole catalog.** **Back up this catalog** downloads every project as one `.zip`,
 with everything or without the results that a new pass makes again, and **Import a backup** brings it
 back. See [Back up a catalog](../guide/backup.md).
@@ -47,7 +55,7 @@ back. See [Back up a catalog](../guide/backup.md).
 - **Cameras nearer the truth.** Recce finds the exact centre of the lens where the photographs tell
   it, and leaves it alone where they do not. On all 13 ETH3D sets tried and on one surveyed drone set
   the cameras came nearer their true places: 27 to 12 mm on the courtyard, 35 to 16 mm on the facade,
-  7.7 to 6.8 mm on the office. A set can also come out a little worse. Fisheye lenses and housings
+  7.7 to 6.8 mm on the office ([the table](v2-plan-2026-12-26.md#the-lens-centre-measured)). A set can also come out a little worse. Fisheye lenses and housings
   under water are solved as before.
 - **The lens.** A workflow has a lens setting: **Auto**, **Normal** or **Fisheye**. Under **Auto**, a
   lens type that Recce only guessed, and that places almost nothing, is tried as the other. A set of
@@ -110,12 +118,18 @@ back. See [Back up a catalog](../guide/backup.md).
 - **The advice is untested in the field.** No person has followed it at a place and compared the two
   passes. Its limits are first guesses. A top, an underside or what was hidden behind something is
   not named.
-- **OpenMVS and Brush are yours to install** on each node that makes a dense mesh or a splat, as in
-  0.1.0.
+- **The downloaded OpenMVS is the makers' release 2.4.0**, which is less accurate than the newer
+  build a node can run from Recce's own image: on one set of 30 photographs, 48% of the mesh within
+  2 cm of a laser scan against 65%. The report names the program and version that made a mesh. A
+  node you install yourself still brings its own OpenMVS and Brush.
+- **On Linux the app needs Ubuntu 24.04 or newer**; on an older system it says so and offers no
+  download.
+- **Splats need an Apple silicon Mac or an NVIDIA graphics card.**
 - **A small laptop.** With the default limits, a laptop with 8 GB cannot make a dense mesh, and one
   with 16 GB cannot do the thorough matching.
 - **The iPhone app is built from source with Xcode**, and is not in the App Store.
-- **The desktop app is not signed**, and runs on the Mac that built it.
+- **The app is not signed yet.** On another Mac, macOS says it cannot verify it; it opens after
+  **Open Anyway** in System Settings, Privacy & Security.
 - **Windows and Intel Macs are not served.**
 - Under water, refraction at the housing's port is not modelled.
 - Cropping to the subject cuts off part of a tall or long subject shot from close: up to 21% in
@@ -152,14 +166,14 @@ What to expect afterwards:
   machine, and on battery it rests while another computer can do the work. Add `--on-battery` to
   the install line to have it work on battery beside others too.
 
-## IN WORK: not in the release text until merged
-
-| What | State |
-| --- | --- |
-| **An easy start**: one app for Mac and Linux with the Studio, a server and a node in it, this computer doing the work, and OpenMVS and Brush downloaded at your click from their makers | Not merged. The plan records that the makers' OpenMVS 2.4.0 is less accurate than the build Recce uses now: on one set of 30 photographs, 48% of the mesh (Linux) and 49% (Mac) within 2 cm of a laser scan, against 65% |
-
 ## To settle before this becomes the release
 
+- **The licence of the packages.** pycolmap's ready-made build carries parts of SuiteSparse under
+  the GPL ([LICENSING](../LICENSING.md)). The owner decides how the app is distributed before any
+  package is published.
+- Signing and notarising the Mac app.
+- A splat from the downloaded Brush, a model on Ubuntu from the installed package, and the app on a
+  second Mac: none of them tried by a person yet.
 - The version number in the Python package, the Studio, the desktop app and the iPhone app.
 - The field test: two passes and a tape measure at a real place.
 - Whether the upgrade steps above are tried from a real 0.1.0 installation. They are read from the
