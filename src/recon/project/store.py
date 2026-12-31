@@ -102,6 +102,9 @@ _FILL_COLUMNS = (
 # What a project made before workflows was made with.
 DEFAULT_WORKFLOW = {"id": "iphone", "version": 1}
 _picture_lock = threading.Lock()
+# Projects whose first photograph is stored and whose workflow is about to be chosen from it: a
+# project opened in that moment has photographs and no workflow, as one from an older Recce has.
+_settling: set[Path] = set()
 
 
 def _texts(stored: str | None) -> list[str]:
@@ -337,9 +340,28 @@ class Project:
     def _keep_default(self) -> None:
         """A project with photographs and no workflow got them from an older Recce, which ran it
         on the default: it stays there."""
+        with _picture_lock:
+            if self.path.resolve() in _settling:
+                return
         with contextlib.suppress(OSError, sqlite3.Error):
             if self.catalog_path.is_file() and self.photo_count():
                 self.choose_workflow(DEFAULT_WORKFLOW)
+
+    @contextmanager
+    def first_photographs(self) -> Iterator[None]:
+        """Held from before a first photograph is stored until its workflow is chosen, so that
+        nothing that opens the project in between settles it on the default."""
+        key = self.path.resolve()
+        with _picture_lock:
+            mine = self.workflow is None and key not in _settling
+            if mine:
+                _settling.add(key)
+        try:
+            yield
+        finally:
+            if mine:
+                with _picture_lock:
+                    _settling.discard(key)
 
     def choose_workflow(self, ref: dict) -> bool:
         """The workflow of a project that has none yet; False when it has one by now."""

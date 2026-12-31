@@ -215,6 +215,37 @@ def test_a_run_with_neither_chooses_from_its_first_file(client, app):
     assert rt._session.capture_mode == "camera"
 
 
+def test_a_project_opened_between_the_photograph_and_the_choice_does_not_take_the_default(
+    client, app, monkeypatch
+):
+    """A photograph is stored before its project's workflow is chosen. Anything that opens the
+    project in between (a listing, a background job) saw photographs and no workflow, and settled
+    it on the default of projects from before workflows."""
+    pid = new_project(client)
+    run = start_run(client, pid, NO_POSES)
+    path = app.state.store.get(pid).path
+    choose = wf.choose_first
+
+    def opened_in_between(project, *args, **kwargs):
+        Project(path)
+        return choose(project, *args, **kwargs)
+
+    monkeypatch.setattr(wf, "choose_first", opened_in_between)
+    assert upload(client, pid, run, 1, depth=False, meta=UNPOSED).status_code == 202
+    assert recorded(app, pid)["id"] == "camera"
+
+
+def test_a_project_with_photographs_and_no_workflow_still_takes_the_default(client, app):
+    pid = new_project(client)
+    run = start_run(client, pid, NO_POSES)
+    assert upload(client, pid, run, 1, depth=False, meta=UNPOSED).status_code == 202
+    file = meta_file(app, pid)
+    meta = json.loads(file.read_text())
+    meta["workflow"] = None
+    file.write_text(json.dumps(meta))
+    assert Project(app.state.store.get(pid).path).workflow["id"] == "iphone"
+
+
 def test_a_refused_photograph_chooses_nothing(client, app):
     pid = new_project(client)
     run = start_run(client, pid, HEADER)
