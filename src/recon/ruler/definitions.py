@@ -537,7 +537,8 @@ _REFERENCE = {
             "with `--point-roles`: a least-squares similarity onto every usable control point,"
             " none dropped; `errors` at the check points, which it did not use, and `left_out`"
             f" at each control point from the others; a point more than {control_points.FAR_OUT:g}"
-            " times its role's median is named in `far`",
+            " times its role's median is named in `far`, and one whose others lie nearly on a line"
+            " in `unjudged`. With roles the fit of all points and its figures are left out",
         ),
         "to_mesh": _f(
             "survey units",

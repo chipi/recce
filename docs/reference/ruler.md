@@ -272,7 +272,8 @@ truth.
   ([ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)). The scorecard
   adds `control_points.placement`: the roles, the least-squares similarity onto every usable
   control point, the error at each check point, and each control point's error from a fit that
-  left it out. The default split is made from the labels and surveyed coordinates alone: with ten
+  left it out. With roles given, the scorecard holds no residual and no figure of a fit to every
+  point, and `to_mesh` uses the placement's fit, where the placement places. The default split is made from the labels and surveyed coordinates alone: with ten
   points or fewer seen in two photographs all place the model; from eleven, a third are held back.
 
 Seen on the first sets it ran on: on a 31-photograph room with reference cameras, the reference

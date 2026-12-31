@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pycolmap
 import pytest
 
 from recon.ruler import control_points
@@ -151,6 +152,7 @@ def test_a_kept_roles_file_is_read():
         "chosen": "person",
         "roles": {"a": "check"},
         "coords": {"a": "ff"},
+        "by_hand": {},
     }
 
 
@@ -170,9 +172,85 @@ def test_a_kept_roles_file_is_read():
         said(roles={"a" * 101: "check"}),
         said(coords={"a": 5}),
         said(coords={"a": "f" * 65}),
+        said(by_hand=["a"]),
+        said(by_hand={"a": "pilot"}),
         said(extra=1),
     ],
 )
 def test_a_roles_file_that_is_not_one_is_refused(text):
     with pytest.raises(ValueError, match="not a file of point roles"):
         control_points.parse_roles(text, "roles.json")
+
+
+def near_line_and_one_off():
+    """A, B and C nearly on a line, D 8 m off it, and positions a centimetre out."""
+    points = {
+        "A": np.array([0.0, 0.0, 0.0]),
+        "B": np.array([5.0, 0.1, 0.0]),
+        "C": np.array([10.0, 0.0, 0.0]),
+        "D": np.array([5.0, 8.0, 0.0]),
+    }
+    noise = np.random.default_rng(1).normal(0, 0.01, (4, 3))
+    return points, {
+        n: points[n] / 2 + e / 2 for (n, p), e in zip(points.items(), noise, strict=True)
+    }
+
+
+def test_a_point_whose_others_lie_on_a_line_is_not_judged():
+    points, positions = near_line_and_one_off()
+    labels = list(points)
+    mine = np.array([positions[n] for n in labels])
+    theirs = np.array([points[n] for n in labels])
+    assert "D" not in control_points.left_out_fits(labels, mine, theirs)
+    found = control_points.placed(points, positions, dict.fromkeys(points, "control"))
+    assert found["unjudged"] == ["D"] and "D" not in found["left_out"] and "D" not in found["far"]
+    assert found["error"]["points"] == len(found["left_out"]) == 3
+
+
+def mirrored(relief=2.0):
+    """Fifteen points with `relief` m of height, surveyed with X and Y the other way round."""
+    rng = np.random.default_rng(2)
+    truth = np.column_stack(
+        [rng.uniform(0, 30, 15), rng.uniform(0, 20, 15), rng.uniform(0, relief, 15)]
+    )
+    positions = {f"{i:02d}": p / 2 for i, p in enumerate(truth)}
+    return {n: (p * 2)[[1, 0, 2]] + [455.0, 434.0, 38.0] for n, p in positions.items()}, positions
+
+
+@pytest.mark.parametrize("relief", [0.0, 2.0, 12.0])
+def test_a_mirrored_survey_is_not_placed_and_keeps_its_size(relief):
+    points, positions = mirrored(relief)
+    up = np.array([0.0, 0.0, 1.0])
+    found = control_points.placed(points, positions, dict.fromkeys(points, "control"), up)
+    assert (found["state"], found["why"]) == ("size-only", "mirror")
+    assert found["up"] is None and found["fit"].scale == pytest.approx(2.0, rel=1e-6)
+
+
+def test_noise_on_flat_ground_is_not_taken_for_a_mirror():
+    points = grid(4, 3)
+    points = {n: p * [1, 1, 0] for n, p in points.items()}
+    rng = np.random.default_rng(5)
+    for _ in range(50):
+        positions = {n: p / 2 + rng.normal(0, 0.01, 3) for n, p in points.items()}
+        found = control_points.placed(
+            points, positions, dict.fromkeys(points, "control"), np.array([0.0, 0.0, 1.0])
+        )
+        assert found["state"] == "placed", found["why"]
+
+
+@pytest.mark.parametrize("towards", [-1.0, 1.0])
+def test_two_rays_along_one_line_give_a_reason_and_no_position(towards):
+    """Two photographs looking along one line, at each other or the same way."""
+    ahead = np.eye(3)
+    other = np.diag([-1.0, 1.0, -1.0]) if towards < 0 else np.eye(3)
+    lens = pycolmap.Camera(model="PINHOLE", width=10, height=10, params=[10, 10, 5, 5])
+    views = [
+        control_points.View(
+            Camera("r", p, turn, np.array(at), 10, 10, 5, 5, 10, 10),
+            lens,
+            (10, 10),
+            np.array([5.0, 5.0]),
+        )
+        for p, turn, at in (("a", ahead, [0.0, 0, 0]), ("b", other, [0.0, 0, 4.0]))
+    ]
+    assert isinstance(control_points.triangulate(views), str)

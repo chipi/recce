@@ -390,3 +390,16 @@ def test_roles_given_to_the_ruler_reproduce_the_placement(tmp_path):
     said = held["reference"]["control_points"]["placement"]
     assert said["checked"] and said["errors"]["P2"] == pytest.approx(0.2, abs=1e-6)
     assert said["error"]["points"] == 1
+
+
+def test_with_roles_no_figure_of_a_fit_to_every_point_stands_beside_the_placement(tmp_path):
+    inputs = _survey(tmp_path, wrong=2)
+    roles = {f"P{i}": "check" if i == 2 else "control" for i in range(6)}
+    path = tmp_path / "roles.json"
+    path.write_text(json.dumps({"format": 1, "placed": True, "roles": roles}))
+    said = _measure(tmp_path, "a", **inputs, point_roles=path)["reference"]["control_points"]
+    for key in ("residual", "leave_one_out", "surveyed_reprojection_px"):
+        assert key not in said
+    assert all("residual" not in found for found in said["per_point"].values())
+    assert said["fit"]["scale"] == said["placement"]["fit"]["scale"]
+    assert all(len(found["per_point"]) == 6 for found in said["to_mesh"].values())
