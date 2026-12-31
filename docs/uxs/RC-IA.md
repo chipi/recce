@@ -260,6 +260,15 @@ warning-toned mark beside it, "1 product failed".
 - **Report:** under the headline, "Cameras solved, 226 of 228. Dense mesh failed: ... Splat is
   ready."; "What it does not know" names each missing product and why.
 
+## A job tried again
+
+On the Jobs page a full pass that failed or was cancelled has **Try again**: one press starts a new
+pass that asks for what that one did, with the same photographs, and the card says that steps
+already made are reused (none are for a pass from scratch). The button is off while a job of the
+project waits or runs. It is not on a job the Studio cannot repeat: one started before it kept the
+request. Other photographs or develop settings since are refused in words, which lead to
+**Start a full pass**.
+
 ## The passes of a project
 
 A project shows its newest full pass. The earlier ones stay and can be opened, to see what a change
@@ -853,6 +862,7 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.38, 2026-12-31.** A failed or cancelled pass is tried again from the Jobs page.
 - **v0.37, 2026-12-31.** A typed "±" means what a shown one does; a GPS-sized model says where its
   lengths' "±" comes from; the setup offers a server and nodes where this computer cannot compute.
 - **v0.36, 2026-12-30.** A new project's workflow is chosen from the first photographs that

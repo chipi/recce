@@ -117,7 +117,7 @@ version 2 says so and the code cannot show it.
 | A changed look redoes the camera stage | From the reviews | OPEN | `S/server/coordinator.py` (`_sfm_inputs`: "a new look makes the model again") |
 | Working size and camera model as workflow settings | From the reviews | BUILT | `S/workflows.py` (`working_size`, `lens`) |
 | Checkpoints inside long stages (Brush resume) | Robustness | OPEN | none in `S/stages/splat_brush.py` |
-| Retry button for a failed job | Robustness | OPEN | none on the jobs page |
+| Retry button for a failed job | Robustness | BUILT 2026-12-31 | **Try again** on the Jobs page (`POST …/jobs/{job_id}/retry`, `S/service/retry.py`) |
 | OpenTelemetry, Grafana or Victoria | Robustness | OPEN | no code |
 | Reports: orthomosaic, plan and side views, annotations, flythrough | Later | OPEN | no code |
 | Change between surveys; reef metrics | Later | OPEN | pass comparison is within one project (ADR-0034) |

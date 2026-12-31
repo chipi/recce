@@ -13,6 +13,7 @@
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import { earlierNotes, failedMark, readyLine, unsaid } from '#lib/placement.ts';
   import { withPass } from '#lib/passes.ts';
+  import { mayRetry, retryNote } from '#lib/retry.ts';
   import ProjectOnServer from '#lib/ProjectOnServer.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Banner from '#lib/ui/Banner.svelte';
@@ -49,6 +50,20 @@
       cancelError = `The job was not cancelled: ${(e as Error).message}`;
     }
     await load();
+  }
+  let retrying = $state('');
+  let retryError = $state('');
+  async function retry(jobId: string) {
+    retryError = '';
+    retrying = jobId;
+    try {
+      await api.retryJob(info.id, jobId);
+      await load();
+    } catch (err) {
+      if (!askFor(err, () => retry(jobId))) retryError = `The pass was not tried again: ${(err as Error).message}`;
+    } finally {
+      retrying = '';
+    }
   }
   // Deleting from the server asks first; what it freed is said under the job.
   let doomed = $state('');
@@ -110,6 +125,10 @@
     </Banner>
   {/if}
 
+  {#if retryError}
+    <Banner ondismiss={() => (retryError = '')}>{retryError}</Banner>
+  {/if}
+
   {#if cancelError}
     <Banner ondismiss={() => (cancelError = '')}>{cancelError}</Banner>
   {/if}
@@ -166,6 +185,10 @@
           <p class="note"><a href={`/projects/${info.id}`}>See what it made in the live view</a> · <a href={`/projects/${info.id}/report`}>Read the report</a></p>
         {:else if j.state === 'failed'}
           <p class="note">Fix what the error names, then start the pass again; the photographs stay where they are.</p>
+        {/if}
+        {#if mayRetry(j)}
+          <p class="note">{retryNote(j)}</p>
+          <div class="acts"><button class="btn small" onclick={(e) => e.detail < 2 && retry(j.job_id!)} disabled={busy || retrying !== ''}>{retrying === j.job_id ? 'Starting' : 'Try again'}</button></div>
         {/if}
       </Panel>
     {/each}

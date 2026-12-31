@@ -606,6 +606,8 @@ export interface Job {
   stages?: JobStage[];
   warnings?: string[];
   result?: Record<string, unknown> | null;
+  /** In the list, on a failed or cancelled job that can be tried again as it was asked. */
+  retry?: { from_scratch: boolean };
 }
 
 export interface PhotoRef {
@@ -1074,6 +1076,9 @@ export const api = {
   /** The last pass again with these catalogue steps switched on; `redo`: it was out of date. */
   addProducts: (id: string, add: string[]) =>
     request<{ job_id: string; redo: boolean }>(`/projects/${id}/full-pass`, json({ add })),
+  /** A new pass that asks for what this failed or cancelled one did. */
+  retryJob: (id: string, jobId: string) =>
+    request<{ job_id: string }>(`/projects/${id}/jobs/${jobId}/retry`, { method: 'POST' }),
   cancelJob: (id: string, jobId: string) =>
     request<{ job_id: string; state: JobState }>(`/projects/${id}/jobs/${jobId}/cancel`, { method: 'POST' }),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),
