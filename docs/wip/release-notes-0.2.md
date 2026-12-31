@@ -80,8 +80,9 @@ back. See [Back up a catalog](../guide/backup.md).
 ## Render nodes
 
 - **A laptop as a node needs no settings.** It takes half the memory and half the cores, runs behind
-  your own programs, rests on battery or when memory is short and says so, and keeps the computer
-  awake while it works on mains power.
+  your own programs, rests when memory is short and says so, and keeps the computer awake while it
+  works. On battery it works only when no other computer can, at 40% charge or more, and the pass
+  says so.
 - On a Mac the camera step uses less memory. In one measurement its peak fell from 24.3 GB to
   14.4 GB.
 - The Render nodes page reads with many nodes: the pipeline at the top, a table, and one node's
@@ -148,7 +149,8 @@ What to expect afterwards:
 - **An older server or node** does less: no cameras-only pass, no rough surface and no size from
   GPS. Update both.
 - **A laptop node behaves differently**: unless you set its limits yourself, it now takes half the
-  machine and rests on battery. Add `--on-battery` to the install line to keep it working.
+  machine, and on battery it rests while another computer can do the work. Add `--on-battery` to
+  the install line to have it work on battery beside others too.
 
 ## IN WORK: not in the release text until merged
 

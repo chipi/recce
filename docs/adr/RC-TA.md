@@ -1694,11 +1694,11 @@ has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`,
 | `GET /blobs/{sha256}` | | raw bytes, by the rule of `HEAD`; the owner's Studio also reads the blobs of a member who [allows it](#members-and-isolation) |
 | `POST /jobs` | `{"kind": "full_pass", "inputs": {"intrinsics", "poses", "preview": "<sha256 of snapshot JSON>", "solve"?: "<sha256 of the camera solve's document>", "depth": [...], "confidence": [...], "working_images": [...], "look_images": [...], "positions"?: "<sha256 of positions JSON>", "items"?: [...], "omitted"?: [...]}, "recipe": "e2e-1", "params": {"products"?, "extras"?: ["<stage>"], "targets"?: {"<stage>": ["<node name>"]}, "workflow"?: {"id", "version"}, "from_scratch"?, "keep_cameras"?, <stage parameters>}}` | `{"job_id", "warnings"?}`; `products: []` with no depth is the camera solve and the datasheet alone, `400` with depth; `keep_cameras` takes the stored camera solve however it was matched; a server that takes both lists `cameras_only` in `features` ([ADR-0033](ADR-0033-a-pass-may-make-only-cameras.md)); a targeted stage waits for its nodes. `422` for a parameter no stage takes or out of range, for two inputs under one key, for `items` that disagree with the lists or the blobs held, and for an unsafe name; `413` over the photograph count; `400` for another malformed request, or for a blob that the member holds no grant on (`blobs not uploaded`, the same words for one the server does not have); `409` when the job needs `sfm/colmap` or a dense stage that no live node offers at the server's version and does not aim it at named nodes, and when every name a stage is aimed at is no paired node's; [`extras`](#extras) marks the stages no pass waits for; `429` and `507` at a [member's limits](#what-a-member-may-take), `507` on a full disk |
 | `GET /jobs` | | `[{"job_id", "member_id", "member", "state", "stages": [{"stage", "state"}], "counts", "created_at"}]`, newest first; a member sees their own, the owner's Studio everyone's |
-| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?, "error"?, "blocked"?, "assigned_because"?}], "blocked"?, "blocked_reason"?, "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
+| `GET /jobs/{job_id}?items=` | | `{"state", "progress", "stages": [{"stage", "state", "attempts", "reason"?, "warning"?, "error"?, "blocked"?, "assigned_because"?, "condition"?}], "blocked"?, "blocked_reason"?, "warnings"?, "outputs": {"mesh": "<sha256>", "datasheet": "<sha256>"}, "error"?, "inventory"?: {"inputs": {"declared", "verified", "items"?}, "omitted", "tasks": [{"stage", "inputs", "outputs": [{"name", "bytes", "sha256"}]}]}}`; `items=true` lists the inputs; a task being tried again states why in `reason` (`attempt 3; before: x3 stopped answering, twice`); a finished stage that fell short says so in its `warning`, repeated in `warnings`; stages in recipe order; a queued stage no live node can take has the state `waiting for a node` and the `reason` (none paired offers it, offline or paused, another version, aimed elsewhere, memory or backend). Another member's job is `404`; the owner's Studio gets the fields of `GET /jobs` for it, and the whole job when the member allows it |
 | `POST /jobs/{job_id}/cancel` | | own job, or any for the owner's Studio; another member's is `404`. `{"job_id", "state"}`; an unfinished job becomes `cancelled`, its queued and leased tasks are cancelled, and the holder of a leased one gets `409` on its next call; a finished job is left alone; `404` for an unknown job |
 | `POST /agents/register` | `{"name", "backends": ["cpu", "cuda", ...], "memory_gb", "stages": ["mesh/tsdf", ...], "versions": {"<stage>": "<version>"}, "machine"?}`; `machine.drops_members_files` says the agent [deletes members' files](#members-files-on-nodes) | `{"agent_id"}` |
-| `POST /tasks/lease` | `{"agent_id"}` (required) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}` (`cache_key` is null on [the tighter retry](#where-a-task-goes-again)) or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again), and a node may be told to [leave a task to a faster one](#which-node-runs-a-task); `404` for an unknown agent, `403` for another pairing's |
-| `POST /tasks/{task_id}/heartbeat` | `{"agent_id"}` | `{"lease_s": 60}`; `409` when the lease is lost; [how a node sends it](#leases-and-heartbeats) |
+| `POST /tasks/lease` | `{"agent_id"}` (required); `"resting"`?, `"battery_if_alone"`? from [a node that rests](#a-node-that-rests) | `200 {"task_id", "stage", "inputs", "params", "lease_s": 60, "cache_key", "version", "need_gb", "sized_outputs", "keep"}`, with `"on_battery": true` for a node given it on battery (`cache_key` is null on [the tighter retry](#where-a-task-goes-again)) or `204`; [the queue rule](#usage-and-the-queue) picks among members; a node whose memory cap is below the task's need gets another task or none, and a paused node none; a task goes only to an agent that offers its stage, at the server's version, and has one of its backends, and a task of a targeted stage only to a listed name; [some nodes are passed over](#where-a-task-goes-again), and a node may be told to [leave a task to a faster one](#which-node-runs-a-task); `404` for an unknown agent, `403` for another pairing's |
+| `POST /tasks/{task_id}/heartbeat` | `{"agent_id", "on_battery"?}` | `{"lease_s": 60}`, with `"on_battery": true` when the node is on battery and the only one that can do the task; `409` when the lease is lost; [how a node sends it](#leases-and-heartbeats) |
 | `POST /tasks/{task_id}/complete` | `{"agent_id", "outputs": {"<name>": {"sha256", "bytes"}}, "peak_rss_bytes"?}` | `{"ok": true}`; the same result sent again is accepted; `409` for a lease not held (a cancelled task among them), before anything about its blobs; `400` for an output the node neither sent while it held the task nor was given as its input; `422` for a missing required output, a name the stage does not make, or a size that is not the blob's; `400` for a blob not uploaded. A plain hash in place of the object is taken with a `warnings` entry |
 | `POST /tasks/{task_id}/fail` | `{"agent_id", "error", "retryable"?, "not_this_node"?, "peak_rss_bytes"?, "memory"?: {"step", "limit_bytes", "oom_confirmed", "refused_before_start", "need_gb"}, "steps"?: [...]}` | `{"ok": true}`; a `retryable` failure (the network, the node) queues the task again while attempts remain, any other fails the stage, and the job with it only [where nothing could be delivered without it](#extras); `not_this_node` (the node does not start the task) queues it again whatever `retryable` says and spends no attempt; a `StageMemoryError` goes by [the rule for memory](#where-a-task-goes-again), with `memory` for its facts (a field or the object not sent is not known) and `steps` for [the stage's record of its steps](#the-dense-meshs-memory), both kept with the attempt (`attempts.detail`, schema 12); `409` when the lease is lost |
 | `GET /nodes` | | `{"nodes": [...], "queue": [{"job_id", "stage", "waiting_s", "need_gb", "can_run": ["<node name>"], "reason"?}], "offered_stages": [...], "live_s": 180}`; a node carries its `role`, `versions` and `behind` (stages at another version than the server's); `reason` is there when `can_run` is empty and [a reason applies](#why-a-task-waits). A member who is not the owner gets their own jobs in `queue`, a `task` of `null` on a node busy with another's, and no `done` or `failed` counts. The owner's Studio also gets a node's `speed` (`{"rating", "stages": [{"stage", "seconds_per_photo", "long_side", "runs", "words"}]}`) and `marked_down` (`{"until", "why", "words"}`) when they apply |
@@ -1728,12 +1728,24 @@ solve that is waited for is not made without guided matching meanwhile.
 ##### A node that rests
 
 A node on battery, or short of memory, sends `"resting"` (at most 64 characters) with its ask for
-work ([ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md)). It is answered `204`, or the
-owner's commands, and stays live. `GET /nodes` keeps its state `idle` and adds `resting`; a waiting
-task's `can_run` leaves it out, and `reason` names it (`waiting: laptop is resting (on battery)`).
-No task is left to a resting node, in placing or for its larger memory. The next ask without the
-field, or a new registration, ends it. A node sends it only to a server whose health lists the
-`resting` feature, and does not ask at all while it rests at one that does not. A node on battery
+work ([ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md)). It stays live and takes the
+owner's commands. With `"battery_if_alone": true`
+([ADR-0045](ADR-0045-the-only-computer-works-on-battery.md): only the battery holds it, at 40% or
+more, and `battery_when_alone` is on) it is given a task that no other paired node which is live,
+not paused and not resting can run, and the answer says `on_battery`. Otherwise it is answered
+`204`.
+
+A node that would be given nothing is left no task, in placing or for its larger memory;
+`can_run` leaves it out and `reason` names it (`waiting: laptop is resting (on battery)`). `GET
+/nodes` keeps its state `idle` and adds `resting`, or `on_battery: true` for a node that takes a
+stage nobody else offers on battery. A job's stage says what a person can do in `condition`:
+`Working on battery`, `Waiting for power` or `Waiting: this computer is short of memory` (the last
+only where one node can run the stage). The Studio stores it with the job's stages, and the agent
+view's job answers carry it.
+
+The next ask without the field, or a new registration, ends it. A node sends `resting` only to a
+server whose health lists that feature, and does not ask at all while it rests at one that does
+not; a server with the rule lists `battery_if_alone`, and an older one ignores the field. A node
 below 40% charge hands its running task back as a stopped service does.
 
 A heartbeat answered `409` ends the task on the node. So do ten in a row answered `403` or `404`
@@ -2617,8 +2629,8 @@ later ones run. Each step record says `reused`.
 After a failure, a kill or a stop, a node moves the folder to `resume/<resume_key>/` with the input
 hashes, stage, version and task, without depth maps and logs; also what an agent that died in the
 task left. A later attempt takes it when inputs, stage and version match; a pass from scratch only
-what its own task did. It is removed when the task succeeds, after 72 hours, above 20 GB in all
-(oldest first), on `reset`, and when the disk is wanted for a task. A member's task keeps and takes
+what its own task did. It is removed when the task succeeds, after 72 hours, above `resume_max_gb`
+(20 GB unless set) in all (oldest first), on `reset`, and when the disk is wanted for a task. A member's task keeps and takes
 nothing. It only saves time: no cache hit depends on it.
 
 ##### The matching database kept for a later solve
@@ -2632,10 +2644,10 @@ use of a graphics card, the way pairs are chosen, the pycolmap and Pillow versio
 with that key, which would match guided or not as the kept one did, copies the database and skips
 extraction and matching; placing, the second lens type and judging run as ever.
 `sfm_stats.matching.database` says `reused` or `made`. A database goes 7 days after it was made or
-last used, above 20 GB for all of them (oldest first; its own caps, apart from the steps'), on
+last used, above `matching_max_gb` (20 GB unless set) for all of them (oldest first; its own caps, apart from the steps'), on
 `reset`, and when the disk is wanted for a task made of other photographs. A pass from scratch
 takes only its own task's. No other node sees it, and the solve from the phone's poses keeps none.
-A database over the 20 GB, or one whose copy would leave less free than its own size and 1 GB, is
+A database over that, or one whose copy would leave less free than its own size and 1 GB, is
 not copied: `sfm_stats.matching` then has `database_kept` false and `database_not_kept`.
 
 `sfm/colmap` reduces a photograph to at most 3200 px and extracts on as many threads as fit the
@@ -2828,6 +2840,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md) | A pass records everything that was chosen | Accepted; built |
 | [ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md) | The Studio runs a server and a render node of its own | Accepted; built, the app does not switch it on yet |
 | [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
+| [ADR-0045](ADR-0045-the-only-computer-works-on-battery.md) | The only computer that can do the work does it on battery | Accepted; built, not yet run on a laptop on battery |
 | [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md) | A program in a file runs natively, the point distance is passed, and a result names its program | Accepted; built, 2.4.0 run natively on Linux x86_64 only; amends ADR-0019 |
 
 ### Decisions awaiting an ADR
@@ -2868,6 +2881,10 @@ ADR (no RFC) once the first build confirms it:
   on battery or short of memory and says so (`resting`, the `resting` feature), hands a task back
   below 40% charge and holds off idle sleep while it works (ADR-0039; `agents.resting`, no stage
   version changes).
+- **2026-12-31.** A node resting only for its battery takes what no other node can do
+  (`battery_if_alone`, `on_battery`, a stage's `condition`; `agents.last_resort`,
+  `tasks.on_battery`), and what a node keeps and leaves free on its disk is its own setting
+  (ADR-0045; no stage version changes).
 - **2026-12-30.** What to photograph is said once: the agent view's `advice` answers with the
   block of `next-pass` once a full pass stands, its `gaps` carry no instruction and say `not_tasks`
   while no photograph is newer than that pass, and its `coach` and the Studio's `findings` leave out
