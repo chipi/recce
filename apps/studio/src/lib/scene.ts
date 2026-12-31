@@ -217,6 +217,8 @@ export class StudioScene {
   moved = false;
   /** The frame's z is up, so the cameras' side has a horizon. */
   upKnown = false;
+  /** The way up the view holds: the pass's z, or the one its control points give. */
+  private vertical = new THREE.Vector3(0, 0, 1);
   /** A pointer is down on the view. */
   get held() {
     return this.pressed.size > 0;
@@ -327,9 +329,22 @@ export class StudioScene {
     this.controls.target.copy(target);
   }
 
+  setVertical(up: V3 | null) {
+    const next = up ? new THREE.Vector3(...up).normalize() : new THREE.Vector3(0, 0, 1);
+    if (next.distanceToSquared(this.vertical) < 1e-10) return;
+    this.vertical.copy(next);
+    this.showGrid();
+    this.level();
+  }
+
+  /** A direction given with z up, turned to the view's up. */
+  private upright(dir: [number, number, number]): THREE.Vector3 {
+    return new THREE.Vector3(...dir).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.vertical));
+  }
+
   /** The view's own lens and upright again, after a photograph's. */
   level() {
-    this.setUp(new THREE.Vector3(0, 0, 1));
+    this.setUp(this.vertical);
     this.camera.fov = FOV;
     this.camera.updateProjectionMatrix();
     this.controls.update();
@@ -353,10 +368,10 @@ export class StudioScene {
     const at = new THREE.Vector3(cam.position.x, cam.position.y, cam.position.z);
     // Orbiting turns around what the photograph shows, at about its distance.
     const d = cam.depth_m || this.depthAhead(at, forward) || this.scale * 8;
-    this.setUp(upright ? new THREE.Vector3(0, 0, 1) : down.clone().negate());
+    this.setUp(upright ? this.vertical : down.clone().negate());
     const k = cam.intrinsics;
     if (k?.fx && k.fy) {
-      const turned = upright && Math.abs(right.z) > Math.abs(down.z);
+      const turned = upright && Math.abs(right.dot(this.vertical)) > Math.abs(down.dot(this.vertical));
       this.camera.fov = (photoFov(k, this.camera.aspect, turned) * 180) / Math.PI;
     }
     this.camera.position.copy(at);
@@ -898,7 +913,8 @@ export class StudioScene {
   }
 
   private showGrid() {
-    this.grid.visible = gridShown(this.layers.grid, this.floorKnown, this.splat !== null);
+    // The floor grid lies across the pass's z: it is not drawn under another up.
+    this.grid.visible = gridShown(this.layers.grid, this.floorKnown, this.splat !== null) && this.vertical.z > 0.999;
   }
 
   /** The matched points' extent while no model is drawn, without the few that lie far off: with
@@ -955,9 +971,9 @@ export class StudioScene {
       : viewDirection(
           this.shots(),
           { min: seen.min.toArray() as [number, number, number], max: seen.max.toArray() as [number, number, number] },
-          this.upKnown ? [0, 0, 1] : null
+          this.upKnown ? (this.vertical.toArray() as V3) : null
         );
-    const from = (kept ?? new THREE.Vector3(...(side ?? FROM))).normalize();
+    const from = (kept ?? (side ? new THREE.Vector3(...side) : this.upright(FROM))).normalize();
     const d = Math.max(
       0.3,
       fitDistance(
@@ -1054,7 +1070,7 @@ export class StudioScene {
   viewFrom(dir: [number, number, number]) {
     this.fit(true, 'usual');
     const r = this.camera.position.distanceTo(this.controls.target);
-    this.camera.position.copy(this.controls.target).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
+    this.camera.position.copy(this.controls.target).add(this.upright(dir).normalize().multiplyScalar(r));
     this.controls.update();
     this.moved = true;
   }

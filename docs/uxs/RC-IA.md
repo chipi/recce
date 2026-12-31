@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.41 · 2026-12-31
+> Status · v0.42 · 2026-12-31
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -154,20 +154,30 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
 ## Check points on the report
 
 The Report's **Check points** stand first under **What it does not know**
-([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)).
+([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md),
+[ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)). Where the points place
+the model the heading is **Control and check points**.
 
-- With none given: one sentence on what they are for, "These points only check the model: they do
-  not size, move or turn it.", and **Add check points**.
+- With none given: one sentence on what they are for and **Add surveyed points**. The form says that
+  giving the files places the model.
 - The form takes the two files and the unit of the points (metres, millimetres, feet, unknown).
   **Replace or change the unit** takes either file alone; **Remove…** asks first.
-- With points given, in this order: how many were given and used; the error at points left out,
-  typical and largest, or why there is no figure, a model that does not fit the points having its
-  own sentence; a warning where the points lie nearly on a line; how the model's size compares, in
-  the service's words; the points that stand far from the rest; a table of every point with its
-  photographs, error, pixels off in its photographs and reason.
-- The line "No accuracy check" leaves the list only where there is a figure; otherwise it says why
-  there is none. The line also carries the warning and the sentence about the model's size. The
-  Live page's Photographs panel says the same line, with a link to here.
+- **Placed**, in this order: the first line (the error at the check points; "Placed, not checked"
+  with the reason; "Sized from the points, not turned or placed"; or "Not placed" with the reason);
+  what stands out, is set aside, was changed by hand or has new coordinates, naming the points; how
+  the size compares with the markers, the person's distances, GPS or the phone; the count; a table
+  by label with each point's role as a select, its photographs, its error where a fit left it out,
+  and its pixels off; what stays in the model's frame. **Hold none back**, **Default choice** (after
+  a change by hand) and **Do not place the model** follow.
+- **Not placed** (a project that had check points before, or placement turned off): how many were
+  given and used; the error at points left out, typical and largest, or why there is none, a model
+  that does not fit the points having its own sentence; a warning where the points lie nearly on a
+  line; how the model's size compares; the points that stand far from the rest; "These points only
+  check the model: they do not size, move or turn it."; the table; and **Place the model** with one
+  line on what it does.
+- The line "No accuracy check" leaves the list where there is a figure or the points place the
+  model, and the new line says which. The Live page's Photographs panel says the first line, with a
+  link to here.
 - An earlier pass shows its result and offers no change.
 - A point in the table is a button. It opens the point's photographs, the largest offset first: for
   each, a region about the given pixel with up to three marks named in a legend (**given**, a yellow
@@ -181,13 +191,19 @@ The Report's **Check points** stand first under **What it does not know**
 
 ## Check points on the model
 
-With check points given, the view's toolbar and the Layers list offer **Check points**, on until
-switched off. Each usable point is a button at its triangulated position with its label: a circle up
-to the median error, a square up to three times it, a diamond with "!" beyond, a grey circle with no
-independent figure. A thin line runs from the model's position towards the survey's, lengthened by a
-factor the legend states when it would not be seen. The legend gives each step's lengths and lists
-the points not drawn. A point opens its photographs. The layer is drawn only on the model of the
-full pass the points were judged on, and not under the plan.
+With points given, the view's toolbar and the Layers list offer **Check points** (**Survey points**
+where they place the model), on until switched off. Each usable point is a button at its
+triangulated position with its label: a circle up to the median error, a square up to three times
+it, a diamond with "!" beyond, a grey circle with no independent figure. Where the points place the
+model a control point is a triangle and a point set aside a dashed outline. A thin line runs from
+the model's position towards the survey's, lengthened by a factor the legend states when it would
+not be seen. The legend gives the shapes and each step's lengths and lists the points not drawn. A
+point opens its photographs. The layer is drawn only on the model of the full pass the points were
+judged on, and not under the plan. On that model the view's up is the survey's, and the floor grid,
+which lies across the pass's own vertical, is not drawn where the two differ.
+
+The **Export** panel of a placed pass says that the files are in the model's own frame, with
+`placement.json` beside them.
 
 ## Live view
 
@@ -910,6 +926,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.42, 2026-12-31.** Control points place the model: roles, **Place the model**, their shapes in
+  the view and the export panel's line ([Check points on the report](#check-points-on-the-report)).
 - **v0.41, 2026-12-31.** Check points are seen on their photographs and on the model, and the
   printed scale sheet on its photographs ([Check points on the report](#check-points-on-the-report),
   [Check points on the model](#check-points-on-the-model)).

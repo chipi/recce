@@ -1,7 +1,7 @@
 <script lang="ts">
   // The outliner (RC-M1): layers to show or hide, runs, counts, latencies, what has no place.
   import { api, type RunRow } from '../api.ts';
-  import type { CheckPoints } from '../checkPoints.ts';
+  import { placing, type CheckPoints } from '../checkPoints.ts';
   import { END_ASK, RUNS_EVERY_MS, mayEnd, openBesides, watchRuns } from '../openRuns.ts';
   import type { Layers } from '../scene.ts';
   import type { ProjectStore } from '../project.svelte.ts';
@@ -37,7 +37,7 @@
     /** What the given check points say, as the report does; null: not read. */
     checks?: CheckPoints | null;
   } = $props();
-  const checkLine = $derived(checks?.limit ?? null);
+  const checkLine = $derived(placing(checks) ? checks!.placement!.line : (checks?.limit ?? null));
   const checkCount = $derived(checks?.result?.points.filter((p) => p.at).length ?? 0);
   // Every run the catalog holds, with what the preview made of it; a run the preview never saw
   // (an import it could not place) still shows, with its stored count.
@@ -111,7 +111,7 @@
     { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.drawnPlaced) },
     ...(store.previewAdvises ? [{ key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) }] : []),
     { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: points.toLocaleString() },
-    ...(checkCount ? [{ key: 'checks' as const, label: 'Check points', swatch: 'var(--plan-stand)', count: String(checkCount) }] : []),
+    ...(checkCount ? [{ key: 'checks' as const, label: placing(checks) ? 'Survey points' : 'Check points', swatch: 'var(--plan-stand)', count: String(checkCount) }] : []),
     { key: 'grid' as const, label: 'Floor grid', swatch: 'var(--grid-major)', count: '' }
     ];
   });
@@ -193,7 +193,7 @@
     {/if}
   </dl>
   {#if checkLine}
-    <p class="note">{checkLine} <a href={withPass(`/projects/${store.id}/report#check-points`, pass)}>Check points in the report</a></p>
+    <p class="note">{checkLine} <a href={withPass(`/projects/${store.id}/report#check-points`, pass)}>{placing(checks) ? 'Survey points' : 'Check points'} in the report</a></p>
   {:else if (full ? store.passReprojection : res.reprojection) !== null && !store.scale?.references && store.scaleState !== 'scaled-by-markers' && store.scaleState !== 'from-markers'}
     <p class="note">No accuracy check: no reference or check points were given. <a href={withPass(`/projects/${store.id}/report#check-points`, pass)}>Add check points</a></p>
   {/if}

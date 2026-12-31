@@ -53,6 +53,7 @@ from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
 from recon.server.late import LAPSE_ERROR
 from recon.service import (
+    check_points,
     importing,
     pass_cameras,
     pass_record,
@@ -1417,6 +1418,7 @@ def _store_outputs(
     (folder / "datasheet.json").write_bytes(datasheet_bytes if same else _json_bytes(datasheet))
     pass_record.finish(folder, asked, job, datasheet)
     project.set_reconstruction_status(rec_id, "done")
+    check_points.record_points(project, rec_id)
     phone_copies.after_pass(project, folder, datasheet)
     if job_id is not None:
         with project.db() as conn:

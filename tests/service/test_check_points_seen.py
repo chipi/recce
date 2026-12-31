@@ -86,6 +86,9 @@ def give(client, pid, points=None, observations=None):
     body["observations"] = observations or scene.observations_csv()
     got = client.put(f"{API}/projects/{pid}/check-points", json=body)
     assert got.status_code == 200, got.text
+    # These are of check points alone, as a project that had them before ADR-0049 has them.
+    got = client.put(f"{API}/projects/{pid}/check-points/roles", json={"placed": False})
+    assert got.status_code == 200, got.text
     return got.json()
 
 

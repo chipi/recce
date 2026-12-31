@@ -146,6 +146,7 @@ nav:
       - ADR-0046 Native programs, the point distance and the program's name: adr/ADR-0046-native-programs-are-run-as-they-are-and-named.md
       - ADR-0047 The app is passed on under the GPL: adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md
       - ADR-0048 Check points are given to a project: adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md
+      - ADR-0049 Control points place a model: adr/ADR-0049-control-points-place-a-model-when-it-is-read.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

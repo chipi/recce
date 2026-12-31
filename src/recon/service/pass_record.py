@@ -249,3 +249,19 @@ def note_scale(project: Project, rec_id: str) -> None:
         atomic_write(folder / NAME, json.dumps(found).encode())
     except OSError:  # the catalog has the reference; the record is behind
         log.warning("the record of %s was not updated", rec_id, exc_info=True)
+
+
+def note_points(project: Project, rec_id: str, points: dict | None) -> None:
+    """What places the pass now (ADR-0049); None where the points do not."""
+    folder = project.reconstruction(rec_id)
+    if folder is None or (found := read(folder)) is None:
+        return
+    said = _dict(found.get("scale"))
+    if points == said.get("points"):
+        return
+    said = {k: v for k, v in said.items() if k != "points"}
+    found["scale"] = said if points is None else said | {"points": points}
+    try:
+        atomic_write(folder / NAME, json.dumps(found).encode())
+    except OSError:  # the catalog has the roles; the record is behind
+        log.warning("the record of %s was not updated", rec_id, exc_info=True)

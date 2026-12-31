@@ -27,8 +27,9 @@ Read this box before any number. It can say, for example:
 ## Check your model against surveyed points
 
 If the place was surveyed (with a total station or RTK, say) and you can see the points in your
-photographs, the report can say how far the model is from them. After a full pass, open **Report**
-and press **Add check points**. Give two files and the unit of the points.
+photographs, they can give the model its size, up and place, and the report can say how far the model
+is from them. After a full pass, open **Report** and press **Add surveyed points**. Give two files and
+the unit of the points.
 
 The points, one a line, `label,X,Y,Z`; a first line of names is allowed:
 
@@ -50,44 +51,56 @@ A point needs at least two photographs that the pass placed; more, from well apa
 A file is at most 1 MB. Values are separated by commas, and a number is written with plain digits
 and a point for the decimals.
 
-**The points only check the model.** They do not size, move or turn it.
+**Control points and check points.** Some points **place** the model: they are the control points.
+The others are **held back**: they are the check points, and the error at them is how far the model
+is from the truth. An error at the points a model was fitted to is small by construction, so it is
+not shown as accuracy. With ten points or fewer seen in two photographs, all place the model. From
+eleven, about a third are held back, spread over the site. You can change each point's role, hold
+none back or set a point aside; the report says that you did.
 
 **Read it like this.**
 
-- First, how many points were given and how many could be used, with the reason for each that could
-  not.
-- The error at each point comes from a fit of the model to the *other* points, so a point never
-  judges itself. The report gives the typical (median) and the largest. This needs four usable
-  points. With three, the model can be fitted and nothing independent can be said.
-- A point more than three times the median is named. It stays in the figures: look at whether it was
-  marked or surveyed wrongly.
-- Where the model has a size of its own, the report says how much larger or smaller it is than the
-  points say, never finer than the points can tell. Where it has none, or the unit of the points is
-  unknown, the check sized it for itself only.
-- **The model does not fit these points** means they stay far apart however the model is fitted.
-  Check the unit and the coordinates, the labels, and where each point is seen.
-- Points nearly on a line say nothing of the model away from that line, and the report warns of it.
-- The table also says how many pixels off each point is in its own photographs: a large number
-  points at a point marked wrongly.
+- The first line is the error at the check points: typical (median), largest and how many.
+- **Placed, not checked** means no point is held back, or none of the held ones could be used. The
+  model is where the points put it and nothing independent says how good that is. With four control
+  points or more, the report gives each one's error from a fit that left it out.
+- A point more than three times the typical error of its role is named. It is still used. Set it
+  aside, or check its height and where it is marked.
+- **Sized from the points, not turned or placed** means the control points lie nearly on a line.
+- **Not placed** means fewer than three control points could be used, or the model does not fit
+  them however it is fitted. Check the unit and the coordinates, the labels, and where each point is
+  seen.
+- The size comes from the control points. The report says how far the printed markers, your typed
+  distances, GPS or the phone differ from it.
+- Without a unit the points place the model and give it no metres.
 
-The line about the check that a share, the phone and an assistant read says the same of the size.
+**What stays in the model's frame.** Files you download keep the model's own frame, not the
+survey's. An exported model of a placed pass has `placement.json` beside the files: a matrix from
+the files' coordinates to the survey's, after the origin. The plan, the rough surface and the advice
+keep the pass's own vertical. A paired phone and a share show the figures, and no coordinate of the
+place.
 
-The figure speaks for the part of the model among your points, not for what lies far from them.
+**A project that already had check points** is left as it was: the points only check it, until you
+press **Place the model**. **Do not place the model** turns it back.
+
+The figure speaks for the part of the model among your check points, not for what lies far from
+them.
 
 **See it on your photographs.** Press a point in the table. Each photograph that sees it is shown
 about the point, with three marks:
 
 - **given** (yellow cross): where your second file says the point is;
 - **model** (blue circle): where the model puts it, seen through that photograph's camera;
-- **survey** (pink square): where the surveyed position falls, by the fit that left this point out.
+- **survey** (pink square): where the surveyed position falls, by a fit that did not use this point.
 
 Cross off the target and circle on it: the point was marked wrongly in that photograph. Cross and
 circle on the target and the square away from it: look at the surveyed coordinates, or at the model
 around that point.
 
-**See it on the model.** **Show on the model**, or **Check points** in the 3D view, draws each point
-coloured and shaped by its error, with a line towards where the survey has it. The legend says when
-the lines are drawn longer than they are.
+**See it on the model.** **Show on the model**, or **Check points** (**Survey points** where they place
+the model) in the 3D view, draws each point
+coloured and shaped by its error, with a line towards where the survey has it; a control point is a
+triangle. The legend says when the lines are drawn longer than they are.
 
 **The printed scale sheet.** Where the pass used it, the report can show the photographs it is
 found in, the four corners of each marker, and each length of the sheet as it comes out in the

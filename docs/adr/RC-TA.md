@@ -247,8 +247,9 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"? (one standard deviation, in that unit or in metres), "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
 | `GET /projects/{id}/scale-references` | | `{"references": [..]}`, each with its `factor` and `uncertainty`; phones may read |
 | `DELETE /projects/{id}/scale-references/{rid}` | | Removes a distance; `404` for an unknown one; the Studio's own token only |
-| `PUT /projects/{id}/check-points` | `{"points"?, "observations"?, "unit"}`: the text of the files `label,X,Y,Z` and `photo,label,x,y`, at most 1 MB each; `unit` is `m`, `mm`, `ft` or `unknown`; a file not sent stays as it was | what the `GET` answers; `422` with a sentence naming the file and the line, and nothing changed; the Studio's own token only ([ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) |
-| `GET /projects/{id}/check-points?reconstruction={id}` | | `{"given", "reconstruction", "result", "limit"}` for the newest full pass or the named one: how many points were given and used and why not, the error at each point from a fit that left it out (`result.error` is `{median, max, points}`, null under four usable points), `result.size` (`compared` with `percent`, `no-size`, `unit-unknown`, `no-fit`, each with `words`), `result.misfit` (`{rms, share, words}` where the model does not fit the points, else null), `result.near_line` (the warning, or null), `pixels` for each point, and `limit`, the line the datasheet carries; `given` null where no files are; phones may read, the newest pass only |
+| `PUT /projects/{id}/check-points` | `{"points"?, "observations"?, "unit"}`: the text of the files `label,X,Y,Z` and `photo,label,x,y`, at most 1 MB each; files given to a project that had none place the model; `unit` is `m`, `mm`, `ft` or `unknown`; a file not sent stays as it was | what the `GET` answers; `422` with a sentence naming the file and the line, and nothing changed; the Studio's own token only ([ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) |
+| `GET /projects/{id}/check-points?reconstruction={id}` | | `{"given", "reconstruction", "result", "limit", "roles", "placement"}` for the newest full pass or the named one: how many points were given and used and why not, the error at each point from a fit that left it out (`result.error` is `{median, max, points}`, null under four usable points), `result.size` (`compared` with `percent`, `no-size`, `unit-unknown`, `no-fit`, each with `words`), `result.misfit` (`{rms, share, words}` where the model does not fit the points, else null), `result.near_line` (the warning, or null), `roles` (label to `control`, `check` or `aside`), `placement` ([ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md): `{state` (`off`, `placed`, `size-only`, `not-placed`)`, why, checked, controls, checks` (each `{given, used}`)`, aside, up, fit, origin, chosen, moved, changed, line, notes}`; `fit` and `origin` are null for a phone), with `result.error` over the check points where there are any, and each row's `role` and `far` where the points place the model, `pixels` for each point, and `limit`, the line the datasheet carries; `given` null where no files are; phones may read, the newest pass only |
+| `PUT /projects/{id}/check-points/roles` | `{"placed": bool, "roles"?: {label: role} or null}`: a `roles` left out keeps them, null restores the default choice | what the `GET` answers; `404` with no points; `422` for an unknown label or role; the Studio's own token only ([ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md)) |
 | `DELETE /projects/{id}/check-points` | | Removes the files; `404` where there are none; the Studio's own token only |
 | `GET /projects/{id}/check-points/photographs?point={label}&reconstruction={id}` | | `{"label", "reconstruction", "photographs"}`: for each placed photograph that sees the point, `run_id`, `photo_id`, `name`, `width`, `height`, `given`, `model` and `survey` as pixels of the full size (`model` null behind the camera or far outside the picture, `survey` null without a fit that left the point out), `offset_px`, `in_front`, `inside`; `404` for an unknown point or none given; phones may read, the newest pass only ([ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) |
 | `GET /projects/{id}/marker-sheet?reconstruction={id}` | | A fresh look for the printed scale sheet in the photographs of a pass that found it, at most 40 of them: `{"state", "why", "looked_in", "could_look_in", "unreadable", "sized_by_markers", "markers", "lengths"}`, each marker with its corners in each photograph and their reprojection offset in full-size pixels; `state` `none` where the pass found no sheet; `404` without a full pass; nothing of the pass is changed; the Studio's own token only |
@@ -537,7 +538,10 @@ resolved, the runs and their develop recipes), `finish` when the pass is stored 
 sent and left out, the job's parameters, every stage's version and parameters, the working size,
 the scale, what was carried). A distance given or removed rewrites its `scale`.
 `stages["mesh/openmvs"].params.min_point_distance` is the distance the node built the mesh with,
-`from` `node`, the finest one included; a node that does not say it leaves no such key. An export without
+`from` `node`, the finest one included; a node that does not say it leaves no such key.
+While control points place the pass, `scale.points` holds `{roles, chosen, files` (the two hashes)`,
+unit, state, similarity, origin, figures}` ([ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md)):
+written when a pass finishes and when the roles or the files change, and removed with them. An export without
 results and a lean backup hold the records and no result. No route serves it whole; it is a file of
 the project. The server's `made_by`, which a node copies into the datasheet's provenance, has
 beside `stages` a `versions` object: per stage, `stage_version`, `recce` and `build`.
@@ -1348,9 +1352,17 @@ size takes theirs, with the state `from-reference`. A model sized by the files' 
 in metres: `factor` 1, state `metric-from-priors`, `gps` true, and `uncertainty` the datasheet's
 `scale.gps.uncertainty_rel`.
 
-Where the Studio serves a datasheet, `scale` is the file's block with `source` (`reference` or
+**Control points come first** ([ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md)).
+Where surveyed points place a full pass and their unit is known, the state is `from-points`,
+`factor` is theirs, `uncertainty` is the error at the check points over the points' spread (null
+where none checks), `trust` is null and the `statement` says how far the model's own scale and the
+person's distances are from it. `Scales.pass_scale` is the pass's own scale without them, which is
+what the points' size is compared with. An exported model of a placed pass holds `placement.json`,
+except for a phone's request.
+
+Where the Studio serves a datasheet, `scale` is the file's block with `source` (`points`, `reference` or
 `model`), `factor`, `uncertainty` and `model` (the file's own block); a distance given replaces the
-`statement`, and for `from-reference` the `state`. The file is the engine's and is not changed. A
+`statement`, and for `from-reference` and `from-points` the `state`. The file is the engine's and is not changed. A
 share's card states the size as it stands when it is published, "from a distance its author gave";
 a share published before stays as it was.
 
@@ -2925,7 +2937,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0045](ADR-0045-the-only-computer-works-on-battery.md) | The only computer that can do the work does it on battery | Accepted; built, not yet run on a laptop on battery |
 | [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md) | A program in a file runs natively, the point distance is passed, and a result names its program | Accepted; built, 2.4.0 run natively on Linux x86_64 only; amends ADR-0019 |
 | [ADR-0047](ADR-0047-the-app-is-passed-on-under-the-gpl.md) | The desktop app is passed on under GPL-3.0-or-later, and the source stays MIT | Accepted; CI builds the packages with it, none published |
-| [ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md) | Check points are given to a project and judged in the Studio | Accepted; built, run on one surveyed set outside the Studio, not tried by a person in a browser |
+| [ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md) | Check points are given to a project and judged in the Studio | Accepted; built, run on one surveyed set outside the Studio, not tried by a person in a browser; "check points only" superseded by ADR-0049 |
+| [ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md) | Control points place a model when it is read | Accepted; built, run on one surveyed set outside the Studio, not tried by a person |
 
 ### Decisions awaiting an ADR
 
@@ -3275,3 +3288,7 @@ ADR (no RFC) once the first build confirms it:
   /projects/{id}/photos/{run_id}/{photo_id}/region` and `GET /projects/{id}/marker-sheet`, to see
   check points and the scale sheet on photographs; the check points' rows carry `at` and
   `survey_at` (ADR-0048; no schema, protocol or stage version changes).
+- **2026-12-31.** `PUT /projects/{id}/check-points/roles`, `roles` and `placement` in the check
+  points' answer, the size state `from-points`, `scale.points` in a pass's record and
+  `placement.json` in a model export (ADR-0049; the ruler is version 0.7; no schema, protocol or
+  stage version changes; the phone reads one new value of the size's state).

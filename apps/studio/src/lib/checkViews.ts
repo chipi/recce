@@ -1,7 +1,7 @@
 // Seeing check points (ADR-0048) and the printed scale sheet: which mark is which, the sentence
 // beside a crop, and the colours and lines of the points on the model. No figure is made here that
 // the service did not send, but the distance between two of its pixels.
-import { farOut, FAR_OUT, length, two, type CheckResult, type CheckRow, type Unit } from './checkPoints.ts';
+import { farOut, FAR_OUT, length, near, two, type CheckResult, type CheckRow, type Unit } from './checkPoints.ts';
 
 export type Px = [number, number];
 export type V3 = [number, number, number];
@@ -31,7 +31,7 @@ export type MarkKind = 'given' | 'model' | 'survey';
 export const MARKS: { kind: MarkKind; name: string; shape: string; text: string }[] = [
   { kind: 'given', name: 'given', shape: 'yellow cross', text: 'where your observations file says the point is in this photograph' },
   { kind: 'model', name: 'model', shape: 'blue circle', text: 'where the model puts it: the point found from all its photographs, seen through this camera' },
-  { kind: 'survey', name: 'survey', shape: 'pink square', text: 'where the surveyed position falls, by the fit that left this point out' }
+  { kind: 'survey', name: 'survey', shape: 'pink square', text: 'where the surveyed position falls, by a fit that did not use this point' }
 ];
 
 /** Only the marks some photograph has: fewer than four points give no survey mark. */
@@ -113,15 +113,24 @@ export function stepOf(row: CheckRow, r: CheckResult): Step {
 
 /** The legend's steps, those that some drawn point has. */
 export function steps(r: CheckResult, unit: Unit): { step: Step; text: string }[] {
-  const used = new Set(r.points.filter((p) => p.at).map((p) => stepOf(p, r)));
+  // A control point with no figure of its own is told by its shape alone.
+  const used = new Set(r.points.filter((p) => p.at && !(p.role === 'control' && p.error === null)).map((p) => stepOf(p, r)));
   const median = r.error?.median ?? 0;
+  const of = r.points.some((p) => p.role !== undefined) ? near : length;
   const said: Record<Step, string> = {
-    within: `up to ${length(median, unit)} (the median)`,
-    above: `${length(median, unit)} to ${length(FAR_OUT * median, unit)}`,
-    far: `more than ${length(FAR_OUT * median, unit)}: far from the rest`,
+    within: `up to ${of(median, unit)} (the median)`,
+    above: `${of(median, unit)} to ${of(FAR_OUT * median, unit)}`,
+    far: `more than ${of(FAR_OUT * median, unit)}: far from the rest`,
     none: 'no figure independent of the fit'
   };
   return (['within', 'above', 'far', 'none'] as const).filter((s) => used.has(s)).map((step) => ({ step, text: said[step] }));
+}
+
+/** What the shapes of the drawn points mean, where some place the model. */
+export function roleKey(r: CheckResult): { role: 'control' | 'check' | 'aside'; text: string }[] {
+  const used = new Set(r.points.filter((p) => p.at).map((p) => p.role));
+  const said = { control: 'Triangle: control point, places the model', check: 'Other shapes: check point, held back', aside: 'Dashed: set aside, not used' };
+  return (['control', 'check', 'aside'] as const).filter((role) => used.has(role)).map((role) => ({ role, text: said[role] }));
 }
 
 export const drawnRows = (r: CheckResult) => r.points.filter((p): p is CheckRow & { at: V3 } => !!p.at);

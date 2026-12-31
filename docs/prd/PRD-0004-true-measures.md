@@ -54,9 +54,10 @@ says so.
 | Size, up and place from GPS in the files, applied after the solve | Built (ADR-0013) |
 | Surveyed points as check points: `label,X,Y,Z` and `photo,label,x,y`, fitted, each judged by a fit that left it out | Built (Studio's report, and the command line; `src/recon/ruler/control_points.py`) |
 | Check points seen on their photographs and on the model; the printed sheet seen on its photographs, by a fresh look | Built (Studio) |
+| Control points that size, turn and place a model when it is read, with check points held back ([ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)) | Built (Studio; the accuracy tool with `--point-roles`) |
 | A laser scan or reference cameras to compare with | Built, command line only (`src/recon/ruler/`) |
 | Known lengths between points of the model, as a file | Built, command line only (`src/recon/ruler/scale.py`) |
-| Control points that place the model; marking a point by hand; any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |
+| Marking a point by hand; any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |
 
 ## The data sets this is built on
 
@@ -99,8 +100,8 @@ how true the model is.**
 | Surveyed points, as a file | Add the file to the project, and mark each point if no file says where it is seen | Uses some to size, turn and place the model; holds the rest back | *Placed on 10 control points. At 12 check points: 8 mm typical, 31 mm largest.* |
 | GPS in the files | Nothing | As today, and later inside the solve | *Size and place from GPS, good to metres.* |
 
-- **Held back by default.** With six points or more, Recce holds some back without being asked, and
-  says which. A person may change the choice; they cannot hide it.
+- **Held back by default.** From 11 points seen in two photographs, Recce holds some back without
+  being asked, and says which. A person may change the choice; they cannot hide it.
 - **Every number carries where it comes from**: which points, which bars, how many photographs saw
   each, and what was left out and why.
 - **A point that does not fit is shown, not dropped in silence.** HovoPhoto40 has two such points; a
@@ -114,7 +115,7 @@ how true the model is.**
 | --- | --- |
 | 1 Photographs | A file of points or lengths joins the set, as a photograph does |
 | 2 Align | The markings found, the points marked, and what they give: size, up, place. "Take more, or go on?" also asks for a marking seen too seldom |
-| 3 to 5 | Nothing. The model is in its true frame from step 2 on |
+| 3 to 5 | Nothing. The model is placed when it is read; the products stay in the model's own frame until piece 7 |
 | 6 Finish | The report's own screen: what the model was placed on, the error at what was held back, and every limit. Measuring on the model |
 
 ### Measuring on the model
@@ -142,7 +143,7 @@ Each piece is usable alone and is proven on a named set before the next begins.
 | # | Piece | Proven on |
 | --- | --- | --- |
 | 1 | Check points in the Studio: the two files the accuracy tool reads, and the error at them in the report. **Built 2026-12-31** ([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) | HovoPhoto40, 2018 |
-| 2 | Control and check points: some place the model, the rest are held back | HovoPhoto40, all five years |
+| 2 | Control and check points: some place the model, the rest are held back. **Built 2026-12-31** ([ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)); run on 2018 only | HovoPhoto40, all five years |
 | 3 | Marking a point by hand, with Recce offering it in the other photographs | Iuvanum |
 | 4 | A bar by its two marked ends; several bars | Soneva |
 | 5 | More printed markings found by themselves: a coded board first | AquaMVS; then MANATEE |

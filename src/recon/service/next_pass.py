@@ -157,7 +157,10 @@ def _seen(project: Project, folder: Path, document: dict | None) -> next_pass.Se
     pieces, count = registration.get("pieces"), registration.get("registered")
     total = registration.get("photos")
     omitted = (sheet.get("inputs") or {}).get("omitted")
-    sized = measure_api.Scales(project).effective(folder.name)["state"] == "from-reference"
+    sized = measure_api.Scales(project).effective(folder.name)["state"] in (
+        "from-reference",
+        "from-points",
+    )
     size = None if sized else next((v for k, v in _SIZE.items() if k in shown), None)
     cameras, points = _solved(project, folder, sheet)
     return next_pass.Seen(

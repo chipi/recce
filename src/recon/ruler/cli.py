@@ -51,12 +51,17 @@ def configure(parser: argparse.ArgumentParser) -> None:
         ("--reference-transform", "JSON: model coordinates to the reference surface's"),
     ):
         p.add_argument(name, type=Path, help=said)
-    # The old names stay: scripts give them.
-    for name, old, said in (
-        ("--check-points", "--control-points", "CSV label,X,Y,Z of surveyed points"),
-        ("--check-observations", "--control-observations", "CSV photo,label,x,y: where seen"),
+    for name, dest, said in (
+        ("--check-points", "control_points", "CSV label,X,Y,Z of surveyed points"),
+        ("--check-observations", "control_observations", "CSV photo,label,x,y: where seen"),
     ):
-        p.add_argument(name, old, dest=old[2:].replace("-", "_"), type=Path, help=said)
+        p.add_argument(name, dest=dest, type=Path, help=said)
+    p.add_argument(
+        "--point-roles",
+        type=Path,
+        help="which points place the model and which check it: a project's roles.json, or the"
+        " word default",
+    )
     p.add_argument("--reference-kind", help="what the reference is, kept in the scorecard")
     c = sub.add_parser(
         "compare", help="the ranges of scorecards: of one set, or of one before and after"
@@ -92,6 +97,7 @@ def _measure(args: argparse.Namespace) -> int:
                 transform=args.reference_transform,
                 control_points=args.control_points,
                 control_observations=args.control_observations,
+                point_roles=args.point_roles,
                 kind=args.reference_kind,
             ),
         )

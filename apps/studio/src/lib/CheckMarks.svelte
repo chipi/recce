@@ -1,7 +1,7 @@
 <script lang="ts">
   // Check points over the 3D view: a button at each usable point's place in the model, in the
   // shape and colour of its error, and a line towards where the survey has it.
-  import { length, type CheckResult, type Unit } from './checkPoints.ts';
+  import { length, near, type CheckResult, type Unit } from './checkPoints.ts';
   import { drawnRows, lineEnd, stepOf, stretch } from './checkViews.ts';
   import type { StudioScene } from './scene.ts';
 
@@ -23,7 +23,9 @@
       return at ? [{ row, at, line, step: stepOf(row, result) }] : [];
     });
   });
-  const says = (label: string, error: number | null) => `Check point ${label}: ${error === null ? 'no independent figure' : `${length(error, unit)} from the survey, left out of the fit`}. Show its photographs`;
+  const KIND = { control: 'Control point', check: 'Check point', aside: 'Point set aside' };
+  const says = (row: { label: string; error: number | null; role?: keyof typeof KIND | null }) =>
+    `${KIND[row.role ?? 'check']} ${row.label}: ${row.error === null ? (row.role === 'control' ? 'places the model' : 'no independent figure') : `${(row.role ? near : length)(row.error, unit)} from the survey, by a fit that did not use it`}. Show its photographs`;
 </script>
 
 <div class="marks">
@@ -37,8 +39,8 @@
     {/each}
   </svg>
   {#each spots as s (s.row.label)}
-    <button class={[s.step, chosen === s.row.label && 'chosen']} style:left="{s.at.x}px" style:top="{s.at.y}px" aria-label={says(s.row.label, s.row.error)} title={says(s.row.label, s.row.error)} onclick={() => onpick(s.row.label)}>
-      <i class={['checkmark', s.step]} aria-hidden="true">{s.step === 'far' ? '!' : ''}</i>
+    <button class={[s.step, chosen === s.row.label && 'chosen']} style:left="{s.at.x}px" style:top="{s.at.y}px" aria-label={says(s.row)} title={says(s.row)} onclick={() => onpick(s.row.label)}>
+      <i class={['checkmark', s.step, s.row.role !== 'check' && s.row.role]} aria-hidden="true">{s.step === 'far' ? '!' : ''}</i>
       <span class="mono" aria-hidden="true">{s.row.label}</span>
     </button>
   {/each}
