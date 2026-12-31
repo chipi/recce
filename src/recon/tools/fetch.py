@@ -113,9 +113,10 @@ def _transfer(client, download, part, have, check, report) -> None:
 
 
 def _open(client: httpx.Client, address: str, have: int) -> httpx.Response:
-    """The answer that carries the file, having followed only the listed host to its asset host."""
+    """The answer that carries the file, having followed the listed host only to itself, as for a
+    renamed repository, or to its asset host."""
     url = httpx.URL(address)
-    allowed = ASSET_HOSTS.get(url.host, ())
+    allowed = (url.host, *ASSET_HOSTS.get(url.host, ()))
     headers = {"Range": f"bytes={have}-"} if have else {}
     for _ in range(_MOST_REDIRECTS + 1):
         response = client.send(client.build_request("GET", url, headers=headers), stream=True)

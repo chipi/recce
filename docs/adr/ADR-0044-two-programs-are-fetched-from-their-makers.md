@@ -56,6 +56,9 @@ is the one Recce was tested with, not that it is free of faults or that its make
 - Whether having the app fetch an AGPL program from its maker carries any duty is not reviewed.
 - The Studio that computes calls `recon.tools` when a person asks
   ([contract](RC-TA.md#contractsprograms)); its node finds what was installed.
+- 2026-12-31: a redirect that stays on the listed host is followed too, over https and within the
+  same five, so that a repository its maker renames is still found. The hash of the file is checked
+  as before.
 
 ## Alternatives considered
 

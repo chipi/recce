@@ -2701,7 +2701,9 @@ computer finds what it installed in the folder `RECCE_TOOLS_DIR` names.
 | `install(name, home, progress, cancel)` | The folder of the programs. `progress(phase, done, total)` with `downloading`, `checking`, `installing`; `cancel` is a `threading.Event` |
 | `bin_dir(name, home)`, `remove(name, home)` | The folder, or none; every version and unfinished download Recce put there |
 
-Each failure is a `ProgramError` whose text is one sentence for a person. One process at a time
+A redirect is followed only over https, with no port or login in the address, to the listed host
+itself or its asset host, five at most. Each failure is a `ProgramError` whose text is one sentence
+for a person. One process at a time
 installs or removes a program.
 
 **Over it, the Studio.** Only one that computes (`--local-compute`) downloads, and only when asked

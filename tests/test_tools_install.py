@@ -753,3 +753,39 @@ def test_the_lock_is_free_while_a_copy_of_its_file_is_open(home, monkeypatch):
     finally:
         for copy in copies:
             os.close(copy)
+
+
+def _moved(standin, home, where) -> dict:
+    """The maker's repository was renamed: the listed address answers with another on its host."""
+    programs = listed(standin)
+    path = httpx.URL(programs["demo"].platforms[PLATFORM].url).path
+    standin.routes[(HOST, "/renamed/demo.zip")] = standin.routes[(HOST, path)]
+    standin.routes[(HOST, path)] = {"location": where}
+    return programs
+
+
+@pytest.mark.parametrize("where", [f"https://{HOST}/renamed/demo.zip", "/renamed/demo.zip"])
+def test_a_redirect_on_the_listed_host_is_followed(standin, home, where):
+    programs = _moved(standin, home, where)
+    install(standin, programs, home)
+    assert installed(programs, home)
+    assert [r.url.host for r in standin.seen] == [HOST, HOST, ASSETS]
+
+
+@pytest.mark.parametrize(
+    "where", [f"http://{HOST}/x", f"https://me@{HOST}/x", f"https://{HOST}:8443/x"]
+)
+def test_a_redirect_on_the_listed_host_keeps_the_rules(standin, home, where):
+    programs = _moved(standin, home, where)
+    with pytest.raises(tools.UntrustedAddressError):
+        install(standin, programs, home)
+    assert len(standin.seen) == 1 and not installed(programs, home)
+
+
+def test_redirects_on_the_listed_host_end(standin, home):
+    programs = listed(standin)
+    url = programs["demo"].platforms[PLATFORM].url
+    standin.routes[(HOST, httpx.URL(url).path)] = {"location": url}
+    with pytest.raises(tools.UntrustedAddressError) as refused:
+        install(standin, programs, home)
+    assert refused.value.detail == "too many redirects" and len(standin.seen) == 6
