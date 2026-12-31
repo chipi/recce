@@ -2097,12 +2097,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             said = parse_meta(meta)
             statuses = integrity.check_declared(said, parts, hashes)
             up = parse_upload(said, parts, hashes["image"], run["pose_convention"])
-            # Before it is stored: a project that holds photographs has its workflow.
+            photo, new = store_upload(project, rt, run_id, up[0], up, statuses=statuses)
+            # Once it is stored, so that a refused one settles nothing; before the preview has it.
             captured = "depth" in parts or run["pose_convention"] is not None
             name = image.filename or ""
             if wf.choose_first(project, workflows, [name], captured):
                 rt.follow_workflow()
-            photo, new = store_upload(project, rt, run_id, up[0], up, statuses=statuses)
         except OSError as exc:
             if exc.errno != errno.ENOSPC:
                 raise

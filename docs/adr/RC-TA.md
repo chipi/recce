@@ -701,8 +701,8 @@ other: it is listed as unreadable, and an import from it is refused (`422`).
 A project made without a workflow has `"workflow": null` in `recce/project.json`. A record without
 the key is a project from before workflows, and reads as `iphone`; an older Recce reads the null the
 same way. `recon.workflows.choose_first` writes the choice, once, as the first photographs arrive:
-at an import or an upload's finish before its runs are made, and at a run's first photograph before
-it is stored. A workflow the import names is written as it is. Without one, `recon.workflows.suggest`
+at an import or an upload's finish before its runs are made, and at a run's first photograph once
+it is stored: a photograph that is refused chooses nothing. A workflow the import names is written as it is. Without one, `recon.workflows.suggest`
 decides: depth or a pose convention gives `iphone`, only videos `action`, only RAW files `dslr`, and
 anything else `camera`. A project that holds photographs and still has the null got them from an
 older Recce: it is written as `iphone` when it is opened.

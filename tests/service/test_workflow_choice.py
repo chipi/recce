@@ -11,6 +11,7 @@ from test_import import jpeg_bytes, settle
 from test_videos import write_video
 from test_workflows_routes import meta_file, mine, new_project, project_workflow
 
+from recon import limits
 from recon import workflows as wf
 from recon.project.store import Project, workflow_ref
 from recon.service import home, products
@@ -276,3 +277,14 @@ def test_a_dslr_pass_goes_without_the_splat_where_no_node_can_train_one():
     kept, _, said = products.leave_out(wanted, {"targets": targets}, {"nodes": [node]})
     assert kept == ["mesh_dense"]
     assert said == ["No splat: no render node here can train one"]
+
+
+def test_a_first_photograph_that_is_refused_settles_no_workflow(client, app, monkeypatch):
+    pid = new_project(client)
+    run = start_run(client, pid, HEADER)
+    monkeypatch.setattr(limits, "PHOTOGRAPHS", 0)
+    assert upload(client, pid, run, 1).status_code == 422
+    assert recorded(app, pid) is None
+    monkeypatch.undo()
+    assert upload(client, pid, run, 1).status_code == 202
+    assert recorded(app, pid)["id"] == "iphone"
