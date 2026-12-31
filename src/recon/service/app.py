@@ -1743,12 +1743,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return rows
         return rows + [_damaged_row(fault) for fault in damaged]
 
+    def receiving(project: Project) -> set[str]:
+        """The runs a photograph arrived for lately. Held in memory: after a restart no open run
+        is said to receive until one does."""
+        return {run for pid, run in traffic.captured(activity.CAPTURE_S) if pid == project.id}
+
     @protected.get("/projects/{project_id}")
     def project_detail(project_id: str) -> dict:
         project = project_of(project_id)
         detail = project.detail()
-        # Held in memory: after a restart no open run is said to receive until one does.
-        lately = {run for pid, run in traffic.captured(activity.CAPTURE_S) if pid == project.id}
+        lately = receiving(project)
         for row in detail["runs"]:
             if row["ended_at"] is None:
                 row["receiving"] = row["run_id"] in lately
@@ -2219,6 +2223,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         _may_end(run, phone_of(request))
         if run["ended_at"]:
             return {"ok": True, "inventory": integrity.ended_inventory(project, run_id)}
+        # What the Studio's page knows of a run is seconds old: a phone's run that is receiving
+        # is not ended under it. The phone itself is never refused this way.
+        by_a_phone = str(run["notes"] or "").startswith(empty_runs.made_by(""))
+        if phone_of(request) is None and by_a_phone and run_id in receiving(project):
+            raise HTTPException(409, "Photographs are still arriving for this run.")
         body = body or EndBody()
         try:
             manifest = client_json.end_manifest(body.manifest)
@@ -4335,6 +4344,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         used_workflow = workflows.get(ref["id"], ref["version"])
         asked = {"workflow": {"id": ref["id"], "version": ref["version"]}, "recorded": recorded}
         asked |= {"off": list(off), **body.model_dump()}
+        # The pass an addition is for: tried again, it is for that one or none.
+        asked["onto"] = adding.get("onto")
         ref, params = _recorded_as(workflows, recorded, ref, params)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
@@ -4432,7 +4443,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         steps = [*add, *held]
         if previous is None:
             return {"steps": steps, "redo": False}
-        had = {"had_pass": True}
+        had = {"had_pass": True, "onto": previous.name}
         if why:
             dropped = products_mod.not_kept(sheet, steps, why, resolved, view or {}, **of)
             return had | {"steps": steps, "redo": True, "dropped": dropped}
@@ -4485,12 +4496,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def retry_job(project_id: str, job_id: str, request: Request) -> dict:
         with switch_lock:
             asked, snapshot = retry.asked_of(project_of(project_id), workflows, job_id)
-            body = FullPassBody(**{k: asked[k] for k in FullPassBody.model_fields})
+            body = FullPassBody(**{k: asked[k] for k in FullPassBody.model_fields if k in asked})
             return start_full_pass(
                 project_id,
                 body,
-                off=tuple(asked["off"]),
-                recorded=asked["recorded"],
+                off=tuple(asked.get("off") or ()),
+                recorded=asked.get("recorded"),
                 here=import_api.is_local(request),
                 ref=asked["workflow"],
                 snapshot=snapshot,

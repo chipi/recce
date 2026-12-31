@@ -6,7 +6,7 @@
   import CheckPhotos from './CheckPhotos.svelte';
   import Dialog from './ui/Dialog.svelte';
   import { api } from './api.ts';
-  import { countLine, errorLine, farOut, farOutLine, length, MOST_BYTES, type CheckRow, NOT_USED, rowNote, sizeLine, sorted, UNITS, type CheckPoints, type Unit } from './checkPoints.ts';
+  import { countLine, errorLine, farOut, farOutLine, length, MOST_BYTES, type CheckRow, NOT_USED, rowNote, sorted, two, UNITS, type CheckPoints, type Unit } from './checkPoints.ts';
 
   let {
     project,
@@ -109,19 +109,21 @@
     {#if result}
       {#if result.points_given}<p>{countLine(result)}</p>{/if}
       <p class={['figure', result.state !== 'figure' && 'not']}>{errorLine(result, kept)}</p>
-      {#if sizeLine(result)}<p>{sizeLine(result)}</p>{/if}
+      {#if result.near_line}<p class="warn">{result.near_line}</p>{/if}
+      {#if result.size.words}<p>{result.size.words}</p>{/if}
       {#if farOutLine(result)}<p class="warn">{farOutLine(result)}</p>{/if}
       <p class="note">{NOT_USED}</p>
       {#if result.points.length}
         <p class="note">Open a point to see it on its photographs.</p>
         <table aria-label="Check points">
-          <thead><tr><th>Point</th><th>Photographs</th><th>Error, left out</th><th></th></tr></thead>
+          <thead><tr><th>Point</th><th>Photographs</th><th>Error, left out</th><th>Pixels off in its photographs</th><th></th></tr></thead>
           <tbody>
             {#each sorted(result.points) as p (p.label)}
               <tr class={[far.has(p.label) && 'far']}>
                 <td><button type="button" class="point mono" onclick={() => (opened = p)} title="Point {p.label} on the photographs that see it">{p.label}</button></td>
                 <td class="mono">{p.photographs ?? ''}</td>
                 <td class="mono">{p.error === null ? '' : length(p.error, kept)}</td>
+                <td class="mono">{p.pixels === null ? '' : two(p.pixels)}</td>
                 <td>{rowNote(p, far)}</td>
               </tr>
             {/each}
@@ -191,7 +193,7 @@
   .err { color: var(--error-ink); }
   table { border-collapse: collapse; justify-self: start; font-size: var(--fs-sm); }
   th, td { text-align: left; padding: var(--sp-1) var(--sp-4) var(--sp-1) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-  th { color: var(--text-dim); font-weight: 500; }
+  th { color: var(--text-dim); font-weight: 500; overflow-wrap: normal; }
   tr.far { color: var(--warn-ink); }
   .point { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font-size: inherit; }
   form { display: grid; gap: var(--sp-3); justify-items: start; }

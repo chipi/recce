@@ -31,6 +31,13 @@ looks true and is not: an error left over at the points a fit used is small by c
   pixel distance between two marks.
 - A datasheet as the Studio serves it, a share and the agent's quality view carry the result as one
   line in place of "No accuracy check"; without a figure the line says why there is none.
+- **The one line carries what the report says of the model's size**, in the same words: how much
+  larger or smaller it is than the points say, or that the fit sized it for this check only. No
+  agreement of sizes is said finer than a left-out point's typical error across the points' spread.
+- **A model that does not fit the points is said as that**, with the size of the misfit, and not as
+  missing data. Points that lie nearly on a line are warned of.
+- **With fewer than six usable points all of them are fitted** by least squares: the robust fit's
+  three of a triple are then more than half of the points, and which three it keeps is chance.
 
 ## Alternatives considered
 
@@ -49,6 +56,13 @@ looks true and is not: an error left over at the points a fit used is small by c
 - A region of a photograph is served at up to its full detail, decoded anew on each request, and
   the printed scale sheet is looked for again when asked, because the pass keeps no corners. That
   look is stated as its own, not the pass's record.
+- The ruler's figures for check points change (which points are fitted, one photograph under two
+  names counts once, duplicate labels and names are refused, numbers are read strictly and may
+  reach 1e11), so the ruler is version 0.6 and earlier scorecards are measured again.
+- One computation at a time runs for a project, and a result is kept until the files, the pass or
+  the records of the photographs it rests on change.
+- A kept file that cannot be read is said in fixed words: an exception's own text can name a
+  folder, and the line reaches a share.
 - The figure holds for the photographs and points given. It says nothing of parts of the model far
   from them.
 - Control points, which place the model, are a later piece.

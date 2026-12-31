@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
@@ -22,11 +23,12 @@ from pydantic import BaseModel, Field
 
 from recon.project import Project, scale
 from recon.project.store import atomic_write, now_iso
-from recon.ruler import control_points
+from recon.ruler import control_points, names
 from recon.ruler.load import Reconstruction, Runs, cameras_of
-from recon.ruler.names import name_of
+from recon.safe import UnsafeNameError
 from recon.service import measure_api
 from recon.service.runtime import ProjectRuntime
+from recon.similarity import spread
 
 log = logging.getLogger("recon.service")
 
@@ -42,9 +44,30 @@ _UNIT_WORDS = {"m": "m", "mm": "mm", "ft": "ft", "unknown": "in the units of the
 _NOT_FULL = "check points are judged on a full pass"
 _UNREADABLE = "the pass's cameras or the photographs' records cannot be read"
 _CACHED = 16
+_UNKEPT = "the kept file could not be read"
+# What of a photograph's record the computing reads.
+_READ = ("source_name", "name", "width", "height", "pose", "intrinsics", "tracking_state")
+# The second axis of the points' spread as a share of the first, under which they are nearly a line.
+NEAR_LINE = 0.05
+# No agreement of sizes is said finer than this, whatever the points resolve.
+_LEAST_PERCENT = 0.05
+_NEAR_LINE_SAID = (
+    "The points lie nearly on a line: the figure says nothing of the model away from that line."
+)
+_NO_SIZE = (
+    "The model has no size. The comparison sized it for this check only; the model itself still"
+    " has no size."
+)
+_UNIT_UNKNOWN = (
+    "The unit of the points is not given, so the model's size is not compared with theirs:"
+    " the fit sized the model for this check only."
+)
+# Kept with a result for the words made of it, and not served.
+_PRIVATE = ("model_unit_in_points", "size_floor_percent", "sightings")
 
 _cache: OrderedDict[tuple, dict] = OrderedDict()
 _cache_lock = threading.Lock()
+_computing: dict[str, threading.Lock] = {}  # one computation at a time per project
 _write_lock = threading.Lock()
 
 
@@ -71,10 +94,17 @@ def _parsed(points: str, observations: str) -> tuple[dict, list]:
 
 
 def _read(project: Project, name: str) -> str:
-    path = _file(project, name)
-    if path.stat().st_size > MOST_BYTES:
+    """A kept file's text. ValueError in fixed words: an exception's own can name a folder, and
+    with it a person, and the sentence reaches a share."""
+    try:
+        path = _file(project, name)
+        large = path.stat().st_size > MOST_BYTES
+        text = "" if large else path.read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeError, UnsafeNameError):
+        raise ValueError(_UNKEPT) from None
+    if large:
         raise ValueError(f"{name}: larger than {MOST_BYTES >> 20} MB")
-    return path.read_bytes().decode("utf-8-sig")
+    return text
 
 
 def _present(project: Project) -> bool:
@@ -158,6 +188,9 @@ def _unjudged(why: str, points: int) -> dict:
         "ambiguous_names": [],
         "unknown_labels": [],
         "model_unit_in_points": None,
+        "size_floor_percent": None,
+        "misfit": None,
+        "near_line": False,
         "sightings": {},
     }
 
@@ -166,7 +199,7 @@ def _rounded(values: np.ndarray | None, places: int) -> list[float] | None:
     return None if values is None else [round(float(v), places) for v in values]
 
 
-def _sighting(view, names: Runs, point: np.ndarray | None, back: np.ndarray | None) -> dict:
+def _sighting(view, runs: Runs, point: np.ndarray | None, back: np.ndarray | None) -> dict:
     """One photograph that sees a point: where the person gave it, and where the model and the
     survey put it, in pixels of the photograph at its full size."""
     in_front, model = (None, None) if point is None else view.projected(point)
@@ -176,7 +209,7 @@ def _sighting(view, names: Runs, point: np.ndarray | None, back: np.ndarray | No
     return {
         "run_id": view.camera.run_id,
         "photo_id": view.camera.photo_id,
-        "name": name_of(view.camera.key, names),
+        "name": names.name_of(view.camera.key, runs),
         "width": width,
         "height": height,
         "given": _rounded(view.pixel, 2),
@@ -186,6 +219,31 @@ def _sighting(view, names: Runs, point: np.ndarray | None, back: np.ndarray | No
         "in_front": in_front,
         "inside": inside,
     }
+
+
+def _basis(folder: Path, runs_dir: Path) -> str:
+    """What of the runs' records a pass's figures rest on, as one hash: a photograph stored
+    since, that the pass knows nothing of, changes nothing."""
+    rec = Reconstruction(folder)
+    runs = Runs(runs_dir)
+    cameras, _why = cameras_of(rec, runs)
+    keys = {c.key for c in cameras or []}
+    if cameras:
+        keys |= set(names.given(rec.sheet, runs, cameras))
+    read = []
+    for key in sorted(keys, key=str):
+        record = runs.record(key)
+        said = None if record is None else [record.get(f) for f in _READ] + ["depth" in record]
+        read.append([key, said])
+    return hashlib.sha256(json.dumps(read, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _round_up(value: float) -> float:
+    """To two figures, never downwards."""
+    if not value > 0:
+        return 0.0
+    step = 10.0 ** (math.floor(math.log10(value)) - 1)
+    return math.ceil(value / step - 1e-9) * step
 
 
 def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
@@ -199,7 +257,7 @@ def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
     mine = np.array([positions[n] for n in labels]).reshape(-1, 3)
     theirs = np.array([surveyed[n] for n in labels]).reshape(-1, 3)
     # Where the fit that left a point out has the survey's position, in the model.
-    fits = control_points.left_out_fits(labels, mine, theirs)
+    fits = control_points.left_out_fits(labels, mine, theirs) if fit else {}
     survey_at = {label: f.back(surveyed[label]) for label, f in fits.items()}
     sightings = {
         label: [
@@ -223,6 +281,7 @@ def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
                 "usable": "not_measured" not in found,
                 "at": _rounded(positions.get(label), 6),
                 "survey_at": _rounded(survey_at.get(label), 6),
+                "pixels": found.get("triangulation_reprojection_px"),
             }
         )
     error = None
@@ -233,6 +292,15 @@ def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
             "max": float(values.max()),
             "points": len(values),
         }
+    near_line, floor = False, None
+    if fit:
+        used = np.array([surveyed[label] for label, f in said["per_point"].items()
+                         if "not_measured" not in f])  # fmt: skip
+        axes = np.linalg.svd(used - used.mean(axis=0), compute_uv=False)
+        near_line = bool(axes[1] < NEAR_LINE * axes[0])
+        # The size is known no finer than a left-out point is, across the points' spread.
+        if error and (wide := spread(used)) > 0:
+            floor = _round_up(max(_LEAST_PERCENT, 100 * error["median"] / wide))
     state = "figure" if error else "fit" if fit else "none"
     why = None
     if not fit:
@@ -253,6 +321,9 @@ def _computed(folder: Path, runs_dir: Path, surveyed: dict, seen: list) -> dict:
         # Units of the points for one unit of the model, by the fit.
         "model_unit_in_points": fit.scale if fit else None,
         "sightings": sightings,
+        "size_floor_percent": floor,
+        "misfit": said.get("misfit"),
+        "near_line": near_line,
     }
 
 
@@ -268,25 +339,29 @@ def judged(project: Project, folder: Path | None) -> dict | None:
     if folder is None:
         return _unjudged(_NOT_FULL, len(surveyed))
     runs_dir = project.runs_dir
-    key = (
-        hashlib.sha256(json.dumps([points, observations]).encode()).hexdigest(),
-        _stamp(folder / "datasheet.json"),
-        _stamp(folder / "cameras.json"),
-        *(_stamp(p) for p in sorted(runs_dir.glob("*/images.json"))),
-    )
     with _cache_lock:
-        if key in _cache:
-            _cache.move_to_end(key)
-            return _cache[key]
-    try:
-        found = _computed(folder, runs_dir, surveyed, seen)
-    except Exception:  # a pass that came in with an archive, or one a library refuses
-        log.warning("%s: its check points are not judged", folder, exc_info=True)
-        return _unjudged(_UNREADABLE, len(surveyed))
-    with _cache_lock:
-        _cache[key] = found
-        while len(_cache) > _CACHED:
-            _cache.popitem(last=False)
+        computing = _computing.setdefault(str(project.path), threading.Lock())
+    # The datasheet and the report ask at once: the second waits and takes the first's answer.
+    with computing:
+        try:
+            key = (
+                hashlib.sha256(json.dumps([points, observations]).encode()).hexdigest(),
+                _stamp(folder / "datasheet.json"),
+                _stamp(folder / "cameras.json"),
+                _basis(folder, runs_dir),
+            )
+            with _cache_lock:
+                if key in _cache:
+                    _cache.move_to_end(key)
+                    return _cache[key]
+            found = _computed(folder, runs_dir, surveyed, seen)
+        except Exception:  # a pass that came in with an archive, or one a library refuses
+            log.warning("%s: its check points are not judged", folder, exc_info=True)
+            return _unjudged(_UNREADABLE, len(surveyed))
+        with _cache_lock:
+            _cache[key] = found
+            while len(_cache) > _CACHED:
+                _cache.popitem(last=False)
     return found
 
 
@@ -309,9 +384,36 @@ def _length(value: float) -> str:
     return np.format_float_positional(float(f"{value:.2g}"), trim="-")
 
 
-def limit_line(result: dict, unit: str) -> str:
-    """The datasheet's line about an accuracy check, for what reads limits as sentences (the
-    phone, a share, an agent). The Studio's report says the same in full."""
+def size_words(size: dict, floor: float | None) -> str:
+    """What the report and the one line say of the model's size; `floor` is the finest agreement
+    in percent that the points can resolve, None without a figure."""
+    if size["state"] == "no-size":
+        return _NO_SIZE
+    if size["state"] == "unit-unknown":
+        return _UNIT_UNKNOWN
+    if size["state"] != "compared":
+        return ""
+    percent = size["percent"]
+    if floor is None and abs(percent) < _LEAST_PERCENT:
+        return "These points cannot say how closely the model's size and theirs agree."
+    if floor is not None and abs(percent) < floor:
+        return f"The model's size and the points' agree within {_length(floor)}%."
+    direction = "larger" if percent > 0 else "smaller"
+    return f"The model is {_length(abs(percent))}% {direction} than the points say."
+
+
+def misfit_words(misfit: dict, unit: str) -> str:
+    apart = f"{_length(misfit['rms'])} {_UNIT_WORDS[unit]}"
+    if unit == "unknown":
+        apart = f"{_length(misfit['rms'])} units of the points"
+    return (
+        f"The model does not fit these points: fitted to them as closely as it can be, they stay"
+        f" {apart} apart (root mean square), {_length(100 * misfit['share'])}% of their spread."
+        " Check the unit, the labels and where each point is seen."
+    )
+
+
+def _checked(result: dict, unit: str) -> str:
     words = _UNIT_WORDS[unit]
     if result["state"] == "figure":
         error = result["error"]
@@ -323,14 +425,34 @@ def limit_line(result: dict, unit: str) -> str:
             else f"{median} {words} typical (median), {largest} {words} largest"
         )
         return f"Checked at {many} surveyed points, each by a fit that left it out: {figures}."
-    if result["points_usable"] is None:
-        return f"No accuracy check: {result['why']}."
-    return (
-        f"No accuracy check: {result['points_usable']} of {result['points_given']} surveyed points"
-        f" could be used, and a figure independent of the fit needs {LEAST_FOR_FIGURE}."
-        if result["points_usable"] < LEAST_FOR_FIGURE
-        else f"No accuracy check: {result['why']}."
-    )
+    if result["misfit"]:
+        return misfit_words(result["misfit"], unit)
+    usable = result["points_usable"]
+    if usable is not None and (
+        usable < 3 or (usable < LEAST_FOR_FIGURE and result["state"] == "fit")
+    ):
+        return (
+            f"No accuracy check: {usable} of {result['points_given']} surveyed points could be"
+            f" used, and a figure independent of the fit needs {LEAST_FOR_FIGURE}."
+        )
+    return f"No accuracy check: {result['why']}."
+
+
+def _size_of(
+    project: Project, folder: Path | None, result: dict, unit: str, live: Callable | None = None
+) -> dict:
+    factor = None
+    if folder is not None:
+        factor = measure_api.Scales(project, live).effective(folder.name)["factor"]
+    size = size_said(result, unit, factor)
+    return size | {"words": size_words(size, result["size_floor_percent"])}
+
+
+def limit_line(result: dict, unit: str, size: dict) -> str:
+    """The datasheet's line about an accuracy check, for what reads limits as sentences (the
+    phone, a share, an agent). The Studio's report says the same in full."""
+    near = _NEAR_LINE_SAID if result["near_line"] else ""
+    return " ".join(s for s in (_checked(result, unit), near, size["words"]) if s)
 
 
 def in_sheet(project: Project, folder: Path | None, sheet: dict) -> dict:
@@ -340,7 +462,8 @@ def in_sheet(project: Project, folder: Path | None, sheet: dict) -> dict:
     result = judged(project, folder) if isinstance(limits, list) else None
     if result is None:
         return sheet
-    line = limit_line(result, (given(project) or {}).get("unit", "unknown"))
+    unit = (given(project) or {}).get("unit", "unknown")
+    line = limit_line(result, unit, _size_of(project, folder, result, unit))
     unchecked = measure_api._UNCHECKED  # the one sentence, kept there
     said = [line if text == unchecked else text for text in limits]
     return {**sheet, "limits": said if unchecked in limits else [line, *said]}
@@ -392,17 +515,16 @@ def add_routes(
         result = judged(project, folder)
         if kept is None or result is None:
             return out | {"result": None, "limit": None}
-        factor = None
-        if folder is not None:
-            scales = measure_api.Scales(project, runtime(project).snapshot)
-            factor = scales.effective(folder.name)["factor"]
-        size = size_said(result, kept["unit"], factor)
-        kept_back = ("model_unit_in_points", "sightings")
-        shown = {k: v for k, v in result.items() if k not in kept_back}
-        return out | {
-            "result": shown | {"size": size},
-            "limit": limit_line(result, kept["unit"]),
+        unit = kept["unit"]
+        size = _size_of(project, folder, result, unit, runtime(project).snapshot)
+        shown = {k: v for k, v in result.items() if k not in _PRIVATE}
+        misfit = result["misfit"]
+        shown |= {
+            "size": size,
+            "misfit": misfit and misfit | {"words": misfit_words(misfit, unit)},
+            "near_line": _NEAR_LINE_SAID if result["near_line"] else None,
         }
+        return out | {"result": shown, "limit": limit_line(result, unit, size)}
 
     @router.get("/projects/{project_id}/check-points")
     def check_points(request: Request, project_id: str, reconstruction: str | None = None) -> dict:

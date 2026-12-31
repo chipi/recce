@@ -154,7 +154,7 @@ def test_points_that_are_right_leave_nothing_over_and_the_unit_is_carried(client
     assert result["state"] == "figure" and result["points_usable"] == 6
     assert result["error"]["points"] == 6 and result["error"]["max"] < 1e-5
     assert by_label(result)["P0"]["photographs"] == CAMERAS
-    assert result["size"] == {"state": "no-size", "percent": None}
+    assert (result["size"]["state"], result["size"]["percent"]) == ("no-size", None)
     (line,) = [x for x in limits(client, pid) if "surveyed points" in x]
     assert line.startswith("Checked at 6 of 6 surveyed points") and " ft typical" in line
     assert UNCHECKED not in limits(client, pid)
@@ -209,10 +209,13 @@ def test_fewer_than_four_usable_points_give_no_independent_figure(client, app, p
     assert result["points_usable"] == usable
     assert all(r["error"] is None for r in result["points"])
     assert (result["size"]["percent"] is None) == (state == "none")
-    assert said["limit"] == (
+    expected = (
         f"No accuracy check: {usable} of 6 surveyed points could be used, and a figure"
         " independent of the fit needs 4."
     )
+    if state == "fit":  # three points fit the model, and the fit says how its size compares
+        expected += " The model is 50% smaller than the points say."
+    assert said["limit"] == expected
     assert said["limit"] in limits(client, pid)
 
 
@@ -234,7 +237,7 @@ def test_without_a_full_pass_the_points_are_kept_and_not_judged(client, app, pid
         (",1,2,3\n", "p,a,1,2\n", "points file: line 1 holds no usable label"),
         ("a,1,2,3\n", "p,a,1,2\np,a,3,4\n", "observations file: line 2 gives a point in a"),
         ("a,1,2,3\n", "p,a,one,two\nq,a,1,z\n", "observations file: line 2 holds no number"),
-        ("a;1;2;3\n", "p,a,1,2\n", "points file: line 1 has not 4 fields"),
+        ("a;1;2;3\n", "p,a,1,2\n", "points file: this file seems to use ';' between values"),
         ("\x00\x01binary", "p,a,1,2\n", "points file: line 1"),
         ("", "p,a,1,2\n", "points file: it holds no point"),
         ("a,1,2,3\n", "photo,label,x,y\n", "observations file: it holds no observation"),

@@ -4,8 +4,8 @@ import type { CheckResult, CheckRow } from '../src/lib/checkPoints.ts';
 import { besideCrop, copyLine, cornerCrop, cropOf, drawnRows, lengthLine, lineEnd, lineLine, lookedLine, marksShown, notDrawn, stepOf, steps, stretch, viewOf, worstFirst, type Sighting } from '../src/lib/checkViews.ts';
 
 const seen = (more: Partial<Sighting> = {}): Sighting => ({ run_id: 'r', photo_id: 'p', name: 'DSC1.JPG', width: 4000, height: 3000, given: [1000, 800], model: [1003, 804], survey: null, offset_px: 5, in_front: true, inside: true, ...more });
-const row = (label: string, error: number | null, more: Partial<CheckRow> = {}): CheckRow => ({ label, photographs: 4, error, why: null, usable: true, at: [0, 0, 0], survey_at: null, ...more });
-const result = (points: CheckRow[], median = 0.01): CheckResult => ({ state: 'figure', why: null, points_given: points.length, points_usable: points.length, error: { median, max: 0.05, points: points.length }, points, left_out: { total: 0, first: [] }, ambiguous_names: [], unknown_labels: [], size: { state: 'no-size', percent: null } });
+const row = (label: string, error: number | null, more: Partial<CheckRow> = {}): CheckRow => ({ label, photographs: 4, error, why: null, usable: true, at: [0, 0, 0], survey_at: null, pixels: 0.4, ...more });
+const result = (points: CheckRow[], median = 0.01): CheckResult => ({ state: 'figure', why: null, points_given: points.length, points_usable: points.length, error: { median, max: 0.05, points: points.length }, points, left_out: { total: 0, first: [] }, ambiguous_names: [], unknown_labels: [], size: { state: 'no-size', percent: null, words: '' }, misfit: null, near_line: null });
 
 test('a crop is square about the given pixel, holds the model mark and stays in the photograph', () => {
   assert.deepEqual(cropOf(seen()), { x: 880, y: 680, w: 240, h: 240 });

@@ -32,11 +32,13 @@
       {#if said.package}
         <p>This package is distributed under the GNU General Public License, version 3 or any later version ({said.package}). You may use it for any purpose, change it and pass it on, under the same licence and with its source. It comes with no warranty.</p>
         <p>Recce's own source is {said.source} and stays so.</p>
+      {:else if said.from !== 'environment'}
+        <p>This installation carries no part under the GPL. Recce's own source is {said.source}, and each part keeps its own terms.</p>
       {:else}
-        <p>This Studio runs from source, which is {said.source}. Each part it runs with keeps its own terms. The packaged app is passed on under GPL-3.0-or-later.</p>
+        <p>This Studio runs from source, which is {said.source}. Each part it runs with keeps its own terms. The desktop app is passed on under GPL-3.0-or-later.</p>
       {/if}
       <p>What you make with it, the models and the measurements, is yours.</p>
-      <p class="note">{said.from === 'package' ? 'The list comes from this package.' : 'The list comes from this installation, run from source.'}</p>
+      <p class="note">{said.from === 'package' ? 'The list comes from this package.' : said.from === 'installation' ? 'The list comes from this installation.' : 'The list comes from this installation, run from source.'}</p>
     </div>
 
     <Panel title="What each kind of licence asks">

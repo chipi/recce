@@ -47,7 +47,8 @@ DSC02862.JPG,P1,3102.50,4470.12
 ```
 
 A point needs at least two photographs that the pass placed; more, from well apart, place it better.
-A file is at most 1 MB.
+A file is at most 1 MB. Values are separated by commas, and a number is written with plain digits
+and a point for the decimals.
 
 **The points only check the model.** They do not size, move or turn it.
 
@@ -61,7 +62,15 @@ A file is at most 1 MB.
 - A point more than three times the median is named. It stays in the figures: look at whether it was
   marked or surveyed wrongly.
 - Where the model has a size of its own, the report says how much larger or smaller it is than the
-  points say. Where it has none, the check sized it for itself only.
+  points say, never finer than the points can tell. Where it has none, or the unit of the points is
+  unknown, the check sized it for itself only.
+- **The model does not fit these points** means they stay far apart however the model is fitted.
+  Check the unit and the coordinates, the labels, and where each point is seen.
+- Points nearly on a line say nothing of the model away from that line, and the report warns of it.
+- The table also says how many pixels off each point is in its own photographs: a large number
+  points at a point marked wrongly.
+
+The line about the check that a share, the phone and an assistant read says the same of the size.
 
 The figure speaks for the part of the model among your points, not for what lies far from them.
 

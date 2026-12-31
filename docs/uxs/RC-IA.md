@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.37 · 2026-12-31
+> Status · v0.41 · 2026-12-31
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -161,10 +161,13 @@ The Report's **Check points** stand first under **What it does not know**
 - The form takes the two files and the unit of the points (metres, millimetres, feet, unknown).
   **Replace or change the unit** takes either file alone; **Remove…** asks first.
 - With points given, in this order: how many were given and used; the error at points left out,
-  typical and largest, or why there is no figure; how the model's size compares; the points that
-  stand far from the rest; a table of every point with its photographs, error and reason.
+  typical and largest, or why there is no figure, a model that does not fit the points having its
+  own sentence; a warning where the points lie nearly on a line; how the model's size compares, in
+  the service's words; the points that stand far from the rest; a table of every point with its
+  photographs, error, pixels off in its photographs and reason.
 - The line "No accuracy check" leaves the list only where there is a figure; otherwise it says why
-  there is none. The Live page's Photographs panel says the same line, with a link to here.
+  there is none. The line also carries the warning and the sentence about the model's size. The
+  Live page's Photographs panel says the same line, with a link to here.
 - An earlier pass shows its result and offers no change.
 - A point in the table is a button. It opens the point's photographs, the largest offset first: for
   each, a region about the given pixel with up to three marks named in a legend (**given**, a yellow
@@ -192,8 +195,10 @@ What the scene (§surfaces/live) shows follows what the project has.
 
 - The **Runs** panel offers **End run…** on a capture that is still open and has had no photograph
   for a minute, never on an import's run. It asks first: the run takes no more photographs, a phone
-  still capturing into it has to finish and start a new capture, and what it has not sent stays on
-  the phone. A run with nothing in it goes. While a run is open the panel reads the runs again every
+  still capturing into it has to finish and start a new capture, and the photographs a phone holds
+  for it are refused, stay on the phone marked rejected and cannot be sent into the run again. The
+  service refuses to end a phone's run that is receiving: "The run was not ended: Photographs are
+  still arriving for this run." A run with nothing in it goes. While a run is open the panel reads the runs again every
   15 seconds. Under a full pass's numbers an open run the pass does not hold is listed too.
 
 - The view's control switches the pass's products: Textured, Dense (mesh), Dense points, Splat and
@@ -308,7 +313,8 @@ pass that asks for what that one did, with the same photographs, and the card sa
 already made are reused (none are for a pass from scratch). The button is off while a job of the
 project waits or runs. It is not on a job the Studio cannot repeat: one started before it kept the
 request. Other photographs or develop settings since are refused in words, which lead to
-**Start a full pass**.
+**Start a full pass**. An addition to a pass that is no longer the newest is refused: "there is a
+newer pass than the one this addition was for: add it to that pass instead".
 
 ## The passes of a project
 
@@ -733,7 +739,8 @@ little memory for a dense mesh says so beside OpenMVS, with what still works.
 
 ## About and licences
 
-**About Recce Studio.** The version, the build, whether it is the packaged app or runs from source,
+**About Recce Studio.** The version, the build, whether it is the packaged app, an installation (a
+node's or a server's) or runs from source,
 the system, the Python, the numbers a phone app is held to, this computer's server and node, and the
 downloaded programs that are installed. "Copy details" copies them as text for a bug report; no host
 name, address, folder or person is in it. Under it the terms in three lines, and links to Licences,
@@ -742,8 +749,8 @@ the user guide and the source.
 **Licences.** The terms of what is installed; the table of what each kind of licence asks; every part
 with its version, what it is, its licence and what carries it, grouped by kind with the one that asks
 most first, and a filter by name or licence with a count; then the web pages' own parts with their
-licence texts. The page says whether the list comes from the package or from an installation run from
-source ([licence inventory](../reference/licence-inventory.md)).
+licence texts. The page says whether the list comes from the package, from an installation or from
+one run from source ([licence inventory](../reference/licence-inventory.md)).
 
 On a Mac the app's Help menu has "User guide", "About and version" and "Licences"; the system's own
 About item stays.
@@ -903,9 +910,12 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
-- **v0.40, 2026-12-31.** Check points are seen on their photographs and on the model, and the
+- **v0.41, 2026-12-31.** Check points are seen on their photographs and on the model, and the
   printed scale sheet on its photographs ([Check points on the report](#check-points-on-the-report),
   [Check points on the model](#check-points-on-the-model)).
+- **v0.40, 2026-12-31.** The line about check points carries the model's size; a model that does
+  not fit them and points on a line are said; a node or server installation is not called the
+  packaged app; the end of a receiving run and a retry of an outdated addition are refused.
 - **v0.39, 2026-12-31.** Surveyed check points are given on the Report, which says the error at
   points left out of the fit ([Check points on the report](#check-points-on-the-report)).
 - **v0.38, 2026-12-31.** A failed or cancelled pass is tried again from the Jobs page, and a run

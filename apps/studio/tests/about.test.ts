@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { byKind, countWords, detailsText, filterParts, versionRows } from '../src/lib/about.ts';
+import { byKind, countWords, detailsText, filterParts, termsLine, versionRows } from '../src/lib/about.ts';
 import type { About, LicenceFamily, LicencePart } from '../src/lib/api.ts';
 
 const about: About = {
   version: '0.1.0',
   build: null,
   packaged: false,
+  installed: false,
   python: '3.12.8',
   system: 'Darwin',
   release: '15.1',
@@ -27,6 +28,14 @@ test('the copied details say what a bug report needs', () => {
     detailsText(about),
     'Recce Studio\nRecce: 0.1.0\nBuild: none (a checkout)\nRuns: from source\nSystem: macOS 15.1, arm64\nPython: 3.12.8\nPhone API: 1, apps from 1\nServer and node here: not run by this Studio\nBrush: 0.3.0'
   );
+});
+
+test('an installation is not called the packaged app, and its terms are as its build wrote them', () => {
+  const rows = new Map(versionRows({ ...about, installed: true }));
+  assert.equal(rows.get('Runs'), 'an installation');
+  assert.equal(rows.get('Build'), 'not noted');
+  assert.equal(termsLine(about), 'The desktop app is passed on under GPL-3.0-or-later; the source is MIT.');
+  assert.equal(termsLine({ ...about, licence: { package: 'GPL-3.0-or-later', source: 'MIT' } }), 'This copy is passed on under GPL-3.0-or-later; the source is MIT.');
 });
 
 test('the packaged app and another system are named as they are', () => {

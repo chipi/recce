@@ -134,3 +134,33 @@ def test_a_failed_addition_adds_again(studio):
     assert wait_for(client, pid, r.json()["job_id"])["state"] == "done"
     assert fake.jobs[2]["params"] == fake.jobs[1]["params"]
     assert fake.jobs[2]["inputs"] == fake.jobs[1]["inputs"]
+
+
+def test_a_record_without_a_field_added_later_is_still_tried_again(studio, tmp_path):
+    client, fake, pid, _ = studio
+    job = failed_pass(client, fake, pid)
+    (path,) = (tmp_path / "projects").glob(f"*/recce/jobs/{job}.json")
+    record = json.loads(path.read_text())
+    for field in ("products", "add", "from_scratch", "off", "recorded"):
+        del record["asked"][field]
+    path.write_text(json.dumps(record))
+
+    assert jobs(client, pid)[0]["retry"] == {"from_scratch": False}
+    r = retry(client, pid, job)
+    assert r.status_code == 200, r.text
+
+
+def test_an_addition_to_a_pass_that_is_no_longer_the_newest_is_refused(studio):
+    client, fake, pid, _ = studio
+    first = client.post(f"{API}/projects/{pid}/full-pass", json={}).json()["job_id"]
+    assert wait_for(client, pid, first)["state"] == "done"
+    job = failed_pass(client, fake, pid, {"add": ["splat"]})
+    newer = client.post(f"{API}/projects/{pid}/full-pass", json={}).json()["job_id"]
+    assert wait_for(client, pid, newer)["state"] == "done"
+
+    r = retry(client, pid, job)
+
+    assert r.status_code == 409
+    assert r.json()["detail"] == (
+        "there is a newer pass than the one this addition was for: add it to that pass instead"
+    )

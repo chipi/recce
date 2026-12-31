@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from pathlib import Path
 
 import numpy as np
@@ -18,22 +19,28 @@ from recon.ruler.alignment import Fit
 from recon.ruler.load import Camera, Runs
 from recon.ruler.names import given, matched
 from recon.ruler.render import Scene
+from recon.service.pass_cameras import MAX_RMS_SHARE
+from recon.similarity import spans_a_plane, spread, umeyama
 
 # Rays closer to one another than this do not fix a point's depth.
 LEAST_ANGLE_DEG = 1.0
 
 
 # A coordinate or a pixel beyond this is no measurement.
-MOST_VALUE = 1e9
+MOST_VALUE = 1e11  # map coordinates in millimetres reach 1e10
 MOST_LABEL = 100
 MOST_PHOTO_NAME = 255
+# `float` also takes "1_0" and the digits of other scripts: a survey writes neither.
+_NUMBER = re.compile(
+    r"[+-]?((\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?|nan|inf|infinity)", re.ASCII | re.IGNORECASE
+)
+# With fewer points than this the three of a triple are more than half of them: the robust fit's
+# median is nought for every triple, and which three it keeps is chance. All are fitted instead.
+ROBUST_LEAST = 6
 
 
 def _number(value: str) -> float | None:
-    try:
-        return float(value)
-    except ValueError:
-        return None
+    return float(value) if _NUMBER.fullmatch(value) else None
 
 
 def _rows(text: str, source: str, fields: int, numbers: slice) -> list[tuple[int, list[str]]]:
@@ -48,6 +55,8 @@ def _rows(text: str, source: str, fields: int, numbers: slice) -> list[tuple[int
             if not any(row):
                 continue
             line, header, first = reader.line_num, first, False
+            if len(row) != fields:
+                _other_separator(row, source)
             values = [_number(v) for v in row[numbers]]
             if header and len(row) == fields and all(v is None for v in values):
                 continue
@@ -61,6 +70,12 @@ def _rows(text: str, source: str, fields: int, numbers: slice) -> list[tuple[int
     except csv.Error:
         raise ValueError(f"{source}: line {reader.line_num} is not a line of values") from None
     return found
+
+
+def _other_separator(row: list[str], source: str) -> None:
+    for mark, called in ((";", "';'"), ("\t", "tabs")):
+        if any(mark in value for value in row):
+            raise ValueError(f"{source}: this file seems to use {called} between values; use ','")
 
 
 def _named(value: str, most: int, what: str, source: str, line: int) -> str:
@@ -213,13 +228,51 @@ def _views(
     return found, left_out
 
 
+def _plain(mine: np.ndarray, theirs: np.ndarray) -> tuple[Fit, float] | None:
+    """The least-squares similarity onto all of `theirs`, and the rms of what is left over."""
+    if len(mine) < 3 or not (spans_a_plane(mine) and spans_a_plane(theirs)):
+        return None
+    middle = theirs.mean(axis=0)
+    scale, turn, shift = umeyama(mine, theirs - middle)
+    if not scale > 0:
+        return None
+    fit = Fit(scale, turn, shift + middle)
+    return fit, float(np.sqrt(((fit(mine) - theirs) ** 2).sum(axis=1).mean()))
+
+
+def _share(rms: float, theirs: np.ndarray) -> float:
+    wide = spread(theirs)
+    return rms / wide if wide > 0 else (np.inf if rms > 0 else 0.0)
+
+
+def _fit(mine: np.ndarray, theirs: np.ndarray) -> tuple[Fit, dict] | None:
+    if len(mine) >= ROBUST_LEAST:
+        return alignment.robust(mine, theirs)
+    found = _plain(mine, theirs)
+    if found is None or _share(found[1], theirs) > MAX_RMS_SHARE:
+        return None
+    return found[0], {"inliers": len(mine), "rms": found[1]}
+
+
+def _unfitted(mine: np.ndarray, theirs: np.ndarray) -> dict:
+    """Why there is no fit: a model that does not fit the survey is not missing data."""
+    found = _plain(mine, theirs)
+    share = _share(found[1], theirs) if found else 0.0
+    if found is None or not MAX_RMS_SHARE < share < np.inf:
+        return not_measured("fewer than three usable points, or they lie on a line")
+    return not_measured(
+        f"the model does not fit these points: they stay {found[1]:.3g} apart, {share:.0%} of"
+        " their spread"
+    ) | {"misfit": {"rms": found[1], "share": share}}
+
+
 def left_out_fits(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> dict[str, Fit]:
     """For each point the fit of all the others; none below four points, or where the others
     give no fit."""
     found: dict[str, Fit] = {}
     for i, label in enumerate(labels):
         rest = np.arange(len(labels)) != i
-        if len(labels) >= 4 and (fit := alignment.robust(mine[rest], theirs[rest])):
+        if len(labels) >= 4 and (fit := _fit(mine[rest], theirs[rest])):
             found[label] = fit[0]
     return found
 
@@ -284,12 +337,9 @@ def judged(
     labels = list(solved)
     mine = np.array([solved[n][0] for n in labels]).reshape(-1, 3)
     theirs = np.array([surveyed[n] for n in labels]).reshape(-1, 3)
-    found = alignment.robust(mine, theirs)
+    found = _fit(mine, theirs)
     if found is None:
-        said = not_measured(
-            "fewer than three usable points, on a line, or too unlike the surveyed ones"
-        )
-        return head | {"per_point": per_point} | said, None, {}, views, positions
+        return head | {"per_point": per_point} | _unfitted(mine, theirs), None, {}, views, positions
     fit, fitted = found
     residual = np.linalg.norm(fit(mine) - theirs, axis=1)
     reprojection, in_model = [], {}

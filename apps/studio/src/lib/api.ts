@@ -125,6 +125,8 @@ export type About = {
   version: string;
   build: string | null;
   packaged: boolean;
+  /** A node's or a server's installation, which carries its build's list. */
+  installed: boolean;
   python: string;
   system: string;
   release: string;
@@ -139,7 +141,7 @@ export type About = {
 export type LicencePart = { name: string; version: string; kind: string; licence: string; family: string; permissive: boolean | null; in: string[] };
 export type LicenceFamily = { name: string; licences: string; asks: string; parts: number };
 /** `package` is null for a run from source, which passes nothing on. */
-export type Licences = { from: 'package' | 'environment'; package: string | null; source: string; families: LicenceFamily[]; components: LicencePart[] };
+export type Licences = { from: 'package' | 'installation' | 'environment'; package: string | null; source: string; families: LicenceFamily[]; components: LicencePart[] };
 
 /** The server and node the Studio runs on its own computer (ADR-0043). */
 export type ThisComputer = {

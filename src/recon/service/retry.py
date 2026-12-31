@@ -18,6 +18,7 @@ from recon.service import renditions
 
 STATES = ("failed", "cancelled")
 _UNKEPT = "this job was started before Recce kept what it asked for: start a full pass"
+_NEWER = "there is a newer pass than the one this addition was for: add it to that pass instead"
 _CHANGED = (
     "the photographs or their develop settings changed since this job was started, so the same pass"
     " cannot be made: start a full pass"
@@ -43,7 +44,7 @@ def offer(project: Project, job: dict) -> dict:
     if job["kind"] != "full_pass" or job["state"] not in STATES:
         return {}
     asked = products_mod.recall(project, job["job_id"]).get("asked")
-    return {"retry": {"from_scratch": bool(asked["from_scratch"])}} if asked else {}
+    return {"retry": {"from_scratch": bool(asked.get("from_scratch"))}} if asked else {}
 
 
 def asked_of(
@@ -60,8 +61,15 @@ def asked_of(
     record = products_mod.recall(project, job_id)
     if not (asked := record.get("asked")):
         raise HTTPException(409, _UNKEPT)
+    # A record from before a field existed is read without it.
+    if "workflow" not in asked or "made_from" not in asked:
+        raise HTTPException(409, _UNKEPT)
     if asked["made_from"] != _made_from(project):
         raise HTTPException(409, _CHANGED)
+    if asked.get("add") and ("onto" in asked or "previous" in record):
+        newest = products_mod.latest_sheet(project)[0]
+        if asked.get("onto", record.get("previous")) != (newest.name if newest else None):
+            raise HTTPException(409, _NEWER)
     try:
         workflows.get(asked["workflow"]["id"], asked["workflow"]["version"])
     except wf.WorkflowError as exc:
