@@ -1,0 +1,192 @@
+"""The marks a person makes by hand on surveyed points (ADR-0050): their file, and which of them
+can be used. A mark is kept by the photograph's run and id, with the bytes and the size it was made
+on: what no longer matches is kept and not used."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass
+
+import numpy as np
+
+from recon.project import Project, library
+from recon.ruler import control_points, names
+from recon.ruler.load import Runs
+from recon.safe import UnsafeNameError, safe_name
+
+FOLDER = "references/check_points"
+FILE = "marks.json"
+MOST_MARKS = 2000
+MOST_BYTES = 1 << 20
+MOST_SIDE = 100_000
+SHOWN = ("none", "line", "ring")
+
+WRONG = f"{FILE}: not a file of hand marks"
+_FIELDS = {
+    "label", "run_id", "photo_id", "sha256", "x", "y", "width", "height", "at", "shown",
+    "after_figure",
+}  # fmt: skip
+_SHA = re.compile(r"[0-9a-f]{64}")
+
+Key = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class Row:
+    """A mark as it stands: from the observations file (`by` "file") or made by hand. `unused`
+    says why it takes no part; `key` is None for a file row that names no photograph."""
+
+    by: str
+    label: str
+    key: Key | None
+    name: str
+    pixel: tuple[float, float]
+    size: tuple[int, int] | None = None
+    unused: str | None = None
+    mark: dict | None = None
+
+
+def _label(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= control_points.MOST_LABEL
+        and value.isprintable()
+    )
+
+
+def _number(value: object, most: int) -> bool:
+    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= most
+
+
+def _mark(said: object) -> dict:
+    if not isinstance(said, dict) or set(said) != _FIELDS:
+        raise ValueError(WRONG)
+    for key in ("run_id", "photo_id"):
+        try:
+            safe_name(said[key], what=key)
+        except (UnsafeNameError, TypeError):
+            raise ValueError(WRONG) from None
+    sides = (said["width"], said["height"])
+    if (
+        not _label(said["label"])
+        or not isinstance(said["sha256"], str)
+        or not _SHA.fullmatch(said["sha256"])
+        or not all(type(v) is int and 0 < v <= MOST_SIDE for v in sides)
+        or not _number(said["x"], said["width"])
+        or not _number(said["y"], said["height"])
+        or not isinstance(said["at"], str)
+        or len(said["at"]) > 64
+        or said["shown"] not in SHOWN
+        or type(said["after_figure"]) is not bool
+    ):
+        raise ValueError(WRONG)
+    return dict(said)
+
+
+def parse(text: str) -> tuple[list[dict], list[str]]:
+    """The marks, and the labels of points whose marks were changed after their error could be
+    seen. The file may have come in with an archive; ValueError when it is not one of ours."""
+
+    def constant(_: str):
+        raise ValueError(WRONG)
+
+    try:
+        said = json.loads(text, parse_constant=constant)
+    except (ValueError, RecursionError):
+        raise ValueError(WRONG) from None
+    if not isinstance(said, dict) or set(said) - {"format", "marks", "seen"}:
+        raise ValueError(WRONG)
+    marks, seen = said.get("marks"), said.get("seen", [])
+    if (
+        type(said.get("format")) is not int
+        or said["format"] != 1
+        or not isinstance(marks, list)
+        or len(marks) > MOST_MARKS
+        or not isinstance(seen, list)
+        or len(seen) > control_points.MOST_LABELS
+        or not all(_label(n) for n in seen)
+    ):
+        raise ValueError(WRONG)
+    found = [_mark(m) for m in marks]
+    if len({(m["label"], m["run_id"], m["photo_id"]) for m in found}) != len(found):
+        raise ValueError(WRONG)
+    return found, sorted(set(seen))
+
+
+def text_of(marks: list[dict], seen: list[str]) -> str:
+    said = {"format": 1, "marks": marks} | ({"seen": sorted(seen)} if seen else {})
+    return json.dumps(said, separators=(",", ":"))
+
+
+def photographs(project: Project) -> dict[Key, dict]:
+    """The project's photographs by (run, photograph), as their catalog rows."""
+    with project.db() as conn:
+        sql = "select run, id, sha256, flag, width, height, depth_file, record from photos"
+        rows = conn.execute(sql).fetchall()
+    return {(r["run"], r["id"]): dict(r) for r in rows}
+
+
+def _why_unused(mark: dict, photo: dict | None, labels) -> str | None:
+    if mark["label"] not in labels:
+        return "the points file no longer names this point"
+    if photo is None:
+        return "the photograph is no longer in the project"
+    if photo["sha256"] != mark["sha256"]:
+        return "the photograph's file has changed since it was marked"
+    # The frame may stand either way: an upright photograph's record holds the stored sides.
+    if sorted((photo["width"], photo["height"])) != sorted((mark["width"], mark["height"])):
+        return "the photograph's size has changed since it was marked"
+    if photo["flag"] == library.REJECTED:
+        return "the photograph is rejected"
+    return None
+
+
+def merged(
+    project: Project,
+    surveyed: dict,
+    seen: list,
+    marks: list[dict],
+    runs: Runs,
+    keys: list[Key],
+) -> list[Row]:
+    """The one merge of the observations file and the hand marks: `keys` are the photographs the
+    file's names are looked for among. For a point and a photograph a usable hand mark wins, and
+    the file's row returns when the hand mark goes."""
+    catalog = photographs(project) if marks else {}
+    hand = [
+        Row(
+            "hand",
+            m["label"],
+            (m["run_id"], m["photo_id"]),
+            names.name_of((m["run_id"], m["photo_id"]), runs),
+            (float(m["x"]), float(m["y"])),
+            (m["width"], m["height"]),
+            _why_unused(m, catalog.get((m["run_id"], m["photo_id"])), surveyed),
+            m,
+        )
+        for m in marks
+    ]
+    won = {(r.key, r.label) for r in hand if not r.unused}
+    pairs, twice = names.matched(sorted({name for name, _, _ in seen}), keys, runs)
+    found = []
+    for name, label, pixel in seen:
+        key = pairs.get(name)
+        why = None
+        if (key, label) in won:
+            why = "replaced by a hand mark"
+        elif key is None:
+            why = "two photographs answer to this name" if name in twice else "no such photograph"
+        at = (float(pixel[0]), float(pixel[1]))
+        found.append(Row("file", label, key, name, at, unused=why))
+    return found + hand
+
+
+def keyed(rows: list[Row]) -> list[tuple[Key, str, np.ndarray, tuple[int, int], str]]:
+    """The usable hand marks as `control_points.judged` takes them."""
+    return [
+        (r.key, r.label, np.array(r.pixel), r.size, r.name)
+        for r in rows
+        if r.by == "hand" and not r.unused
+    ]

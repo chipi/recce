@@ -194,6 +194,27 @@ def _order(label: str) -> list:
     return [(int(p), "") if p.isdecimal() else (0, p) for p in re.split(r"(\d{1,18})", label) if p]
 
 
+def hand_notes(by: list[str], again: int, shown: bool, waiting: int) -> list[str]:
+    """What is said of marks made by hand. `by` is how each point of the figure was marked,
+    `again` the points marked after their error could be seen, `shown` whether a mark was made with
+    the point's place shown, `waiting` the points marked in fewer than two photographs."""
+    out = []
+    if hand := by.count("hand"):
+        file = len(by) - hand
+        out.append(
+            f"{hand} marked by hand, {file} from the file." if file else "All marked by hand."
+        )
+    if again:
+        what = "check point was" if again == 1 else "check points were"
+        its = "its" if again == 1 else "their"
+        out.append(f"{again} {what} marked again after {its} error could be seen.")
+    if shown:
+        out.append("Later photographs were marked with the point's place from earlier marks shown.")
+    if waiting:
+        out.append(f"{_many(waiting, 'point')} {'is' if waiting == 1 else 'are'} not yet marked.")
+    return out
+
+
 def limit(first: str, placement: dict, size: str) -> str:
     """The datasheet's line about an accuracy check for a model to be placed: the first line, what
     was done with points by count, and what the points say of the size."""

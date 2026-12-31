@@ -428,6 +428,21 @@ def test_a_broken_roles_file_places_nothing_and_breaks_nothing(client, app, pid,
     assert roles(client, pid)["placement"]["state"] == "placed"
 
 
+def test_every_point_has_a_role_when_the_points_are_given_alone(client, app, pid):
+    solved_pass(app, pid)
+    body = {"unit": "m", "points": ring.points_csv(survey())}
+    got = client.put(f"{API}/projects/{pid}/check-points", json=body)
+    assert got.status_code == 200, got.text
+    alone = got.json()["roles"]
+    assert len(of(got.json(), "check")) == 4 and len(alone) == 12
+    # The observations that come later change no role, and place the model.
+    said = client.put(
+        f"{API}/projects/{pid}/check-points",
+        json={"unit": "m", "observations": ring.observations_csv()},
+    ).json()
+    assert said["roles"] == alone and said["placement"]["state"] == "placed"
+
+
 def test_the_backup_carries_the_roles(client, app, pid):
     give(client, pid)
     catalog = client.get(f"{API}/catalogs").json()["open"]
