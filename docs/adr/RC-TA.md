@@ -2734,7 +2734,9 @@ A full pass on the local link is refused (`409`, with the sentence) when the pai
 Studio runs it. Stop order: the node, which hands its task back (15 s), then the server (8 s).
 
 A stop of the Studio takes at most the sum of the limits in `recon/service/stopping.py`: open
-requests 3 s, the supervisor's thread 10 s, node 15 s, server 8 s, the coach 30 s, imports 10 s.
+requests 3 s, the program downloads 5 s together, the supervisor's thread 10 s, node 15 s, server
+8 s, the coach 30 s, imports 10 s, the previews 5 s together. Once the previews are shut, a request
+that needs one is answered `503` with `Retry-After` until the Studio is started again.
 The desktop shell kills it after 100 s (`apps/desktop/lib/limits.mjs`), and a Studio whose shell was
 killed ends itself 10 s after its worst case; a test holds them in order. Every Python the app
 starts, stages included, runs isolated as the Studio's does (`recon.supervised.interpreter`).

@@ -7,10 +7,12 @@ the preview, so a Studio that had fused depth ended as if it had failed."""
 import subprocess
 import sys
 import textwrap
+import threading
 
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, HEADER, make_app, upload
 
+from recon.preview import session as session_module
 from recon.preview.session import PreviewSession
 from recon.surface import Surface
 
@@ -72,3 +74,32 @@ def test_a_process_ends_cleanly_once_the_surface_is_let_go(tmp_path):
             [sys.executable, "-c", code, str(tmp_path / how), how], capture_output=True
         )
         assert ran.returncode == expected, (how, ran.stderr[-300:])
+
+
+def test_a_request_after_the_stop_opens_no_preview(tmp_path):
+    app = make_app(tmp_path)
+    with TestClient(app, headers=AUTH) as client:
+        pid = client.post(f"{API}/projects", json={"name": "Room"}).json()["id"]
+        run = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+        app.state.drain(pid)
+    late = TestClient(app, headers=AUTH)
+    for r in (
+        upload(late, pid, run, 1),
+        late.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}),
+    ):
+        assert r.status_code == 503, r.text
+        assert r.headers["Retry-After"]
+    assert app.state.runtimes == {}
+    assert len(app.state.store.get(pid).run_ids()) == 1
+
+
+def test_a_preview_that_is_busy_is_not_waited_for_without_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(session_module, "PREVIEW_S", 0.2, raising=False)
+    session = PreviewSession(tmp_path / "work")
+    session._surface = Surface()
+    with session._surface_lock:
+        stopping_thread = threading.Thread(target=session.release, daemon=True)
+        stopping_thread.start()
+        stopping_thread.join(5)
+        assert not stopping_thread.is_alive()
+    assert session._surface is None

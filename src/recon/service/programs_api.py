@@ -21,6 +21,7 @@ from recon import local, tools
 from recon.service import products, servers
 from recon.service.fullpass import ServerError, job_products, pass_size
 from recon.service.import_api import is_local
+from recon.service.stopping import PROGRAMS_S as CLOSE_S
 from recon.stages import STAGES
 
 if TYPE_CHECKING:
@@ -394,9 +395,10 @@ class Programs:
             jobs = list(self._jobs.values())
         for job in jobs:
             job.cancel.set()
+        deadline = time.monotonic() + CLOSE_S
         for job in jobs:
             if job.thread:
-                job.thread.join(5)
+                job.thread.join(max(deadline - time.monotonic(), 0))
 
     def _say(self, name: str, job: _Job, state: str) -> None:
         said = {"name": name, "state": state} | self._progress(job)

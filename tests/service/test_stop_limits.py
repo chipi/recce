@@ -8,7 +8,8 @@ from pathlib import Path
 
 from recon.local import supervisor
 from recon.local.supervisor import LocalCompute
-from recon.service import agent_view, app, stopping
+from recon.preview import session
+from recon.service import agent_view, app, programs_api, stopping
 
 DESKTOP = Path(__file__).resolve().parents[2] / "apps" / "desktop"
 
@@ -21,6 +22,8 @@ def shell_stop_s() -> float:
 def test_the_worst_case_is_the_sum_of_what_a_stop_waits_for():
     assert app.SHUTDOWN_WAIT_S == stopping.IMPORTS_S
     assert agent_view.CLOSE_S == stopping.COACH_S
+    assert programs_api.CLOSE_S == stopping.PROGRAMS_S
+    assert session.PREVIEW_S == stopping.PREVIEW_S
     assert (supervisor.NODE_STOP_S, supervisor.SERVER_STOP_S, supervisor.THREAD_WAIT_S) == (
         stopping.NODE_STOP_S,
         stopping.SERVER_STOP_S,
@@ -34,6 +37,8 @@ def test_the_worst_case_is_the_sum_of_what_a_stop_waits_for():
             stopping.SERVER_STOP_S,
             stopping.COACH_S,
             stopping.IMPORTS_S,
+            stopping.PROGRAMS_S,
+            stopping.PREVIEW_S,
         )
     )
 
