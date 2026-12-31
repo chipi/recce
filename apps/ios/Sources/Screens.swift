@@ -226,6 +226,10 @@ struct SettingsView: View {
                     Section("Video") {
                         Stepper("Up to \(rate, specifier: "%g") frames a second", value: $rate, in: 0.5...4, step: 0.5)
                     }
+                    Section {
+                    } footer: {
+                        Text(AppVersion.current).textSelection(.enabled)
+                    }
                 }
                 .navigationTitle("Settings")
                 .toolbar { Button("Done") { dismiss() } }
