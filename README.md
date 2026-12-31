@@ -32,7 +32,7 @@ Linux (Ubuntu 24.04 or newer). The app makes the models on the same computer. Wh
 needs OpenMVS or Brush, two separate free programs, the app asks and downloads them from their
 makers.
 
-**No app is published yet:** the newest release, 0.1.0, has none. Build it from the source code,
+**No app is published yet:** the newest release, 0.2.0, has none. Build it from the source code,
 with `git`, `make`, [`uv`](https://docs.astral.sh/uv/) and Node.js 22.17 or newer:
 
 ```sh
@@ -83,9 +83,10 @@ Working notes and dated plans live in [`docs/wip/`](docs/wip/index.md); they may
 
 ## Status
 
-Version 0.1.0 is the newest release: the path from photographs to a model with a stated quality,
-run from the source code. The code on `main` goes further, the desktop app included; it is version
-0.2 in work and not released.
+Version 0.2.0 is the newest release ([release notes](docs/releases/0.2.md)): the path from
+photographs to a model with a stated quality, what to photograph before the next pass, and one
+app that makes the models on its own computer. The app is built from the source code; a signed
+download is not published yet.
 
 ## Development
 

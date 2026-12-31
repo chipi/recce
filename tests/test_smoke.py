@@ -9,7 +9,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 @pytest.mark.unit
 def test_version() -> None:
-    assert recon.__version__ == "0.1.0"
+    assert recon.__version__ == "0.2.0"
 
 
 @pytest.mark.unit
