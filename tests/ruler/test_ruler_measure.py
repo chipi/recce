@@ -153,7 +153,7 @@ def test_a_reconstruction_against_itself_is_perfect(tmp_path):
     assert mesh["boundary_loops"] == 0 and mesh["connected_components"] == 1
     assert card["placement"]["photographs_placed"]["value"] == 12
     assert "not_measured" in card["placement"]["guarded"]
-    assert card["ruler_version"] == "0.5"
+    assert card["ruler_version"] == "0.6"
     assert (tmp_path / "out" / "panel.png").is_file()
     assert (tmp_path / "out" / seen["views"][0]["file"]).is_file()
     assert json.loads((tmp_path / "out" / "scorecard.json").read_text()) == card

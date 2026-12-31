@@ -20,6 +20,8 @@ export interface CheckRow {
   error: number | null;
   why: string | null;
   usable: boolean;
+  /** How far the point falls from where it was seen, in pixels of its photographs. */
+  pixels: number | null;
 }
 
 export interface CheckResult {
@@ -32,7 +34,10 @@ export interface CheckResult {
   left_out: { total: number; first: { photo: string; label: string; why: string }[] };
   ambiguous_names: string[];
   unknown_labels: string[];
-  size: { state: 'compared' | 'no-size' | 'unit-unknown' | 'no-fit'; percent: number | null };
+  size: { state: 'compared' | 'no-size' | 'unit-unknown' | 'no-fit'; percent: number | null; words: string };
+  /** Set where the model does not fit the survey, which is not the lack of points. */
+  misfit: { rms: number; share: number; words: string } | null;
+  near_line: string | null;
 }
 
 export interface CheckPoints {
@@ -63,6 +68,7 @@ export function countLine(r: CheckResult): string {
 }
 
 export function errorLine(r: CheckResult, unit: Unit): string {
+  if (r.misfit) return r.misfit.words;
   if (r.state === 'figure' && r.error) {
     const at = r.error.points === 1 ? 'At 1 point' : `At each of ${r.error.points} points`;
     return `${at}, from a fit that left that point out: ${length(r.error.median, unit)} typical (median), ${length(r.error.max, unit)} largest.`;
@@ -70,15 +76,6 @@ export function errorLine(r: CheckResult, unit: Unit): string {
   if (r.points_usable === 3 && r.state === 'fit') return '3 points fit the model to the survey. There is no figure independent of that fit: it needs 4 usable points.';
   if (r.points_usable !== null && r.points_usable < 3) return 'Fewer than 3 usable points: nothing can be said of the model.';
   return `No figure: ${r.why}.`;
-}
-
-export function sizeLine(r: CheckResult): string {
-  const { state, percent } = r.size;
-  if (state === 'no-size') return 'The model has no size. The comparison sized it for this check only; the model itself still has no size.';
-  if (state === 'unit-unknown') return "The unit of the points is not given, so the model's size is not compared with theirs.";
-  if (state !== 'compared' || percent === null) return '';
-  if (Math.abs(percent) < 0.05) return "The model's size and the points' agree within 0.05%.";
-  return `The model is ${two(Math.abs(percent))}% ${percent > 0 ? 'larger' : 'smaller'} than the points say.`;
 }
 
 /** The labels of the points that stand far out. None is dropped from the figures. */

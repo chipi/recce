@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countLine, errorLine, farOut, farOutLine, length, rowNote, sizeLine, sorted, two, type CheckResult, type CheckRow } from '../src/lib/checkPoints.ts';
+import { countLine, errorLine, farOut, farOutLine, length, rowNote, sorted, two, type CheckResult, type CheckRow } from '../src/lib/checkPoints.ts';
 
-const row = (label: string, error: number | null, more: Partial<CheckRow> = {}): CheckRow => ({ label, error, photographs: 5, why: null, usable: true, ...more });
+const row = (label: string, error: number | null, more: Partial<CheckRow> = {}): CheckRow => ({ label, error, photographs: 5, why: null, usable: true, pixels: 0.4, ...more });
 const result = (more: Partial<CheckResult> = {}): CheckResult => ({
   state: 'figure',
   why: null,
@@ -13,7 +13,9 @@ const result = (more: Partial<CheckResult> = {}): CheckResult => ({
   left_out: { total: 0, first: [] },
   ambiguous_names: [],
   unknown_labels: [],
-  size: { state: 'compared', percent: 0.41 },
+  size: { state: 'compared', percent: 0.41, words: 'The model is 0.41% larger than the points say.' },
+  misfit: null,
+  near_line: null,
   ...more
 });
 
@@ -40,14 +42,10 @@ test('three points fit and give no independent figure; fewer say nothing', () =>
   assert.equal(errorLine(result({ state: 'none', error: null, why: 'they lie on a line' }), 'm'), 'No figure: they lie on a line.');
 });
 
-test('a size is compared, or the check is said to have sized the model', () => {
-  const size = (state: CheckResult['size']['state'], percent: number | null = null) => sizeLine(result({ size: { state, percent } }));
-  assert.equal(size('compared', 0.41), 'The model is 0.41% larger than the points say.');
-  assert.equal(size('compared', -2), 'The model is 2% smaller than the points say.');
-  assert.equal(size('compared', 0.01), "The model's size and the points' agree within 0.05%.");
-  assert.equal(size('no-size'), 'The model has no size. The comparison sized it for this check only; the model itself still has no size.');
-  assert.match(size('unit-unknown'), /not compared/);
-  assert.equal(size('no-fit'), '');
+test('a model that does not fit the survey is said in the words of the service', () => {
+  const words = 'The model does not fit these points: they stay 2 m apart.';
+  const r = result({ state: 'none', error: null, points_usable: 3, misfit: { rms: 2, share: 0.4, words } });
+  assert.equal(errorLine(r, 'm'), words);
 });
 
 test('a point more than three times the median is named and kept', () => {
