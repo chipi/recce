@@ -69,7 +69,7 @@ version 2 says so and the code cannot show it.
 | A location of its own for each kind of data | Storage and settings | PARTLY | three kinds: originals, results, caches (`S/project/layout.py`); not staging, exports or the catalog |
 | Phone app shows `unfinished_uploads` | Storage and settings | BUILT | `IOS/SendRoom.swift` |
 | Catalogs on a real phone; after a switch | Storage and settings | PARTLY | built, no record |
-| The Studio ends a run that never ends | Storage and settings | OPEN | the route exists (`S/service/app.py`, `runs/{run_id}/end`); no caller in `UI/` |
+| The Studio ends a run that never ends | Storage and settings | BUILT 2026-12-31 | **End run…** in the Live page's Runs panel (`UI/lib/live/Outliner.svelte`) |
 | Studio service on Windows; a catalog shared by two computers; a lost disk for real | Storage and settings | CANNOT TELL | ADR-0007 built; no record |
 | "Delete anyway" for a workflow while a catalog's disk is away | Storage and settings | PARTLY | `force` in `S/service/app.py` (`check_unused`); `UI/lib/api.ts` never sends it |
 | Home lock on Windows | Storage and settings | BUILT | `S/service/home.py` (`msvcrt`) |

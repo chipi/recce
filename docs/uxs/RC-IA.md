@@ -155,6 +155,12 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
 
 What the scene (§surfaces/live) shows follows what the project has.
 
+- The **Runs** panel offers **End run…** on a capture that is still open and has had no photograph
+  for a minute, never on an import's run. It asks first: the run takes no more photographs, a phone
+  still capturing into it has to finish and start a new capture, and what it has not sent stays on
+  the phone. A run with nothing in it goes. While a run is open the panel reads the runs again every
+  15 seconds. Under a full pass's numbers an open run the pass does not hold is listed too.
+
 - The view's control switches the pass's products: Textured, Dense (mesh), Dense points, Splat and
   Plain, apart from the Layers list's "Matched points", the sparse set. A splat or a point cloud the
   pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
@@ -862,7 +868,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
-- **v0.38, 2026-12-31.** A failed or cancelled pass is tried again from the Jobs page.
+- **v0.38, 2026-12-31.** A failed or cancelled pass is tried again from the Jobs page, and a run
+  left open is ended from the Live page's Runs panel.
 - **v0.37, 2026-12-31.** A typed "±" means what a shown one does; a GPS-sized model says where its
   lengths' "±" comes from; the setup offers a server and nodes where this computer cannot compute.
 - **v0.36, 2026-12-30.** A new project's workflow is chosen from the first photographs that

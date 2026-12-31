@@ -1740,6 +1740,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def project_detail(project_id: str) -> dict:
         project = project_of(project_id)
         detail = project.detail()
+        # Held in memory: after a restart no open run is said to receive until one does.
+        lately = {run for pid, run in traffic.captured(activity.CAPTURE_S) if pid == project.id}
+        for row in detail["runs"]:
+            if row["ended_at"] is None:
+                row["receiving"] = row["run_id"] in lately
         if lost := forgotten.lost_of(project):
             detail["lost"] = lost
         if (rt := runtimes.get(str(project.path))) is not None:
