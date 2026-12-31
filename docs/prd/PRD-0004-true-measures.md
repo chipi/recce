@@ -167,17 +167,8 @@ camera solve; it needs an RFC and its own measurement first.
 | --- | --- |
 | Measuring on the model | Belongs to 0.3 |
 | Which printed marking first | Left to the project, which takes them in this order: a plain bar marked by its two ends (any bar a diver or a surveyor owns; Soneva), then a surveyor's printed target (HovoPhoto40), then a coded board |
-
-## Open
-
-1. The four sets to rely on. Proposed: HovoPhoto40, Soneva and Iuvanum, and EuroSDR in place of
-   AquaMVS: it is the drone crew's own case, and the only set that can prove piece 7. Its licence
-   allows it (read on 2026-12-31). Its checkpoints have to be marked in the photographs by hand,
-   as Iuvanum's, so piece 3 comes before it can be used.
-2. How many points are held back. Proposed: up to about ten points all are used, and the report
-   gives the error at each point from a fit that left it out, as the accuracy tool does today; above
-   that, about a third are held back. A person may change the split and may hold back none, and the
-   report then says "placed, not checked".
+| The four sets to rely on | HovoPhoto40, Soneva, Iuvanum and EuroSDR. EuroSDR's and Iuvanum's points have to be marked in the photographs by hand, so piece 3 comes before either is used. AquaMVS and MANATEE wait for coded markings |
+| How many points are held back | Up to about ten points all are used, and the report gives the error at each point from a fit that left it out, as the accuracy tool does today. Above that, about a third are held back. A person may change the split and may hold back none; the report then says "placed, not checked" |
 
 ## Sharpest threat
 
