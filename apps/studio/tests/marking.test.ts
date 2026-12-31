@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import {
   clicked, escaping, firstToMark, frameSize, guideShows, handMark, inCrop, markOn, marksCount, mayChange, nudge, nudged, removalKey, saveable, oneIsOff, qualityLines, step, stored, toImage, toView, ZOOM, zoomCrop,
   type Mark, type Offered, type PointView
@@ -195,17 +195,22 @@ test('a role refused the marks changes nothing of the points', () => {
 });
 
 test('the panel’s words do not tell the person to follow the ring', () => {
-  const panel = source('MarkPoint.svelte');
+  const panel = source('MarkPanel.svelte');
   assert.ok(panel.includes('The ring is where your earlier marks put the point. Mark what you see; if the target is not in it, an earlier mark is wrong.'));
   assert.doesNotMatch(panel, /look within it/);
 });
 
 // ADR-0050: nothing of the survey guides the hand. The marking panel may not be able to reach it.
+// MarkPanel draws and marks; MarkPoint gives it the surveyed points' routes, MarkBarEnd the scale
+// bars' (ADR-0051).
 const source = (name: string) => readFileSync(new URL(`../src/lib/${name}`, import.meta.url), 'utf8');
+const PANELS = ['MarkPanel.svelte', 'MarkPoint.svelte', 'MarkBarEnd.svelte'];
 
 test('the marking panel imports nothing that carries a surveyed position or an error', () => {
   const allowed: Record<string, string[]> = {
-    'MarkPoint.svelte': ['svelte', './api.ts', './marking.ts', './PointMark.svelte', './ui/Dialog.svelte'],
+    'MarkPanel.svelte': ['svelte', './api.ts', './marking.ts', './PointMark.svelte', './ui/Dialog.svelte'],
+    'MarkPoint.svelte': ['./api.ts', './marking.ts', './MarkPanel.svelte'],
+    'MarkBarEnd.svelte': ['svelte', './api.ts', './marking.ts', './MarkPanel.svelte'],
     'marking.ts': [],
     'PointMark.svelte': ['./checkViews.ts'],
     'ui/Dialog.svelte': ['svelte']
@@ -222,26 +227,42 @@ test('the marking panel imports nothing that carries a surveyed position or an e
 });
 
 test('the marking panel asks only the marking, photograph, region and thumbnail routes', () => {
-  const panel = source('MarkPoint.svelte');
-  const calls = [...new Set([...panel.matchAll(/(?<![./])\bapi\s*\.\s*(\w+)/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(calls, ['marksOverview', 'marksPoint', 'photo', 'putMark', 'region', 'removeMark', 'thumb']);
-  assert.doesNotMatch(panel, /\bfetch\s*\(|\brequest\s*[<(]|XMLHttpRequest|EventSource|\bapi\s*\[|\{\s*\.\.\.\s*api\b/);
-  // `api` stands only before one of those names: no alias, no destructuring, no passing on.
-  const code = panel.replace(/^\s*import [^\n]*$/gm, '');
-  for (const m of code.matchAll(/(?<![./\w])api\b/g)) {
-    assert.match(code.slice(m.index), /^api\.(marksOverview|marksPoint|photo|putMark|region|removeMark|thumb)\b/, code.slice(m.index, m.index + 40));
+  const asks: Record<string, string[]> = {
+    'MarkPanel.svelte': ['photo', 'region', 'thumb'],
+    'MarkPoint.svelte': ['marksOverview', 'marksPoint', 'putMark', 'removeMark'],
+    'MarkBarEnd.svelte': ['barEnd', 'bars', 'putBarEnd', 'removeBarEnd']
+  };
+  for (const file of PANELS) {
+    const panel = source(file);
+    const calls = [...new Set([...panel.matchAll(/(?<![./])\bapi\s*\.\s*(\w+)/g)].map((m) => m[1]))].sort();
+    assert.deepEqual(calls, asks[file], file);
+    assert.doesNotMatch(panel, /\bfetch\s*\(|\brequest\s*[<(]|XMLHttpRequest|EventSource|\bapi\s*\[|\{\s*\.\.\.\s*api\b/, file);
+    // `api` stands only before one of those names: no alias, no destructuring, no passing on.
+    const code = panel.replace(/^\s*import [^\n]*$/gm, '');
+    for (const m of code.matchAll(/(?<![./\w])api\b/g)) {
+      assert.match(code.slice(m.index), new RegExp(`^api\\.(${asks[file].join('|')})\\b`), `${file}: ${code.slice(m.index, m.index + 40)}`);
+    }
+    assert.doesNotMatch(panel, /\bgetContext\b|\$page\b|\$app\//, file);
   }
-  assert.doesNotMatch(panel, /\bgetContext\b|\$page\b|\$app\//);
   const api = source('api.ts');
-  for (const name of ['marksOverview', 'marksPoint', 'putMark', 'removeMark']) {
-    const route = new RegExp(`\\n  ${name}: [\\s\\S]*?(/projects/[^\`]*)\``).exec(api);
-    assert.match(route![1], /^\/projects\/\$\{id\}\/check-points\/marks(\/point)?(\?|$)/, name);
-  }
+  const route = (name: string) => new RegExp(`\\n  ${name}: [\\s\\S]*?(/projects/[^\`]*)\``).exec(api)![1];
+  for (const name of asks['MarkPoint.svelte']) assert.match(route(name), /^\/projects\/\$\{id\}\/check-points\/marks(\/point)?(\?|$)/, name);
+  assert.equal(route('bars'), '/projects/${id}/bars${ofPass(pass)}');
+  for (const name of ['barEnd', 'putBarEnd', 'removeBarEnd']) assert.match(route(name), /^\/projects\/\$\{id\}\/bars\/\$\{[^}]+\}\/ends\/\$\{end\}(\?|$)/, name);
 });
 
+const propsOf = (name: string) =>
+  /let \{([\s\S]*?)\}: \{/.exec(source(name))![1].split(',').map((p) => p.split('=')[0].trim()).filter(Boolean);
+const uses = (name: string, component: string) => [...source(name).matchAll(new RegExp(`<${component}\\b([\\s\\S]*?)/>`, 'g'))].map((m) => m[1].trim());
+
 test('the report gives the panel the project, a label and nothing of the figures', () => {
-  const uses = [...source('CheckPoints.svelte').matchAll(/<MarkPoint\b([\s\S]*?)\/>/g)].map((m) => m[1].trim());
-  assert.deepEqual(uses, ['{project} start={at || null} onclose={closeMarking} onchange={() => (marked = true)}']);
-  const props = /let \{([\s\S]*?)\}: \{/.exec(source('MarkPoint.svelte'))![1];
-  assert.deepEqual(props.split(',').map((p) => p.split('=')[0].trim()).filter(Boolean), ['project', 'start', 'onclose', 'onchange']);
+  assert.deepEqual(uses('CheckPoints.svelte', 'MarkPoint'), ['{project} start={at || null} onclose={closeMarking} onchange={() => (marked = true)}']);
+  assert.deepEqual(propsOf('MarkPoint.svelte'), ['project', 'start', 'onclose', 'onchange']);
+  assert.deepEqual(uses('MarkPoint.svelte', 'MarkPanel'), ['{project} {source} {start} {onclose} {onchange}']);
+  assert.deepEqual(propsOf('MarkPanel.svelte'), ['project', 'source', 'start', 'onclose', 'onchange']);
+  assert.deepEqual(uses('MarkBarEnd.svelte', 'MarkPanel'), ['{project} {source} {onclose} {onchange}']);
+  // Nothing else hands the panel a source.
+  const all = readdirSync(new URL('../src/', import.meta.url), { recursive: true }) as string[];
+  const users = all.filter((f) => f.endsWith('.svelte') && /<MarkPanel\b|\bMarkPanel\.svelte/.test(readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')));
+  assert.deepEqual(users.map((f) => f.split('/').at(-1)).sort(), ['MarkBarEnd.svelte', 'MarkPoint.svelte']);
 });
