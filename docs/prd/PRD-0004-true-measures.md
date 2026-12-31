@@ -25,9 +25,8 @@ independent checks it.
 
 Recce can size a model in four ways today, and check one in none that a person can reach:
 
-- The report says *"No accuracy check: no reference or check points were given"*, and the Studio
-  has no place to give them. Surveyed points are read only by the developer's own accuracy tool,
-  `recon ruler`, from the command line.
+- The report says *"No accuracy check: no reference or check points were given"* until check
+  points are given. Before piece 1 of this document the Studio had no place to give them.
 - The only marking Recce understands is its own printed sheet. A diver's scale bar, a surveyor's
   target and a calibration board mean nothing to it.
 - A marking gives size, and nothing else: not where the model sits, not which way is up, and it
@@ -53,7 +52,7 @@ says so.
 | A typed known distance sets the size; several are combined, a disagreement is said | Built (`src/recon/project/scale.py`) |
 | Recce's printed sheet: two ArUco markers, 50 mm sides, centres 150 mm apart. Found in the photographs, each corner worked out from every photograph that sees it, lengths that disagree by more than 2% give no size | Built (`src/recon/markers.py`) |
 | Size, up and place from GPS in the files, applied after the solve | Built (ADR-0013) |
-| Surveyed points as check points: `label,X,Y,Z` and `photo,label,x,y`, fitted, each judged by a fit that left it out | Built, command line only (`src/recon/ruler/control_points.py`) |
+| Surveyed points as check points: `label,X,Y,Z` and `photo,label,x,y`, fitted, each judged by a fit that left it out | Built (Studio's report, and the command line; `src/recon/ruler/control_points.py`) |
 | A laser scan or reference cameras to compare with | Built, command line only (`src/recon/ruler/`) |
 | Known lengths between points of the model, as a file | Built, command line only (`src/recon/ruler/scale.py`) |
 | Control points that place the model; marking a point by hand; any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |
@@ -141,7 +140,7 @@ Each piece is usable alone and is proven on a named set before the next begins.
 
 | # | Piece | Proven on |
 | --- | --- | --- |
-| 1 | Check points in the Studio: the two files the accuracy tool reads, and the error at them in the report | HovoPhoto40, 2018 |
+| 1 | Check points in the Studio: the two files the accuracy tool reads, and the error at them in the report. **Built 2026-12-31** ([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) | HovoPhoto40, 2018 |
 | 2 | Control and check points: some place the model, the rest are held back | HovoPhoto40, all five years |
 | 3 | Marking a point by hand, with Recce offering it in the other photographs | Iuvanum |
 | 4 | A bar by its two marked ends; several bars | Soneva |

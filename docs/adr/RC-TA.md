@@ -247,6 +247,9 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"? (one standard deviation, in that unit or in metres), "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
 | `GET /projects/{id}/scale-references` | | `{"references": [..]}`, each with its `factor` and `uncertainty`; phones may read |
 | `DELETE /projects/{id}/scale-references/{rid}` | | Removes a distance; `404` for an unknown one; the Studio's own token only |
+| `PUT /projects/{id}/check-points` | `{"points"?, "observations"?, "unit"}`: the text of the files `label,X,Y,Z` and `photo,label,x,y`, at most 1 MB each; `unit` is `m`, `mm`, `ft` or `unknown`; a file not sent stays as it was | what the `GET` answers; `422` with a sentence naming the file and the line, and nothing changed; the Studio's own token only ([ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) |
+| `GET /projects/{id}/check-points?reconstruction={id}` | | `{"given", "reconstruction", "result", "limit"}` for the newest full pass or the named one: how many points were given and used and why not, the error at each point from a fit that left it out (`result.error` is `{median, max, points}`, null under four usable points), `result.size` (`compared` with `percent`, `no-size`, `unit-unknown`, `no-fit`), and `limit`, the line the datasheet carries; `given` null where no files are; phones may read, the newest pass only |
+| `DELETE /projects/{id}/check-points` | | Removes the files; `404` where there are none; the Studio's own token only |
 | `GET /projects/{id}/photos?run=&flag=&status=&q=&sort=&offset=&limit=` | | [The photograph list](#the-library): `{"total", "counts", "filtered", "unplaced", "runs", "photos"}`; phones may read |
 | `GET /projects/{id}/photos/{run_id}/{photo_id}` | | The list's row with `info` (the file's facts), `inventory` (its items) and `preview` (`{"state", "reason"}` or null); `404` for an unknown photograph; phones may read |
 | `GET /projects/{id}/thumbs/{run_id}/{photo_id}?size=` | | A JPEG with a long side of 192 px (the default) or 512 px; `422` for another size; phones may read |
@@ -2919,6 +2922,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0045](ADR-0045-the-only-computer-works-on-battery.md) | The only computer that can do the work does it on battery | Accepted; built, not yet run on a laptop on battery |
 | [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md) | A program in a file runs natively, the point distance is passed, and a result names its program | Accepted; built, 2.4.0 run natively on Linux x86_64 only; amends ADR-0019 |
 | [ADR-0047](ADR-0047-the-app-is-passed-on-under-the-gpl.md) | The desktop app is passed on under GPL-3.0-or-later, and the source stays MIT | Accepted; CI builds the packages with it, none published |
+| [ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md) | Check points are given to a project and judged in the Studio | Accepted; built, run on one surveyed set outside the Studio, not tried by a person in a browser |
 
 ### Decisions awaiting an ADR
 
@@ -3256,3 +3260,7 @@ ADR (no RFC) once the first build confirms it:
   its command are `recon.licences` (no schema, protocol or stage version changes).
 - **2026-12-31.** `POST /projects/{id}/jobs/{job_id}/retry`, `retry` in the job list and `receiving`
   on an open run (no schema, protocol or stage version changes; the phone reads none of them).
+- **2026-12-31.** `PUT`, `GET` and `DELETE /projects/{id}/check-points`: surveyed check points are a
+  project's, and the error at them is computed in the Studio's service (ADR-0048; no schema,
+  protocol or stage version changes). The served datasheet's "No accuracy check" line says what the
+  check points say where they are given.

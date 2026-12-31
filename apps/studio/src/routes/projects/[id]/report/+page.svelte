@@ -17,6 +17,8 @@
   import StampCard from '#lib/ui/Stamp.svelte';
   import PlacementLine from '#lib/PlacementLine.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
+  import CheckPoints from '#lib/CheckPoints.svelte';
+  import type { CheckPoints as Checked } from '#lib/checkPoints.ts';
   import ProductIcon from '#lib/ProductIcon.svelte';
   import { productsLine } from '#lib/placement.ts';
   import { withPass } from '#lib/passes.ts';
@@ -85,7 +87,9 @@
   const reg = $derived(sheet?.registration as { photos?: number; registered?: number; share?: number; pieces?: number; components?: number; component_sizes?: number[] } | undefined);
   const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
-  const limits = $derived((sheet?.limits as string[] | undefined) ?? []);
+  let checked = $state.raw<Checked | null>(null);
+  // The check's own line is said in full above the list.
+  const limits = $derived(((sheet?.limits as string[] | undefined) ?? []).filter((l) => l !== checked?.limit));
   const made = $derived(productsLine(sheet?.product_states, reg));
   // A full pass says what to photograph itself: the preview's gaps stand only without one.
   const full = $derived(sheet?.kind === 'full');
@@ -131,9 +135,10 @@
         <!-- The point of the report: said before any number. -->
         <section class="unknown" aria-label="What it does not know">
           <h3>What it does not know</h3>
+          <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) void load(); }} />
           {#if limits.length}
             <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
-          {:else}
+          {:else if !checked?.given}
             <p class="note">The datasheet lists no limits.</p>
           {/if}
         </section>
