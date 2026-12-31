@@ -37,8 +37,8 @@ def test_a_node_asked_to_stop_after_its_probe_ends_through_its_own_handler():
 WHILE_LOADING = """
 import os, signal, sys, threading, time
 from recon.supervised import hold_stop
+hold_stop()  # before the import below starts the first threads, as `recon agent run` does
 from recon.agent.__main__ import stop_hands_back
-hold_stop()
 def stop_as_soon_as_it_loads():
     while "pycolmap" not in sys.modules:
         time.sleep(0.0005)

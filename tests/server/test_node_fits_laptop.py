@@ -66,7 +66,9 @@ def test_a_run_holds_itself_to_the_defaults_and_writes_none_of_them(monkeypatch,
     settings.save(stored, config)
     monkeypatch.setattr(cli, "Agent", _Built)
     monkeypatch.setattr(cli, "_client", lambda *a: None)
-    monkeypatch.setattr(cli.signal, "signal", lambda *a: None)
+    # The node's handling of a stop belongs to its own process, not to the one that runs the tests.
+    monkeypatch.setattr(cli.supervised, "hold_stop", lambda: None)
+    monkeypatch.setattr(cli, "stop_hands_back", lambda: None)
 
     with caplog.at_level("INFO", logger="recon.agent"):
         cli.run(settings.load(config))
