@@ -284,7 +284,7 @@
       <Banner tone="warn" ondismiss={() => (quiet = true)}><ThisComputer /></Banner>
     </div>
   {/if}
-  {#if waiting.ask}{#key waiting.ask}<ProgramsDialog needed={waiting.ask.needed} again={waiting.ask.again} />{/key}{/if}
+  {#if waiting.ask}{#key waiting.ask}<ProgramsDialog needed={waiting.ask.needed} />{/key}{/if}
   {#if setup.checked}<FirstRun />{/if}
   {/if}
   {#if catalogs.refused}

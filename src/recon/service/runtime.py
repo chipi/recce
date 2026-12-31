@@ -641,3 +641,5 @@ class ProjectRuntime:
                 self._surface_timer.cancel()
         for pool in (self.placer, self.executor, self.surfacer):
             pool.shutdown(wait=False, cancel_futures=True)
+        if release := getattr(self._session, "release", None):
+            release()

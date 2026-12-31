@@ -3,12 +3,12 @@
   // makers, and then the same pass is sent.
   import { onMount, untrack } from 'svelte';
   import { api, subscribeStudio, type NeededProgram, type Program } from './api.ts';
-  import { dialogTitle, sizeWords, standing } from './programs.ts';
+  import { dialogTitle, sendWaiting, sizeWords, standing } from './programs.ts';
   import { dropAsk, waiting } from './programs.svelte.ts';
   import ProgramProgress from './ProgramProgress.svelte';
   import Dialog from './ui/Dialog.svelte';
 
-  let { needed, again }: { needed: NeededProgram[]; again: () => unknown } = $props();
+  let { needed }: { needed: NeededProgram[] } = $props();
 
   let listed = $state.raw<Program[]>([]);
   let sending = $state(false);
@@ -29,8 +29,7 @@
     asked ||= now.running;
     if (asked && now.done) {
       over = true;
-      dropAsk();
-      void again();
+      void sendWaiting(waiting);
     }
   }
   async function look() {

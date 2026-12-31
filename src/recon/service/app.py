@@ -1407,7 +1407,17 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 await run_in_threadpool(compute.stop)
             await run_in_threadpool(coaching.close)
             await run_in_threadpool(leave_catalogs)
+            await run_in_threadpool(shut_previews)
             spool.stop()
+
+    def shut_previews() -> None:
+        """Every open project's preview is shut: its surface is let go of, and a Studio started
+        again in this process opens its projects anew."""
+        with runtimes_lock:
+            open_now = list(runtimes.values())
+            runtimes.clear()
+        for rt in open_now:
+            rt.shutdown()
 
     def importing_still() -> bool:
         me = threading.current_thread()
@@ -4100,11 +4110,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 )
             if used := project.job_workflow(job_id).get("develop"):
                 renditions.record_provenance(project, result["reconstruction"], used)
-            publish("done", 1.0, result)
-            project.log(f"full pass {job_id} done: {result['reconstruction']}")
             kinds = ("mesh_textured", "mesh_dense", "points", "splat")
             made = [k for k in kinds if result.get(k)]
             none = "mesh" if result.get("mesh") else "the cameras and their points"
+            # The bell first: whoever sees the job done and looks there finds what it says.
             notices.add(
                 "job_done",
                 "success",
@@ -4113,6 +4122,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 f"/projects/{project.id}",
             )
             _tell_warnings(notices, project, job_id)
+            publish("done", 1.0, result)
+            project.log(f"full pass {job_id} done: {result['reconstruction']}")
         except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
                 ValueError, LocationError) as exc:  # fmt: skip
             with control.lock:

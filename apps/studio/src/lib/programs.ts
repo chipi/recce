@@ -36,6 +36,15 @@ export function standing(needed: NeededProgram[], listed: Program[]) {
   };
 }
 
+/** Takes the pass that waits out of `holder` and sends it. The dialog that asks is shown only while
+    the holder has one, and its own `again` is read through the holder: taken after the holder is
+    emptied it is gone, and the pass was never sent. */
+export function sendWaiting(holder: { ask: { again: () => unknown } | null }): unknown {
+  const ask = holder.ask;
+  holder.ask = null;
+  return ask?.again();
+}
+
 /** A program's state in a word or two, for Settings. */
 export function stateWords(p: Program): string {
   if (p.download) return progressWords(p.download);

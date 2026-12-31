@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computerWords, computesHere, hereFor, neededBy, progressWords, standing, stateWords } from '../src/lib/programs.ts';
+import { computerWords, computesHere, hereFor, neededBy, progressWords, sendWaiting, standing, stateWords } from '../src/lib/programs.ts';
 import { additions } from '../src/lib/additions.ts';
 import { shownSteps } from '../src/lib/setup.ts';
 import type { NeededProgram, NodesView, Program, SetupView, ThisComputer } from '../src/lib/api.ts';
@@ -65,4 +65,16 @@ test('where this computer computes, the setup asks for no server or node', () =>
   assert.equal(computesHere(here({ state: 'off', reason: 'other_server' })), false);
   assert.deepEqual(shownSteps(setup, true).map((s) => s.id), ['catalog', 'permissions', 'phone']);
   assert.equal(shownSteps(setup).length, 5);
+});
+
+test('the pass that waits is sent once, also when its sender is reached only through the holder', () => {
+  let sent = 0;
+  const holder: { ask: { again: () => unknown } | null } = { ask: { again: () => ++sent } };
+  // What the dialog's own property is: a look through the holder at the moment it is read.
+  const again = () => holder.ask!.again();
+  assert.equal(sendWaiting(holder), 1);
+  assert.equal(holder.ask, null);
+  assert.throws(again);
+  assert.equal(sendWaiting(holder), undefined);
+  assert.equal(sent, 1);
 });

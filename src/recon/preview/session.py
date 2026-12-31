@@ -331,6 +331,13 @@ class PreviewSession:
             events.append(gaps_event)
             return events
 
+    def release(self) -> None:
+        """Let go of the fused surface, for a Studio that stops. Open3D ends a process with exit
+        code 1 when a tensor grid is alive as it ends, and a thread frozen at that moment can
+        hold this session."""
+        with self._surface_lock:
+            self._surface = None
+
     def surface_due(self) -> bool:
         with self._surface_lock:
             if not self._fused_since:
