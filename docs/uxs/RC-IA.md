@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.42 · 2026-12-31
+> Status · v0.43 · 2026-12-31
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -204,6 +204,25 @@ the model the heading is **Control and check points**.
   photographs** looks again, says that it is a fresh look and not the pass's record, and lists each
   length (on the sheet, in the model) and each marker's photographs with its four corners and their
   offset.
+
+## Scale bars on the report
+
+The Report's **Scale bars** follow the check points under **What it does not know**
+([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)).
+
+- With none given: one sentence on what a bar is for, and a form for a name (optional), the length,
+  its unit and **Good to ±** (optional, 19 times in 20).
+- With bars: the scale's statement and the service's notes; then a table by bar with the length, the
+  usable marks of each end (of how many, where some are not used) and the length as the other bars
+  size it, with the percent apart. Under each bar: why it gives nothing, or that it disagrees with
+  the others, said in words and in the warning colour; **Mark ends**, **Edit**, **Set aside** or
+  **Use again**, and **Remove…**, which asks once. **Add a bar** follows.
+- **Mark ends** opens the marking dialog of the surveyed points, titled **Mark bar ends**, headed by
+  the bar and the end ("Red, end A"); **Previous end** and **Next end** go A, B, next bar.
+- An earlier pass shows its bars and offers no change. A paired phone has the scale's statement
+  only.
+- Where a model has its own metres, **Which scale to use** in the Live page's Size panel names what
+  was given: **Your distance**, **Your bar** or **Your bars**, or **Bars and distances**.
 
 ## Check points on the model
 
@@ -942,6 +961,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.43, 2026-12-31.** Scale bars are given and their ends marked on the Report
+  ([Scale bars on the report](#scale-bars-on-the-report)); **Which scale to use** names bars.
 - **v0.42, 2026-12-31.** Control points place the model: roles, **Place the model**, their shapes in
   the view and the export panel's line ([Check points on the report](#check-points-on-the-report)).
 - **v0.41, 2026-12-31.** Check points are seen on their photographs and on the model, and the

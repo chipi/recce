@@ -280,6 +280,7 @@ Photographs alone do not give a size. The report states which of these applies:
 | Size from the photographs' GPS | [The positions in the photographs' files](#size-from-a-drones-gps); not checked against a reference |
 | Sized from markers | Printed markers found in the photographs |
 | From your distance | A distance you typed between two points |
+| From scale bars | Bars of known length, their two ends marked by you in the photographs |
 
 ### Size from a drone's GPS
 
@@ -337,6 +338,41 @@ When the references disagree, the markers are not used and the report says which
 
 When the model already has a size of its own, **Which scale to use** lets you keep it or use your
 distance.
+
+### Set the size with a scale bar
+
+Any bar of known length in the scene gives the model its size: a survey staff, a painted rod, a
+tape pulled tight between two nails. It needs no code and no printed mark, only two ends you can
+see.
+
+1. Put the bar in the scene and leave it there while you shoot. Two bars, well apart, check each
+   other.
+2. In the report, under **Scale bars**, type the bar's length and choose its unit. A name is
+   optional. **Good to ±** says how far off the length may be; left empty, it is half of the last
+   digit you typed, at most 1%. Press **Add bar**.
+3. Press **Mark ends**. Click a photograph where you see the end, click again on the exact spot in
+   the zoomed view, and press **Save mark**. Mark each end in at least two photographs that look at
+   it from different directions; a third shows a wrong mark.
+4. **Next end** goes to end B, then to the next bar. Press **Close**.
+
+After one mark, a dashed line shows where in another photograph the end lies along; after two, a
+ring shows where your marks put it. Both are a help to find it. Mark what you see.
+
+The report then says what the bars give. Bars are sized by a full pass: until there is one, the
+marks wait.
+
+- From two bars, it says by how much they differ, and the table says each bar's length as the
+  others size it.
+- From three, a bar that does not fit the others is said to disagree. It still counts until you
+  press **Set aside**. Check its length and its marks first.
+- That bars agree is not an accuracy check. To know how far the model is from the truth, use
+  [surveyed points](#check-your-model-against-surveyed-points).
+- A model that already has a size of its own, from GPS, the phone or printed markers, keeps it and
+  the bars check it. To size it by the bars, open the live view and choose **Your bars** under
+  **Which scale to use**.
+
+A paired phone reads what the report says of the bars; giving and marking them is done in the
+Studio.
 
 ### What the ± of a length covers
 

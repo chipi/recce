@@ -15,6 +15,7 @@ import { readBytes, type Progress } from './products.ts';
 import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
 import { download } from './download.ts';
+import type { BarChange, BarList } from './bars.ts';
 import type { Measurement, Pick as SurfacePick, Reference, Scale } from './measure.ts';
 import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type PhotoKey, type Strays, type TrashBatch } from './library.ts';
 import type { Inventory, VerifyResult } from './inventory.ts';
@@ -1037,6 +1038,15 @@ export const api = {
     request<PointView>(`/projects/${id}/check-points/marks`, { method: 'PUT', body: JSON.stringify(body) }),
   removeMark: (id: string, label: string, runId: string, photoId: string) =>
     request<PointView>(`/projects/${id}/check-points/marks?${new URLSearchParams({ label, run_id: runId, photo_id: photoId })}`, { method: 'DELETE' }),
+  bars: (id: string, signal?: AbortSignal, pass: string | null = null) => request<BarList>(`/projects/${id}/bars${ofPass(pass)}`, { signal }),
+  addBar: (id: string, body: BarChange) => request<BarList>(`/projects/${id}/bars`, json(body)),
+  editBar: (id: string, bar: string, body: BarChange) => request<BarList>(`/projects/${id}/bars/${enc(bar)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  removeBar: (id: string, bar: string) => request<BarList>(`/projects/${id}/bars/${enc(bar)}`, { method: 'DELETE' }),
+  barEnd: (id: string, bar: string, end: 'a' | 'b', signal?: AbortSignal) => request<PointView>(`/projects/${id}/bars/${enc(bar)}/ends/${end}`, { signal }),
+  putBarEnd: (id: string, bar: string, end: 'a' | 'b', body: { run_id: string; photo_id: string; x: number; y: number }) =>
+    request<PointView>(`/projects/${id}/bars/${enc(bar)}/ends/${end}`, { method: 'PUT', body: JSON.stringify(body) }),
+  removeBarEnd: (id: string, bar: string, end: 'a' | 'b', runId: string, photoId: string) =>
+    request<PointView>(`/projects/${id}/bars/${enc(bar)}/ends/${end}?${new URLSearchParams({ run_id: runId, photo_id: photoId })}`, { method: 'DELETE' }),
   /** Every mark as one observations file, and how many hand marks could not be written to it. */
   async marksFile(id: string) {
     const res = await fetch(`${API_BASE}/projects/${id}/check-points/observations.csv`, { headers: authHeaders() });
