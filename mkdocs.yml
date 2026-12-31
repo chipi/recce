@@ -90,6 +90,7 @@ nav:
       - PRD-0001 Large sets: prd/PRD-0001-large-sets.md
       - PRD-0002 The phone in the field: prd/PRD-0002-the-phone-in-the-field.md
       - PRD-0003 From photographs to a finished result: prd/PRD-0003-from-photographs-to-a-finished-result.md
+      - PRD-0004 True measures: prd/PRD-0004-true-measures.md
   - UX:
       - uxs/index.md
       - RC-IA Information architecture: uxs/RC-IA.md
