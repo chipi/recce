@@ -55,6 +55,7 @@
           <span class="made"><span class="ic"><ProductIcon name={st.stage} size={14} on={st.state === 'done'} /></span><span class="name">{STAGE_NAMES[st.stage] ?? st.stage}</span></span>
           <span class="mono faint">{st.state}{st.attempts > 1 && !saysAttempt(st.reason) ? `, try ${st.attempts}` : ''}</span>
           {#if st.reason && !st.blocked}<span class="why">{st.reason}</span>{/if}
+          {#if st.condition}<span class="why">{st.condition}</span>{/if}
           {#if st.assigned_because}<span class="why">Node chosen: {st.assigned_because}</span>{/if}
           {#if st.error && jobState === 'done'}<span class="why warned">{st.error}</span>{/if}
           {#if st.warning}<span class="why warned">{st.warning}</span>{/if}

@@ -33,4 +33,4 @@ def capture_mode(project: Project, record: Callable[[str], dict | None]) -> str 
     says."""
     runs = project.run_ids()
     latest = project.run(runs[-1])["header"].get("workflow") if runs else None
-    return mode_of((latest or Project(project.path).workflow).get("id"), record)
+    return mode_of((latest or Project(project.path).workflow or {}).get("id"), record)

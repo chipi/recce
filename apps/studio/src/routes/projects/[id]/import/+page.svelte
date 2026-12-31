@@ -20,6 +20,7 @@
   import Segmented from '#lib/ui/Segmented.svelte';
   import FolderBrowser from '#lib/FolderBrowser.svelte';
   import FromThisComputer from '#lib/FromThisComputer.svelte';
+  import { chosenLine, FROM_PHOTOGRAPHS } from '#lib/workflows.ts';
   import SkippedLine from '#lib/SkippedLine.svelte';
   import SetAside from '#lib/SetAside.svelte';
 
@@ -114,7 +115,7 @@
     {#if workflows.length}
       <label class="field">Workflow
         <select class="input" bind:value={workflow}>
-          <option value="">Follows the project{info.detail?.workflow ? ` (${info.detail.workflow.name})` : ''}</option>
+          <option value="">Follows the project{info.detail?.workflow ? ` (${info.detail.workflow.name})` : info.detail?.workflow === null ? ` (${FROM_PHOTOGRAPHS.toLowerCase()})` : ''}</option>
           {#each workflows as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
         </select>
       </label>
@@ -129,7 +130,7 @@
   <p class="note hint">JPEG, PNG, HEIC and RAW, up to 50,000 at a time, and videos (MP4, MOV, M4V, MKV, AVI) up to 8 GB and 2 hours each: sharp frames of a video become photographs. A photograph or video the project already holds is skipped, and one deleted from it stays out. A phone over USB is not read; pair it instead.</p>
 
   <Banner tone="info">
-    <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a guess good to a few percent; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length, as a video's frames, is not placed in the live view; a full pass estimates its camera from the pictures.
+    <b>The images place imported photographs, not a phone.</b> Each one's lens is read from its EXIF focal length, a first guess; with no pose and no scale bar, the model's size is unknown. A photograph whose EXIF gives no focal length, as a video's frames, is not placed in the live view; a full pass estimates its camera from the pictures.
   </Banner>
 
   {#if error}<Banner tone="warn" ondismiss={() => (error = '')}>{error}</Banner>{/if}
@@ -146,6 +147,9 @@
       othersCount={started.not_supported_count}
       onbringback={bringBack}
     />
+  {/if}
+  {#if started?.workflow_chosen}
+    <p class="note">{chosenLine(started.workflow_chosen)} To change it, open the project's menu on <a href="/">Projects</a> and choose Workflow.</p>
   {/if}
   {#if started && !started.runs.length}
     <Banner tone="info">Nothing new to add.</Banner>

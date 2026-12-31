@@ -71,10 +71,20 @@ def test_only_what_is_measured_is_shown_as_measured(studio, passed, monkeypatch)
     ]
     assert found["rerun"] is None
     blurred, unsized = found["unchecked"][0], found["measured"][0]
-    assert blurred["instruction"] == "Turn no faster than 9 degrees a second."
+    assert blurred["instruction"] is None, "what to photograph is Before the next pass's"
     assert blurred["weak"] == "Looks soft or blurred"
     assert unsized["instruction"].startswith("Measure one distance") and unsized["weak"] is None
     assert found["possible"][1]["instruction"] is None
+
+
+def test_an_instruction_is_said_in_this_sets_numbers_where_the_coach_has_them():
+    said = {"fewer-products": "Switch off the splat."}
+    document = {
+        "findings": [_finding("cost", "measured", ["fewer-products"], said=said)],
+        "not_assessed": [],
+    }
+    [shown] = findings_view.view(document)["unchecked"]
+    assert shown["instruction"] == "Switch off the splat."
 
 
 def test_a_size_given_since_the_pass_takes_back_what_said_there_is_none(

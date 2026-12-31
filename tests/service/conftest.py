@@ -25,6 +25,7 @@ def run(client, project):
         f"/api/v1/projects/{project}/runs",
         json={"kind": "capture_set", "device": "test", "manifest": HEADER},
     )
+    assert resp.status_code == 200, resp.text
     return resp.json()["run_id"]
 
 

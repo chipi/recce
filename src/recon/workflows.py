@@ -13,8 +13,9 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from recon import develop, limits
-from recon.project.store import atomic_write, new_id, now_iso
+from recon.project.store import Project, atomic_write, new_id, now_iso
 from recon.stages import SIFT_SETTINGS
+from recon.video import VIDEO_SUFFIXES
 
 MAX_NAME_CHARS = 200
 MAX_DESCRIPTION_CHARS = 2000
@@ -355,10 +356,6 @@ def products_and_targets(resolved: dict) -> tuple[list[str], dict[str, list[str]
     return products, targets
 
 
-_RAW = {".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".pef", ".srw"}
-_VIDEO = {".mp4", ".mov", ".m4v", ".insv"}
-
-
 def video_settings(workflow: dict | None) -> tuple[dict, bool]:
     """How a video's frames are chosen under this workflow, and whether these are the defaults
     for want of its Extract frames step: a video is taken either way."""
@@ -369,14 +366,23 @@ def video_settings(workflow: dict | None) -> tuple[dict, bool]:
     return {s["key"]: s["default"] for s in _FRAMES}, True
 
 
-def suggest(files: list) -> dict:
-    """A first proposal for what these files were taken with, from their names alone."""
-    suffixes = {Path(f).suffix.lower() for f in files}
-    if suffixes & _RAW:
-        return {"id": "dslr", "reason": "the files include RAW photographs"}
-    if suffixes & _VIDEO:
-        return {"id": "action", "reason": "the files include video"}
-    return {"id": "camera", "reason": "the files are photographs from a camera"}
+# A camera's .insv is not read yet, and is a video all the same.
+_VIDEO = VIDEO_SUFFIXES | {".insv"}
+
+
+def suggest(files: list, captured: bool = False) -> dict:
+    """The system workflow for what arrived, by the files' names and whether the phone's app sent
+    depth or poses with them; and why, for the person to read."""
+    suffixes = [Path(f).suffix.lower() for f in files]
+    if captured:
+        return {"id": "iphone", "reason": "they came from the phone with depth or positions"}
+    if suffixes and all(s in _VIDEO for s in suffixes):
+        return {"id": "action", "reason": "they are all videos"}
+    if suffixes and all(s in develop.RAW_SUFFIXES for s in suffixes):
+        return {"id": "dslr", "reason": "they are all RAW files"}
+    if any(s in _VIDEO or s in develop.RAW_SUFFIXES for s in suffixes):
+        return {"id": "camera", "reason": "they are a mixture of files"}
+    return {"id": "camera", "reason": "they are photographs from a camera"}
 
 
 def _text(value: object, what: str, limit: int, empty: bool = False) -> str:
@@ -523,6 +529,40 @@ class WorkflowStore:
         keys = ("id", "name", "system", "version", "description", "based_on", "steps")
         return {k: doc[k] for k in keys}
 
+    def restore(self, doc: object) -> bool:
+        """A workflow of a backup, with its id and every version; False when this Studio has
+        that id already, or the document is not one."""
+        if not isinstance(doc, dict) or not isinstance(doc.get("versions"), list):
+            return False
+        wid = doc.get("id")
+        if not isinstance(wid, str) or not _ID.fullmatch(wid) or wid in _SYSTEM:
+            return False
+        try:
+            history = [
+                {
+                    "version": int(v["version"]),
+                    "name": _text(v.get("name"), "name", MAX_NAME_CHARS),
+                    "description": _text(
+                        v.get("description") or "",
+                        "description",
+                        MAX_DESCRIPTION_CHARS,
+                        empty=True,
+                    ),
+                    "based_on": v.get("based_on") if isinstance(v.get("based_on"), dict) else None,
+                    "steps": _differences(v["steps"], self._presets()),
+                    "server": None,
+                    "saved_at": str(v.get("saved_at") or now_iso())[:40],
+                }
+                for v in doc["versions"]
+            ]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False
+        with self._lock:
+            if not history or self._path(wid).exists():
+                return False
+            self._write(wid, history)
+        return True
+
     def import_document(self, doc: object) -> dict:
         """An exported file as a person's workflow: its id when that is free, else a new one."""
         if not isinstance(doc, dict) or not isinstance(doc.get("steps"), dict):
@@ -546,3 +586,28 @@ class WorkflowStore:
             ):
                 wid = self._fresh_id(name)
             return self._new(wid, name, description, based_on, steps)
+
+
+def choose_first(
+    project: Project,
+    workflows: WorkflowStore,
+    files: list,
+    captured: bool = False,
+    named: dict | None = None,
+) -> dict | None:
+    """Settle a project that has no workflow yet, as its first photographs arrive: `named` is what
+    a person said of them, and else the files decide. What to tell when the files did; None when a
+    person did, or the project has its workflow already."""
+    if project.workflow is not None:
+        return None
+    if named:
+        if project.choose_workflow(named):
+            project.log(f"workflow: {named['id']} version {named['version']}, named by an import")
+        return None
+    found = suggest(files, captured)
+    doc = workflows.get(found["id"])
+    if not project.choose_workflow({"id": doc["id"], "version": doc["version"]}):
+        return None
+    said = f"workflow: {doc['id']} version {doc['version']}, chosen because {found['reason']}"
+    project.log(said)
+    return {"id": doc["id"], "name": doc["name"], "why": found["reason"]}

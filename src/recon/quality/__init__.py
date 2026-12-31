@@ -166,15 +166,12 @@ def _scale_block(inp: mv.Inputs) -> dict:
             "statement": "Size unknown.",
         }
     sources = sorted({p.pose_source for p in inp.photos if p.prior_usable and p.pose_source})
-    px = _placement(inp)["reprojection_px"]
     statement = (
-        f"Metres, from the capture device's own pose estimates ({'/'.join(sources) or 'device'})"
+        f"Metres, from the capture device's own pose estimates ({'/'.join(sources) or 'device'});"
+        " not checked against a reference."
     )
-    statement += (
-        f"; the images confirm them to a median {px['median']:.1f} px reprojection error."
-        if px
-        else "; the images have not confirmed them."
-    )
+    if not _placement(inp)["reprojection_px"]:
+        statement += " The photographs have not confirmed the positions."
     return {
         "state": "metric-from-priors",
         "method": "pose_priors",
@@ -182,6 +179,15 @@ def _scale_block(inp: mv.Inputs) -> dict:
         "uncertainty_rel": None,
         "statement": statement,
     }
+
+
+def _picture_size(inp: mv.Inputs) -> str:
+    """The size reprojection errors were measured at: photographs are reduced, never enlarged."""
+    if not inp.latencies or not inp.photos:
+        return ""
+    largest = max(max(p.width, p.height) for p in inp.photos)
+    side = min(inp.latencies[0]["working_long_side"], largest)
+    return f" in pictures {side} px on the long side"
 
 
 def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
@@ -204,6 +210,7 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
         px = placement["reprojection_px"]
         err = (
             f", median reprojection error {px['median']:.1f} px (95th percentile {px['p95']:.1f})"
+            f"{_picture_size(inp)}"
             if px
             else ""
         )
@@ -212,6 +219,7 @@ def build_datasheet(inp: mv.Inputs, reconstruction_id: str) -> dict:
             f"{err}; {placement['flagged']} are flagged and {placement['unjudgeable']} could not "
             "be judged. Every photograph stands at the device's pose."
         )
+    limits.append("No accuracy check: no reference or check points were given.")
     joined = set(inp.registered_uids())
     for p in inp.photos:
         entry = inp.held.get(p.uid)

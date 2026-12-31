@@ -16,6 +16,9 @@ from pathlib import Path
 
 import trimesh
 
+from recon.project import scale
+from recon.service.measure_api import told_once
+
 
 class MeshError(Exception):
     """The mesh is neither a GLB nor something trimesh can turn into one."""
@@ -42,7 +45,8 @@ def scale_sentence(found: dict, own: str) -> str | None:
     if found["state"] != "from-reference":
         apart = found.get("disagreement") or 0.0
         return f"{own} Compared with {given}: they differ by {abs(apart) * 100:.1f}%."
-    said = f"Size from {given} (±{found['uncertainty'] * 100:.1f}%)"
+    shown = scale.SHOWN_SIGMAS * found["uncertainty"]
+    said = f"Size from {given} (±{shown * 100:.1f}%)"
     if n == 1:
         return f"{said}, not checked against another."
     spread = found.get("agreement") or 0.0
@@ -71,7 +75,7 @@ def about_card(datasheet: dict, photo_numbers: dict[str, int]) -> dict:
         card["coverage"] = datasheet["coverage"]
     if datasheet.get("accuracy"):
         card["accuracy"] = datasheet["accuracy"]
-    card["limits"] = [scrub(str(s)) for s in datasheet.get("limits", [])]
+    card["limits"] = [scrub(s) for s in told_once(datasheet.get("limits", []))]
     return card
 
 

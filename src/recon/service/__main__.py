@@ -22,6 +22,7 @@ from recon.service.network import is_loopback_host, plan_addresses
 from recon.service.own_cert import OwnCertificate, OwnCertificateError, parse_public_name
 from recon.service.phone_address import host_port
 from recon.service.serving import HttpsListener
+from recon.service.stopping import REQUESTS_S
 from recon.service.tls import load_or_create
 
 
@@ -114,6 +115,12 @@ def _parser() -> argparse.ArgumentParser:
         help="the name, or name:port, that the certificate covers and phones use",
     )
     ap.add_argument("--ui", type=Path, help="serve the built web UI from this folder at /")
+    ap.add_argument(
+        "--local-compute",
+        action="store_true",
+        help="run a Recce server and render node on this computer and link them, for as long as "
+        "the Studio runs (the desktop app's way)",
+    )
     ap.add_argument(
         "--import-from",
         type=Path,
@@ -342,6 +349,7 @@ def _serve(
         login_links=args.login_links,
         network_port=args.network_port,
         own_cert=own,
+        local_compute=args.local_compute,
     )
     listener = None
     if identity:
@@ -366,7 +374,7 @@ def _serve(
     if args.pair:
         print(f"Pairing code (300 s): {app.state.auth.start_pairing()}", file=sys.stderr)
     try:
-        uvicorn.run(app, host=host, port=args.port, timeout_graceful_shutdown=3)
+        uvicorn.run(app, host=host, port=args.port, timeout_graceful_shutdown=REQUESTS_S)
     finally:
         if listener:
             listener.stop()

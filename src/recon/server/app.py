@@ -174,6 +174,8 @@ class LeaseBody(SaidByNode):
     agent_id: str
     # Why the node takes no work just now (ADR-0039); an older node never says.
     resting: str | None = Field(default=None, max_length=64)
+    # It rests only for its battery, and takes what no other node can do (ADR-0045).
+    battery_if_alone: bool = False
 
 
 class HolderBody(BaseModel):
@@ -181,7 +183,7 @@ class HolderBody(BaseModel):
 
 
 class HeartbeatBody(SaidByNode, HolderBody):
-    pass
+    on_battery: bool | None = None
 
 
 class CommandBody(BaseModel):
@@ -827,6 +829,8 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 "cameras_only",
                 "rough_surface",
                 "resting",
+                "battery_if_alone",
+                "splat_stats",
             ],
             "scheme": scheme,
             "fingerprint": pin,
@@ -1180,7 +1184,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def lease(body: LeaseBody, request: Request) -> Response | dict:
         try:
             why = body.resting and _printable(body.resting, 64)
-            coord.note_resting(body.agent_id, owner_of(request), why or None)
+            coord.note_resting(body.agent_id, owner_of(request), why or None, body.battery_if_alone)
             # Before any task, and for a paused node too: it still takes housekeeping.
             if commands := node_said(request, body, body.agent_id, busy=False):
                 return {"commands": commands}
@@ -1222,6 +1226,10 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def heartbeat(task_id: str, body: HeartbeatBody, request: Request) -> dict:
         owner = owner_of(request)
         said = {"lease_s": _lease_op(lambda: coord.heartbeat(task_id, body.agent_id, owner))}
+        if body.on_battery is not None and coord.note_power(
+            task_id, body.agent_id, body.on_battery
+        ):
+            said["on_battery"] = True
         if commands := node_said(request, body, body.agent_id, busy=True):
             said["commands"] = commands
         return said

@@ -19,7 +19,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
-from recon import SERVER_PROTOCOL, limits
+from recon import SERVER_PROTOCOL, limits, local
 from recon.server.members import address_problem
 from recon.service import install, servers
 from recon.service import nodes as nodes_mod
@@ -155,7 +155,7 @@ def view(home: Path, entry: dict) -> dict:
     chosen = servers.default(home)
     return {
         "id": entry["id"],
-        "label": entry["label"],
+        "label": local.AWAY_LABEL if local.away(home, entry) else entry["label"],
         "server": entry["server"],
         "role": entry["role"],
         "default": bool(chosen) and chosen["id"] == entry["id"],
@@ -200,6 +200,8 @@ class Links:
         """Whether the server answers, what it is, and what stands in the way of using it."""
         said: dict = {"reachable": False, "error": None, "name": None, "version": None,
                       "features": [], "warning": None}  # fmt: skip
+        if local.away(self.home, entry):
+            return said | {"error": local.AWAY}
         try:
             with self.client(entry) as client:
                 r = client.get("health", timeout=SHORT)
@@ -256,6 +258,8 @@ class Links:
         out = view(self.home, entry)
         row = {k: out[k] for k in ("id", "label", "role", "default")}
         row |= {"reachable": False, "error": None, "nodes": [], "queue": [], "offered_stages": []}
+        if local.away(self.home, entry):
+            return row | {"error": local.AWAY}
         try:
             with self.client(entry) as client:
                 r = client.get("nodes", timeout=SHORT)
@@ -302,6 +306,7 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     port: int | None,
     tls: TlsIdentity | None,
     agent_dist: Path | None,
+    more_of_nodes: Callable[[Path, list[dict]], dict] = lambda home, rows: {},
 ) -> None:
     home = links.home
 
@@ -624,7 +629,12 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     @api.get("/nodes")
     def nodes_list() -> dict:
         built = install.manifest(agent_dist or install.default_dist())
-        return {"servers": links.all_nodes(), "studio_build": built and built.get("build")}
+        rows = links.all_nodes()
+        return {
+            "servers": rows,
+            "studio_build": built and built.get("build"),
+            "this_computer": local.status(home),
+        } | more_of_nodes(home, rows)
 
     @api.post("/nodes/{node_id}/commands", dependencies=owner)
     def node_command(node_id: str, body: CommandBody, server: str | None = None) -> dict:
@@ -647,6 +657,8 @@ def add_routes(  # noqa: C901 -- one closure holds the route table
     @api.post("/nodes/pair-code", dependencies=owner)
     def node_pair_code(request: Request, server: str | None = None) -> dict:
         saved = steered(server)
+        if local.link.is_local(home, saved):
+            raise HTTPException(409, "the server of this computer takes no other computers")
         at, server_pin = saved["server"], saved["pin"]
         try:
             code = nodes_mod.pair_code(at, server_pin)

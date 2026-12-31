@@ -99,7 +99,7 @@ _FILL_COLUMNS = (
     " json_extract(record, '$.wall_ns') / 1000000000, 'unixepoch')"
     " where taken is null and json_extract(record, '$.wall_ns') > 0",
 )
-# What a project made before workflows was made with, and what a new one gets unless told.
+# What a project made before workflows was made with.
 DEFAULT_WORKFLOW = {"id": "iphone", "version": 1}
 _picture_lock = threading.Lock()
 
@@ -137,6 +137,13 @@ _TEMPORARY = re.compile(r"\..+\.[0-9a-f]{8}\.tmp")
 # The copies made only to be drawn, of the dense mesh and the splat: made again when asked for, so
 # an export does not carry them.
 VIEW_COPIES = ("mesh_dense_view.glb", "splat_view.ply")
+# What a pass was made with, beside it (ADR-0042).
+MADE_WITH_FILE = "made_with.json"
+
+
+def is_temporary(name: str) -> bool:
+    """A write in progress (`atomic_write`): it is renamed away meanwhile."""
+    return _TEMPORARY.fullmatch(name) is not None
 
 
 def atomic_write(path: Path, data: bytes, mode: int = 0o666) -> None:
@@ -221,6 +228,15 @@ def workflow_ref(found: object) -> dict:
     ):
         return {"id": found["id"], "version": found["version"]}
     return dict(DEFAULT_WORKFLOW)
+
+
+def workflow_of(meta: dict) -> dict | None:
+    """The workflow a project's record says; None while its first photographs are still to choose
+    it. That is written as a null, which an older Recce reads as the default: a record without the
+    key is a project from before workflows."""
+    if "workflow" in meta and meta["workflow"] is None:
+        return None
+    return workflow_ref(meta.get("workflow"))
 
 
 class DamagedProjectError(ProjectError):
@@ -309,12 +325,33 @@ class Project:
         self.archived: bool = bool(meta.get("archived", False))
         # The owner's switch against losing it by one action (owner, 2026-12-26).
         self.protected: bool = bool(meta.get("protected", False))
-        self.workflow: dict = workflow_ref(meta.get("workflow"))
+        self.workflow: dict | None = workflow_of(meta)
         self.picture_pinned: bool = bool(meta.get("picture_pinned", False))
         self.layout = layout.of_project(path, self.id)
         self.catalog_layout = layout.of_catalog(self.layout.catalog)
         self._lock = threading.Lock()
         self._migrate()
+        if self.workflow is None:
+            self._keep_default()
+
+    def _keep_default(self) -> None:
+        """A project with photographs and no workflow got them from an older Recce, which ran it
+        on the default: it stays there."""
+        with contextlib.suppress(OSError, sqlite3.Error):
+            if self.catalog_path.is_file() and self.photo_count():
+                self.choose_workflow(DEFAULT_WORKFLOW)
+
+    def choose_workflow(self, ref: dict) -> bool:
+        """The workflow of a project that has none yet; False when it has one by now."""
+        path = self.recce_dir / "project.json"
+        with _picture_lock:
+            meta = json.loads(path.read_text())
+            if (found := workflow_of(meta)) is not None:
+                self.workflow = found
+                return False
+            meta["workflow"] = self.workflow = workflow_ref(ref)
+            atomic_write(path, json.dumps(meta, indent=2).encode())
+        return True
 
     @property
     def runs_dir(self) -> Path:
@@ -408,7 +445,9 @@ class Project:
             "thumbnail": self.thumbnail_at(),
             "picture_pinned": self.picture_pinned,
             # The names are the workflow store's to give; the project holds only the reference.
-            "workflow": {**self.workflow, "name": None, "latest_version": None},
+            "workflow": None
+            if self.workflow is None
+            else {**self.workflow, "name": None, "latest_version": None},
         }
 
     def placed_share(self) -> float | None:
@@ -1102,38 +1141,85 @@ def _record_missing(
 
 
 def _snapshot(project: "Project", out: Path) -> dict[str, dict]:
-    """The catalog as it is now, copied to `out`; the files its photographs' rows name, each
-    with what the row records of it."""
+    """The catalog as it is now, copied to `out`, and `needed_files` of the copy."""
     with closing(sqlite3.connect(out)) as copy:
         with project.db() as conn:
             conn.backup(copy)
-        rows = copy.execute(
-            "select run, id, sha256, bytes, record, depth_file, confidence_file from photos"
-        )
-        needed = {}
-        for run, photo, sha, size, record, depth, confidence in rows:
-            try:
-                said = json.loads(record)
-                image = said.get("file")
-            except (ValueError, AttributeError):
-                said, image = {}, None
-            for role, name, was, long in (
-                ("image", image, sha, size),
-                ("depth", depth, said.get("depth_sha256"), said.get("depth_bytes")),
-                (
-                    "confidence",
-                    confidence,
-                    said.get("confidence_sha256"),
-                    said.get("confidence_bytes"),
-                ),
-            ):
-                relative = f"runs/{run}/{name}"
-                # A row that names no file of its run is for an import to refuse, not to seek.
-                parts = relative.split("/")
-                if name and len(parts) == 4 and not {"", ".", ".."} & set(parts):
-                    entry = {"run_id": run, "photo_id": photo, "role": role, "file": relative}
-                    needed[relative] = entry | {"sha256": was, "bytes": long}
-        return needed
+        return needed_files(copy)
+
+
+def needed_files(conn: sqlite3.Connection) -> dict[str, dict]:
+    """The files the photographs' rows name, each with what the row records of it."""
+    rows = conn.execute(
+        "select run, id, sha256, bytes, record, depth_file, confidence_file from photos"
+    )
+    needed = {}
+    for run, photo, sha, size, record, depth, confidence in rows:
+        try:
+            said = json.loads(record)
+            image = said.get("file")
+        except (ValueError, AttributeError):
+            said, image = {}, None
+        for role, name, was, long in (
+            ("image", image, sha, size),
+            ("depth", depth, said.get("depth_sha256"), said.get("depth_bytes")),
+            (
+                "confidence",
+                confidence,
+                said.get("confidence_sha256"),
+                said.get("confidence_bytes"),
+            ),
+        ):
+            relative = f"runs/{run}/{name}"
+            # A row that names no file of its run is for an import to refuse, not to seek.
+            parts = relative.split("/")
+            if name and len(parts) == 4 and not {"", ".", ".."} & set(parts):
+                entry = {"run_id": run, "photo_id": photo, "role": role, "file": relative}
+                needed[relative] = entry | {"sha256": was, "bytes": long}
+    return needed
+
+
+def is_record(relative: str) -> bool:
+    """Whether a logical path is the record of a pass (ADR-0042): it goes into an export and a
+    backup also where the results do not, as by it they can be made again."""
+    parts = relative.split("/")
+    return parts[:2] == ["recce", "reconstructions"] and parts[3:] == [MADE_WITH_FILE]
+
+
+def _skipped(relative: str, skip: list[str]) -> bool:
+    return any(relative.startswith(f"{s}/") for s in skip) and not is_record(relative)
+
+
+def _held(project: "Project", kinds: list[str]) -> dict[str, Path]:
+    """The files an export of these kinds takes, the passes' records whatever they are."""
+    held = dict(project.layout.walk(kinds=kinds, optional=("caches",)))
+    return held if "results" in kinds else held | _records(project)
+
+
+def _records(project: "Project") -> dict[str, Path]:
+    try:
+        root = project.layout.root("results")
+        found = sorted(root.glob(f"recce/reconstructions/*/{MADE_WITH_FILE}"))
+    except layout.LocationError:  # a lean export is for when the results' disk is not there
+        return {}
+    return {path.relative_to(root).as_posix(): path for path in found}
+
+
+def _record_wrong(project: "Project", lost: list[dict]) -> None:
+    """What an imported archive says it lacks, or holds damaged, is never shown as whole."""
+    gone, damaged = [], []
+    for entry in lost:
+        there = project.layout.where(entry["file"]).is_file()
+        if there and "found_sha256" not in entry:
+            continue
+        place = (entry["run_id"], entry["photo_id"], entry["role"], entry["sha256"])
+        (damaged if there else gone).append(place)
+    if gone:
+        inventory.mark_gone(project, gone, "lost before the project was exported")
+        project.log(f"{len(gone)} files were already missing when this export was made")
+    if damaged:
+        inventory.mark_damaged(project, damaged, "damaged before the backup was made")
+        project.log(f"{len(damaged)} files were already damaged when this backup was made")
 
 
 class ProjectStore:
@@ -1223,7 +1309,7 @@ class ProjectStore:
         try:
             needed = _snapshot(project, snapshot)
             lost = _gone_already(project, needed)
-            held = dict(project.layout.walk(kinds=kinds, optional=("caches",)))
+            held = _held(project, kinds)
             held.pop(MISSING_RECORD, None)
             expected = needed.keys() - {entry["file"] for entry in lost}
             if gone := sorted(expected - held.keys()):
@@ -1231,12 +1317,12 @@ class ProjectStore:
             with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as z:
                 for relative in sorted(held, key=PurePosixPath):
                     path = held[relative]
-                    if any(relative.startswith(f"{s}/") for s in skip):
+                    if _skipped(relative, skip):
                         continue
                     if path.name.endswith(("-wal", "-shm")):
                         continue
-                    if _TEMPORARY.fullmatch(path.name):
-                        continue  # a write in progress: it is renamed away meanwhile
+                    if is_temporary(path.name):
+                        continue
                     if path.name in VIEW_COPIES and relative.startswith("recce/reconstructions/"):
                         continue
                     kind = layout.kind_of(relative)
@@ -1260,10 +1346,11 @@ class ProjectStore:
         if not self.root.is_dir():
             raise MissingCatalogError(f"{self.root} is not there")
 
-    def import_archive(self, archive: Path) -> Project:
+    def import_archive(self, archive: Path | zipfile.ZipFile, top: str | None = None) -> Project:
         """A project exported by a Studio, as a new project here: a fresh id if this Studio has
         that one already; the folder name gets a suffix if it is taken. Checked before it is
-        installed (recon.project.archive): a failing one leaves nothing behind."""
+        installed (recon.project.archive): a failing one leaves nothing behind. `top` names one
+        project's folder in an archive that holds several, such as a backup."""
         self._check_there()
         shared = layout.of_catalog(self.root)
         for kind in layout.KINDS:
@@ -1274,7 +1361,7 @@ class ProjectStore:
         staging.mkdir()
         lost: list[dict] = []
         try:
-            folder = unpack(archive, staging, apart)
+            folder = unpack(archive, staging, apart, top)
             record = folder / MISSING_RECORD
             if record.is_file():
                 lost = json.loads(record.read_bytes())["files"]
@@ -1302,11 +1389,7 @@ class ProjectStore:
                 shutil.rmtree(held, ignore_errors=True)
         project = Project(target)
         project.log(f"imported from an export as {project.id}")
-        if gone := [e for e in lost if not project.layout.where(e["file"]).is_file()]:
-            # Never as present: the Library shows each as missing.
-            places = [(e["run_id"], e["photo_id"], e["role"], e["sha256"]) for e in gone]
-            inventory.mark_gone(project, places, "lost before the project was exported")
-            project.log(f"{len(gone)} files were already missing when this export was made")
+        _record_wrong(project, lost)
         return project
 
     def _install(self, folder: Path, apart: dict[str, Path], project_id: str) -> Path:
@@ -1349,7 +1432,7 @@ class ProjectStore:
             "purpose": "measurement",
             "stays_home": True,
             "default_workflow": None,
-            "workflow": workflow_ref(workflow),
+            "workflow": None if workflow is None else workflow_ref(workflow),
             "frame": {"id": None, "georeference": None},
         }
         (staging / "recce" / "project.json").write_text(json.dumps(meta, indent=2))

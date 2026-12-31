@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -14,9 +15,11 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from recon import gps as gps_words
 from recon.project import Project, measure, new_id, scale
 from recon.project.store import now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
+from recon.service import pass_record
 from recon.service.runtime import ProjectRuntime
 
 log = logging.getLogger("recon.service")
@@ -102,8 +105,37 @@ def _sheet_scale(sheet: dict) -> tuple[str, float | None]:
 _UNSIZED = "the size is unknown until a known distance or a marker sets it, and "
 
 
+_UNCHECKED = "No accuracy check: no reference or check points were given."
+
+
 def sized_limits(limits: object) -> list[str]:
-    return [str(text).replace(_UNSIZED, "") for text in limits] if isinstance(limits, list) else []
+    """The limits of a model sized by a person's distances: a reference has been given."""
+    if not isinstance(limits, list):
+        return []
+    return [str(text).replace(_UNSIZED, "") for text in limits if text != _UNCHECKED]
+
+
+# What a full pass's datasheet says about photographs to take, which "Before the next pass" says
+# (recon.next_pass): sentence as stored -> what stays of it.
+_TAKING = {
+    " These photographs all look the same way: add photographs tilted 20 to 30 degrees.": (
+        " These photographs all look the same way."
+    ),
+    " Add photographs tilted 20 to 30 degrees.": "",
+    " Add photographs that look at the subject from other angles.": "",
+}
+
+
+def told_once(limits: object) -> list[str]:
+    """A full pass's limits without their advice on what to photograph."""
+    if not isinstance(limits, list):
+        return []
+    out = []
+    for text in map(str, limits):
+        for said, kept in _TAKING.items():
+            text = text.replace(said, kept)
+        out.append(text)
+    return out
 
 
 def presented(sheet: dict, found: dict) -> dict:
@@ -124,6 +156,8 @@ def presented(sheet: dict, found: dict) -> dict:
     if by_reference:
         scale_block["state"] = found["state"]
         out["limits"] = sized_limits(sheet.get("limits"))
+    if sheet.get("kind") == "full" and "limits" in out:
+        out["limits"] = told_once(out["limits"])
     return out
 
 
@@ -137,6 +171,7 @@ class Scales:
         self._snapshot: dict | None = None
         self._base: dict[str, tuple[str, float | None, str | None]] = {}
         self._gps: set[str] = set()  # those of `_base` whose own size is the files' GPS
+        self._said: dict[str, str] = {}  # what the datasheet of one of `_base` says of its size
 
     def _preview(self) -> dict:
         if self._snapshot is None:
@@ -193,6 +228,10 @@ class Scales:
             and said["gps"].get("usable")
         ):
             self._gps.add(rec)
+            if words := gps_words.statement(said["gps"]):
+                self._said[rec] = words
+        elif state == "scaled-by-markers" and isinstance(said, dict) and said.get("statement"):
+            self._said[rec] = str(said["statement"])
         frame = sheet.get("frame")
         if not isinstance(sheet.get("scale"), dict):
             snap = _json(folder / "preview.json")
@@ -217,7 +256,9 @@ class Scales:
         state, relative, _ = self.base(rec)
         found = self.estimates(measure.references(self.project, rec))
         trust = measure.trust(self.project, rec)
-        answer = scale.effective(state, relative, found, trust, gps=rec in self._gps)
+        answer = scale.effective(
+            state, relative, found, trust, gps=rec in self._gps, said=self._said.get(rec)
+        )
         return {"reconstruction": rec, **answer}
 
     def answer(self, rec: str | None = None) -> dict:
@@ -247,7 +288,13 @@ class Scales:
         found = effective[rec]
         units = measure.length(row["a"], row["b"])
         factor, relative = found["factor"], found["uncertainty"]
+        if found["gps"] and found["state"] == "metric-from-priors":
+            relative = None  # how far positions and model disagree, not the error of the size
         metres = None if factor is None else units * factor
+        # One standard deviation of what is known: the two picks and the size. The model's own
+        # shape is not in it.
+        picks = scale.ends_relative(units, row["pixel"], row["detail"])
+        sigma = None if metres is None or relative is None else metres * math.hypot(relative, picks)
         return {
             **{k: row[k] for k in ("id", "reconstruction", "frame", "a", "b", "name")},
             "visible": row["visible"],
@@ -257,7 +304,7 @@ class Scales:
             "current": rec in self.current().values(),
             "length_units": units,
             "length_m": metres,
-            "uncertainty_m": None if metres is None or relative is None else metres * relative,
+            "uncertainty_m": sigma,
         }
 
     def reference_row(self, row: dict) -> dict:
@@ -359,6 +406,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         found = scales(project_id)
         rec = known(found, body.reconstruction)
         measure.set_trust(found.project, rec, body.trust)
+        pass_record.note_scale(found.project, rec)
         said = "the model's own scale" if body.trust == "model" else "the distances given"
         found.project.log(f"scale of {rec}: {said}")
         return found.answer(rec)
@@ -389,6 +437,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             },
         )
         found.project.log(f"scale reference on {rec}: {said}")
+        pass_record.note_scale(found.project, rec)
         return {"id": rid, "scale": found.answer(rec)}
 
     @router.get("/projects/{project_id}/scale-references")
@@ -400,8 +449,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
     @router.delete("/projects/{project_id}/scale-references/{rid}", dependencies=owner)
     def reference_delete(project_id: str, rid: str) -> dict:
         project = project_of(project_id)
+        of = {r["reconstruction"] for r in measure.references(project) if r["id"] == rid}
         if not measure.delete_reference(project, rid):
             raise HTTPException(404, "no such reference")
+        for rec in of:
+            pass_record.note_scale(project, rec)
         project.log(f"removed scale reference {rid}")
         return {"deleted": rid}
 

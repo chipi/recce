@@ -43,12 +43,13 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from recon import __version__, decode, develop, limits, markers, pointcloud
+from recon import __version__, decode, develop, limits, local, markers, pointcloud
 from recon import advice as advice_mod
 from recon import capture_set as cs
 from recon import export as model_export_mod
 from recon import video as video_mod
 from recon import workflows as wf
+from recon.local.supervisor import LocalCompute
 from recon.project import (
     Project,
     ProjectError,
@@ -79,6 +80,7 @@ from recon.service import (
     activity,
     adding,
     agent_view,
+    backup_api,
     browse,
     catalogs_api,
     client_json,
@@ -92,19 +94,23 @@ from recon.service import (
     install,
     integrity,
     library_api,
+    local_api,
     login,
     measure_api,
     next_pass,
     pass_cameras,
+    pass_record,
     passes,
     pending,
     phone_address,
     phone_copies,
     phone_passes,
+    programs_api,
     renditions,
     servers,
     servers_api,
     setup_api,
+    stopping,
     storage_api,
     stray,
     studio_settings,
@@ -191,7 +197,7 @@ BROKEN_OFF = "the import broke off: import it again from {}"
 # again.
 RETRY_S = 30.0
 # How long a shutdown waits for the imports that are running.
-SHUTDOWN_WAIT_S = 10.0
+SHUTDOWN_WAIT_S = stopping.IMPORTS_S
 STOPPED_TWICE = "reading it stopped the Studio twice: it was not read again"
 STAGED_CHANGED = "the staged copy changed: it is not what was received"
 
@@ -787,16 +793,32 @@ def _check_one_frame(rec: Path, source: str, with_cloud: bool) -> None:
             raise HTTPException(409, f"{why}, so it cannot be exported at a scale of 1:N")
 
 
-def _tell_warnings(notices: Notices, project: Project, job_id: str) -> None:
-    """A finished pass that fell short of its purpose says so in the bell."""
+def _tell_warnings(notices: Notices, project: Project, job_id: str) -> str | None:
+    """A finished pass that fell short of its purpose says so in the bell: the notice's id."""
     if warnings := project.job(job_id)["warnings"]:
-        notices.add(
+        told = notices.add(
             "job_warning",
             "warning",
             f"Full pass of {project.name}: {warnings[0]}",
             " ".join(warnings[1:])[:300],
             f"/projects/{project.id}/jobs",
         )
+        return told["id"]
+    return None
+
+
+@contextmanager
+def _done_bell(notices: Notices, project: Project, job_id: str, detail: str):
+    """Rings before the job is stored as done, so that whoever sees it done and looks at the bell
+    finds what it says; takes it back where the job ends failed after all."""
+    title = f"Full pass of {project.name} is done"
+    rung = [notices.add("job_done", "success", title, detail, f"/projects/{project.id}")["id"]]
+    try:
+        rung.append(_tell_warnings(notices, project, job_id))
+        yield
+    except BaseException:
+        notices.withdraw(rung)
+        raise
 
 
 def _unshared(passed: bool) -> str:
@@ -841,7 +863,8 @@ def _chosen(workflows: wf.WorkflowStore, ref: WorkflowRef | None) -> dict | None
 
 def _described(workflows: wf.WorkflowStore, row: dict) -> dict:
     """A project's row or detail with its workflow's names; both null when it is gone."""
-    ref = row["workflow"]
+    if (ref := row["workflow"]) is None:
+        return row
     try:
         latest = workflows.get(ref["id"])
     except wf.UnknownWorkflowError:
@@ -1308,6 +1331,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     login_links: bool = False,
     network_port: int | None = None,
     own_cert: OwnCertificate | None = None,
+    local_compute: bool = False,
 ) -> FastAPI:
     roots = default_source_roots() if source_roots is None else source_roots
     catalogs = Catalogs(home or studio_home())
@@ -1343,6 +1367,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     client_factory = server_client_factory or pinned_factory
     links = servers_api.Links(catalogs.home, client_factory)
     name = studio_name or socket.gethostname()
+    compute = LocalCompute(catalogs.home, name) if local_compute else None
     scheme = "https" if tls else "http"
     fingerprint = tls.pin if tls else None
     phone_hosts_now = hosts or cached(lambda: default_hosts(bind_host))
@@ -1363,6 +1388,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # By project folder, not id: two catalogs may hold copies of one project.
     runtimes: dict[str, ProjectRuntime] = {}
     runtimes_lock = threading.Lock()
+    previews_shut = threading.Event()  # set under runtimes_lock: none is opened after it
     # Held while the open catalog changes and while work that pins it starts.
     switch_lock = threading.RLock()
     # The catalogs this Studio imports into, and whether it is shutting down.
@@ -1376,22 +1402,45 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # (project, run) still open when its catalog was left: a capture finishes where it started.
     carried: dict[tuple[str, str], Path] = {}
     studio_bus = EventBus()
+    programs = programs_api.Programs(catalogs.home, links, studio_bus.publish)
     # The catalog folders an archive is being imported into.
     archiving: list[Path] = []
+    backups = backup_api.Backups(catalogs.home)
     spool = SpoolOnCatalog(lambda: store.root, lambda root: quiet.blocked(root) is not None)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         spool.start()
         closing.clear()
+        previews_shut.clear()
         end_streams_on_stop(bus, studio_bus)
+        if compute:
+            compute.start()
         try:
             yield
         finally:
             closing.set()
+            await run_in_threadpool(programs.close)
+            if compute:  # first: a pass is handed back while there is time
+                await run_in_threadpool(compute.stop)
             await run_in_threadpool(coaching.close)
             await run_in_threadpool(leave_catalogs)
+            await run_in_threadpool(shut_previews)
             spool.stop()
+
+    def shut_previews() -> None:
+        """Every open project's preview is shut: its surface is let go of, and a Studio started
+        again in this process opens its projects anew."""
+        with runtimes_lock:
+            previews_shut.set()
+            open_now = list(runtimes.values())
+            runtimes.clear()
+        # Side by side: each may wait PREVIEW_S, and the stop allows that once.
+        threads = [threading.Thread(target=rt.shutdown, daemon=True) for rt in open_now]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
     def importing_still() -> bool:
         me = threading.current_thread()
@@ -1491,6 +1540,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         key = str(project.path)
         with runtimes_lock:
             if key not in runtimes:
+                # A preview opened now would never be shut (tests/service/test_stop_releases_*).
+                if previews_shut.is_set():
+                    raise HTTPException(
+                        503, "the Studio is stopping: try again", headers={"Retry-After": "10"}
+                    )
                 runtimes[key] = ProjectRuntime(project, factory, bus, workflow_record)
             return runtimes[key]
 
@@ -2005,6 +2059,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 header["pose_convention"] = normalize_convention(header["pose_convention"])
             except (TypeError, AttributeError, cs.CaptureSetError) as exc:
                 raise HTTPException(422, f"pose_convention: {exc}") from exc
+        rt = runtime(project)  # before the run is made: a Studio that is stopping makes none
         run_id = project.create_run(body.kind, body.device, header)
         conv = header.get("pose_convention")
         project.log(
@@ -2014,7 +2069,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             else f"started run {run_id}; no pose convention declared, poses are refused",
             client=body.device,
         )
-        runtime(project).submit_start(run_id, header)
+        rt.submit_start(run_id, header)
         return {"run_id": run_id, "catalog": open_catalog_id()}
 
     def _room_for(
@@ -2059,6 +2114,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             statuses = integrity.check_declared(said, parts, hashes)
             up = parse_upload(said, parts, hashes["image"], run["pose_convention"])
             photo, new = store_upload(project, rt, run_id, up[0], up, statuses=statuses)
+            # Once it is stored, so that a refused one settles nothing; before the preview has it.
+            captured = "depth" in parts or run["pose_convention"] is not None
+            name = image.filename or ""
+            if wf.choose_first(project, workflows, [name], captured):
+                rt.follow_workflow()
         except OSError as exc:
             if exc.errno != errno.ENOSPC:
                 raise
@@ -2914,6 +2974,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             extra = {"not_imported": left} if left else {}
             if refused_folders:
                 extra["unreadable_folders"] = refused_folders
+            # Before the videos' jobs: the workflow says how their frames are taken.
+            if told := wf.choose_first(project, workflows, [*files, *clips.add], named=chosen):
+                said["workflow_chosen"] = told
             started = True
             answer = begin_import(
                 project,
@@ -3450,6 +3513,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             }
             upload = {"id": upload_id, "owner": entry["owner"], "hashes": hashes, "reply": reply}
             if files:
+                told = wf.choose_first(
+                    project, workflows, [names[p] for p in files], named=entry["workflow"]
+                )
+                if told:
+                    reply["workflow_chosen"] = told
                 started = True
                 stills = [p for p in files if not video_mod.is_video(names[p])]
                 moving = [p for p in files if video_mod.is_video(names[p])]
@@ -3720,6 +3788,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """The open catalog's projects by workflow and version: ids are unique only within one."""
         out: dict[str, dict[str, list[dict]]] = {}
         for p in [] if quiet.blocked(store.root) else store.list():
+            if p.workflow is None:
+                continue
             versions = out.setdefault(p.workflow["id"], {})
             versions.setdefault(str(p.workflow["version"]), []).append({"id": p.id, "name": p.name})
         return out
@@ -4069,19 +4139,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 )
             if used := project.job_workflow(job_id).get("develop"):
                 renditions.record_provenance(project, result["reconstruction"], used)
-            publish("done", 1.0, result)
-            project.log(f"full pass {job_id} done: {result['reconstruction']}")
             kinds = ("mesh_textured", "mesh_dense", "points", "splat")
             made = [k for k in kinds if result.get(k)]
             none = "mesh" if result.get("mesh") else "the cameras and their points"
-            notices.add(
-                "job_done",
-                "success",
-                f"Full pass of {project.name} is done",
-                "Products: " + (", ".join(made) or none),
-                f"/projects/{project.id}",
-            )
-            _tell_warnings(notices, project, job_id)
+            with _done_bell(notices, project, job_id, "Products: " + (", ".join(made) or none)):
+                publish("done", 1.0, result)
+                project.log(f"full pass {job_id} done: {result['reconstruction']}")
         except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
                 ValueError, LocationError) as exc:  # fmt: skip
             with control.lock:
@@ -4205,18 +4268,21 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         link, said = servers.chosen(catalogs.home, named)
         if link is None:
             raise HTTPException(409, "no Recce server linked: add one in Settings")
+        if why := local.why_not(catalogs.home, link):
+            raise HTTPException(409, why)
         return link, said
 
     @protected.post("/projects/{project_id}/full-pass", dependencies=owner)
-    def full_pass(project_id: str, body: FullPassBody) -> dict:
+    def full_pass(project_id: str, body: FullPassBody, request: Request) -> dict:
         with switch_lock:
-            return start_full_pass(project_id, body)
+            return start_full_pass(project_id, body, here=import_api.is_local(request))
 
     def start_full_pass(
         project_id: str,
         body: FullPassBody,
         off: tuple[str, ...] = (),
         recorded: str | None = None,
+        here: bool = False,
     ) -> dict:
         """`off`: product steps of the project's workflow this job goes without; an addition
         sets its own. `recorded`: the shipped workflow the job is of, where that is not the
@@ -4236,16 +4302,23 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         # An addition makes what was named and what the pass holds, not all the workflow has on.
         has_depth = any(p["depth_file"] for p in project.photos())
         off = phone_passes.base_off(has_depth) if add else off
-        products, params, _ = _from_workflow(workflows, ref, project=project, off=off)
+        products, params, resolved = _from_workflow(workflows, ref, project=project, off=off)
         link, gone = server_of(ref)
         check_answers(link)
         check_computes_from_scratch(body, link)
         adding = _adding(project, ref, add, link, off) if add else {}
         if add:
-            products, params, _ = _from_workflow(workflows, ref, adding["steps"], project, off)
+            steps = adding["steps"]
+            products, params, resolved = _from_workflow(workflows, ref, steps, project, off)
+        # Read now: the workflow may be saved again or deleted while the pass runs.
+        used_workflow = workflows.get(ref["id"], ref["version"])
         ref, params = _recorded_as(workflows, recorded, ref, params)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
+        programs.require(
+            link, project, wanted, params, here=here,
+            extras_may_go=body.products is None, adding=bool(add),
+        )  # fmt: skip
         check_fits(project, link, wanted, params, adding=bool(add))
         rt = runtime(project)
         used = renditions.used_recipes(project)
@@ -4254,6 +4327,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         )
         _record_from_scratch(project, job_id, body)
         products_mod.remember(project, job_id, server={"id": link["id"]})
+        chosen = pass_record.begin(project, ref, used_workflow, resolved)
+        products_mod.remember(project, job_id, chosen=chosen)
         if previous := adding.get("previous"):
             products_mod.remember(project, job_id, previous=previous)
         if adding.get("had_pass"):
@@ -4284,7 +4359,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def nodes_of(link: dict, timeout: tuple | None = None) -> dict | None:
         client = client_factory(link["server"], link["token"])
         try:
-            return nodes_view(client, timeout)
+            return programs.as_if_installed(link, nodes_view(client, timeout))
         finally:
             client.close()
 
@@ -4754,6 +4829,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 raise CatalogError(f"a run is still open for {project.name}: end it first")
         if not delete_files:
             return
+        if backups.reading(folder):
+            raise CatalogError("a backup of this catalog is being downloaded")
         if any(same_folder(root, folder) for root in archiving):
             raise CatalogError("an import is still running in this catalog")
         with uploads_lock:
@@ -4772,6 +4849,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         port=phone_port,
         tls=tls,
         agent_dist=agent_dist,
+        more_of_nodes=programs_api.for_nodes,
     )
 
     def inside(catalog: Path, project: Path) -> bool:
@@ -4803,6 +4881,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """A thread at work in a catalog's files, or None."""
         if any(same_folder(root, folder) for root in archiving):
             return "an archive is being imported"
+        if backups.reading(folder):
+            return "a backup of it is being downloaded"
         if any(t.endswith("export") for t in quiet.answering(folder)):
             return "an export is running"
         for project in ProjectStore(folder, create=False).list():
@@ -4911,6 +4991,22 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         protected, catalogs, open_catalog, remove_catalog, require_owner, moves, staging
     )
     storage_api.add_routes(protected, catalogs, moves, staging, require_owner)
+    backup_api.add_routes(
+        protected,
+        backups,
+        catalogs=catalogs,
+        moves=moves,
+        store_of=lambda catalog: (
+            store.current
+            if catalog.id == catalogs.open_id
+            else ProjectStore(catalog.path, create=False)
+        ),
+        switch_lock=switch_lock,
+        archiving=archiving,
+        workflows=workflows,
+        presets=presets,
+        owner=owner,
+    )
     develop_api.add_routes(protected, project_of, workflows, presets, owner)
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
@@ -4938,6 +5034,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         catalogs.home / "phone-staging",
         partial(phone_passes.offered, passes_of_phones),
     )
+    local_api.add_routes(protected, catalogs.home, owner)
+    programs_api.add_routes(protected, programs, owner)
     studio_settings.add_routes(protected, catalogs.home, owner)
     setup_api.add_routes(
         protected,
@@ -4965,9 +5063,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         uploads=uploads,
         uploads_lock=uploads_lock,
         archiving=archiving,
+        backing_up=backups.folders,
         verifying=verifying,
         passes=running,
         open_root=lambda: store.root,
+        downloading=programs.downloading,
     )
 
     coaching = agent_view.Coaching(quiet)
@@ -4986,6 +5086,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         workflows=workflows,
         links=links,
         coaching=coaching,
+        next_block=lambda pid, project: next_pass.answer(pid, project, coaching),
     )
 
     api.include_router(protected)

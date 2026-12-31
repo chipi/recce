@@ -3,12 +3,14 @@
   import { onMount } from 'svelte';
   import { api, type NodesView } from '#lib/api.ts';
   import { actionsFor, groups } from '#lib/servers.ts';
+  import { computesHere } from '#lib/programs.ts';
   import { attention, BEHIND } from '#lib/nodeTable.ts';
   import ProductIcon from '#lib/ProductIcon.svelte';
   import type { WarnedNode } from '#lib/usage.ts';
   import NodeGroup from '#lib/NodeGroup.svelte';
   import LinkServer from '#lib/LinkServer.svelte';
   import PhoneNote from '#lib/PhoneNote.svelte';
+  import ThisComputer from '#lib/ThisComputer.svelte';
   import Icon from '#lib/Icon.svelte';
   import Plus from 'phosphor-svelte/lib/PlusIcon';
   import Page from '#lib/ui/Page.svelte';
@@ -75,6 +77,7 @@
     </section>
   {/if}
   <PhoneNote />
+  <ThisComputer offer />
   {#if error}<p class="note err">{error}</p>{/if}
   {#if settingError}<p class="note err">{settingError}</p>{/if}
   {#if view && !view.servers.length}
@@ -84,7 +87,7 @@
     </Panel>
   {:else if view}
     {#each groups(view) as g (g.id)}
-      <NodeGroup group={g} studioBuild={view.studio_build ?? null} {rented} {pick} onchanged={refresh} />
+      <NodeGroup group={g} studioBuild={view.studio_build ?? null} {rented} {pick} onchanged={refresh} thisComputer={computesHere(view.this_computer ?? null) && g.id === view.this_computer?.server_id} />
     {/each}
     <p class="note">Link, forget and leave servers in <a href="/settings#server">Settings</a>.</p>
   {:else if !error}

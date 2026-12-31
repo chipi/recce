@@ -63,7 +63,7 @@
     // Without a phone's depth the preview draws no surface: there is no layer to show.
     ...(fullMesh || !store.cameraOnly ? [surface] : []),
     { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.drawnPlaced) },
-    { key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) },
+    ...(store.previewAdvises ? [{ key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) }] : []),
     { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: points.toLocaleString() },
     { key: 'grid' as const, label: 'Floor grid', swatch: 'var(--grid-major)', count: '' }
     ];
@@ -78,7 +78,7 @@
       <span class={['eye', !r.count && 'push']}><Icon of={isOn(r.key) ? Eye : EyeSlash} /></span>
     </button>
   {/each}
-  {#if store.gapView.hidden}<p class="note">Gaps are shown in the preview only</p>{/if}
+  {#if store.gapView.hidden && store.previewAdvises}<p class="note">Gaps are shown in the preview only</p>{/if}
 </Panel>
 
 {#if res.pass !== 'none'}
@@ -122,17 +122,20 @@
     {#if full}
       <dt>Placed</dt><dd class="num">{res.placed}</dd>
       {#if res.received > res.placed + res.unplaced.length}<dt>Not in the pass</dt><dd class="num">{res.received - res.placed - res.unplaced.length}</dd>{/if}
-      <dt>Reprojection error, mean</dt><dd class="num">{#if store.passReprojection === null}<span class="unit">not stated</span>{:else}{store.passReprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
+      <dt>Reprojection error, mean</dt><dd class="num">{#if store.passReprojection === null}<span class="unit">not stated</span>{:else}{store.passReprojection.toFixed(1)} <span class="unit">px{#if store.passPictureSide} in {store.passPictureSide} px pictures{/if}</span>{/if}</dd>
       {#if store.passTriangles}<dt><span class="of"><ProductIcon name="mesh" size={14} /></span>Mesh triangles</dt><dd class="num" title={store.passTriangles.toLocaleString()}>{shortCount(store.passTriangles)}</dd>{/if}
     {:else}
       {#if !store.cameraOnly}<dt>Placed by the phone</dt><dd class="num">{res.byDevice}</dd>{/if}
       <dt>Confirmed by the images</dt><dd class="num">{res.confirmed}</dd>
-      <dt>Reprojection error, median</dt><dd class="num">{#if res.reprojection === null}<span class="unit">none yet</span>{:else}{res.reprojection.toFixed(1)} <span class="unit">px</span>{/if}</dd>
+      <dt>Reprojection error, median</dt><dd class="num">{#if res.reprojection === null}<span class="unit">none yet</span>{:else}{res.reprojection.toFixed(1)} <span class="unit">px{#if store.previewPictureSide} in pictures up to {store.previewPictureSide} px{/if}</span>{/if}</dd>
       {#if s.unaligned}<dt>In a frame of their own</dt><dd>{s.unaligned} <span class="unit">not drawn: no phone pose</span></dd>{/if}
       <dt>Surface</dt><dd class="num">{#if s.surface}{s.surface.views} <span class="unit">views</span>{:else}<span class="unit">none yet</span>{/if}</dd>
       {#if s.surface?.triangles}<dt>Triangles</dt><dd class="num" title={s.surface.triangles.toLocaleString()}>{shortCount(s.surface.triangles)}</dd>{/if}
     {/if}
   </dl>
+  {#if (full ? store.passReprojection : res.reprojection) !== null && !store.scale?.references && store.scaleState !== 'scaled-by-markers' && store.scaleState !== 'from-markers'}
+    <p class="note">No accuracy check: no reference or check points were given.</p>
+  {/if}
 </Panel>
 
 {#if !store.noPreview}

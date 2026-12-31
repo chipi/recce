@@ -146,6 +146,9 @@ struct AddPhotosView: View {
                 if let pace = record.paceLine {
                     Text(pace).font(.footnote.monospacedDigit()).foregroundStyle(Ink.dim)
                 }
+                if let wait = sends.mobileWait {
+                    MobileWaitCard(wait: wait) { sends.sendNowOverMobile() }
+                }
                 if !record.isDone { MessageLine(text: record.problem) }
                 if !record.isDone, let full = record.full { fullStudio(full) }
                 if record.isDone {
@@ -166,7 +169,7 @@ struct AddPhotosView: View {
                 } else {
                     MosaicView(record: record, sending: sends.sendingIndex, thumbnail: sends.thumbnail)
                 }
-                if let note = record.note {
+                if let note = record.note(waiting: sends.mobileWait) {
                     Text(note).font(.footnote).foregroundStyle(Ink.dim)
                 }
                 if record.isDone {

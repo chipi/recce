@@ -11,6 +11,8 @@
   import { camerasOnly, camerasOnlyLine, distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
   import { bestStand, keptStand, refit, type Stand } from '../sceneFit.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
+  import { hereFor } from '../programs.ts';
+  import { askFor } from '../programs.svelte.ts';
   import { earlierNotes, failedMark } from '../placement.ts';
   import { passOfPath, viewPicture, withPass } from '../passes.ts';
   import { projectInfo } from '../projectContext.svelte.ts';
@@ -349,7 +351,7 @@
     });
   });
   const offered = $derived(
-    hasPass && !store.named ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm, store.datasheet?.failed) : []
+    hasPass && !store.named ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm, store.datasheet?.failed, hereFor(view, runsOn)) : []
   );
   let asking = $state.raw<Addition | null>(null);
   let adding = $state.raw<{ step: AdditionStep; job: string } | null>(null);
@@ -368,7 +370,7 @@
       adding = { step, job: got.job_id };
       store.followJob(got.job_id);
     } catch (e) {
-      store.error = `Nothing was added: ${(e as Error).message}`;
+      if (!askFor(e, () => add(step))) store.error = `Nothing was added: ${(e as Error).message}`;
     }
   }
 
@@ -522,13 +524,13 @@
       cursor === null ? `${res.placed} of ${res.received} photographs placed` : `The walk at photograph ${cursor} of ${store.noPreview ? walkKeys.length : s.received}`;
     if (res.source === 'pass') {
       const px = store.passReprojection;
-      const small = [store.sourceLabel, px === null ? '' : `${px.toFixed(1)} px reprojection error (mean)`, meshShown ? 'the full pass mesh' : ''];
+      const small = [store.sourceLabel, px === null ? '' : `${px.toFixed(1)} px reprojection error (mean${store.passPictureSide ? `, ${store.passPictureSide} px pictures` : ''})`, meshShown ? 'the full pass mesh' : ''];
       return { big, small: small.filter(Boolean).join(' · ') };
     }
     const parts = [
       res.pass === 'none' ? '' : 'Preview',
       store.byDevice ? `${store.byDevice} by the phone` : '',
-      `${store.confirmed.length} confirmed by the images${store.reprojection !== null ? `, ${store.reprojection.toFixed(1)} px reprojection error (median)` : ''}`,
+      `${store.confirmed.length} confirmed by the images${store.reprojection !== null ? `, ${store.reprojection.toFixed(1)} px reprojection error (median${store.previewPictureSide ? `, pictures up to ${store.previewPictureSide} px` : ''})` : ''}`,
       meshShown ? 'the full pass mesh' : s.surface ? `surface from ${s.surface.views} depth maps` : ''
     ].filter(Boolean);
     return { big, small: parts.join(' · ') };

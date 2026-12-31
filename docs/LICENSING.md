@@ -33,7 +33,11 @@ MIT stays honest only if nothing more restrictive is pulled into the MIT code. T
 1. **Copyleft tools run as separate processes, never as imports.** darktable (GPL, for the develop
    stage, possibly through Chemigram), OpenMVS and OpenSplat (AGPL), PyMeshLab (GPL-3.0): if used
    at all, they are optional plug-ins invoked as external programs, installed by the user,
-   never vendored, never imported into the engine's Python process.
+   never vendored, never imported into the engine's Python process. Installed by the user includes
+   one click in the app: a build lists OpenMVS (AGPL-3.0) and Brush (Apache-2.0) at fixed
+   versions, and fetches them from their makers' own release pages only when the person asks
+   ([ADR-0044](adr/ADR-0044-two-programs-are-fetched-from-their-makers.md)). Recce ships and
+   mirrors neither. Whether fetching an AGPL program this way carries a duty is not reviewed.
 2. **Restricted model weights are never shipped.** Non-commercial or custom-licensed weights —
    VGGT-1B, Pi3/Pi3X, MASt3R/DUSt3R, MapAnything's CC-BY-NC checkpoint, SAM 3, SuperPoint — are
    optional plug-ins the user downloads under the weights' own terms. Each plug-in states its
@@ -72,6 +76,37 @@ build carries every licence at `/licenses/` (`apps/studio/static/licenses`).
 three.js (MIT, npm package `three`) is copied unmodified into
 `src/recon/share/viewer/vendor/three/`, with its licence, by `scripts/vendor_three.py`. It ships in
 the wheel, and the gateway serves it, licence included, to the share page.
+
+## Bundled with the desktop app
+
+The packages of the desktop app are the first binaries the project distributes. Each carries
+CPython (python-build-standalone), every wheel `uv.lock` names for its system, Electron with
+Chromium and FFmpeg, and the Studio's assets above. The build writes the list, with what is not
+permissive first, to `licenses/THIRD-PARTY.md` in the app's resources
+(`scripts/bundle_licences.py`); each licence text stays where its package puts it.
+
+| Not permissive | Where | Terms |
+|---|---|---|
+| FFmpeg libraries | OpenCV's wheel; Electron | LGPL-2.1-or-later, linked dynamically |
+| libheif, libde265 | pi-heif's wheel | LGPL-3.0, linked dynamically |
+| LibRaw | rawpy's wheel | LGPL-2.1 or CDDL-1.0 |
+| GEOS | shapely's wheel | LGPL-2.1 |
+| libgfortran, libgcc, libquadmath, libgomp | SciPy's and others' wheels | GPL-3.0 with the GCC runtime exception; LGPL |
+| certifi | Python package | MPL-2.0 |
+| IBM Plex | the web UI | OFL-1.1 |
+| **SuiteSparse: CHOLMOD's supernodal module and SuiteSparseQR** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
+
+The last one is open and blocks calling the packages permissive. pycolmap 4.2.1's wheel from PyPI,
+on macOS and on Linux, holds the paths of the source files it was compiled from, among them
+`CHOLMOD/Supernodal/cholmod_super_numeric.c` and `SuiteSparseQR.cpp`: both parts of SuiteSparse are
+GPL-2.0-or-later, and Ceres uses them. Its licence file gives COLMAP's BSD terms and says that
+building with other dependencies may change the licence. Found by reading the compiled file on
+2026-12-31, not from its build recipe. The engine has imported pycolmap from the start, so rule 1
+was never kept for it. The source of Recce stays MIT, which the GPL allows; a package that carries
+this wheel is a combined work under the GPL. No package has been published. **The owner decides
+before one is**: distribute the app on GPL terms, build pycolmap without those two parts, have the
+app fetch the wheel as it fetches OpenMVS, or run the camera solve as a separate program. The LGPL obligations (the
+licence text and the means to replace the library) have not been reviewed either.
 
 ## Open points
 

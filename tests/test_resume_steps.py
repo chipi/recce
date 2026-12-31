@@ -57,6 +57,7 @@ def _run(
     programs = Programs(points, faces, killed)
     monkeypatch.setattr(external, "run", programs)
     monkeypatch.setattr(mesh_openmvs, "_runner", lambda model: ([], str(model)))
+    monkeypatch.setattr(mesh_openmvs, "tool_path", lambda name: None)  # bare program names
     monkeypatch.setattr(mesh_openmvs, "_limit_bytes", lambda: allowed_gb * 1e9)
     work = tmp_path / name
     work.mkdir()
@@ -107,7 +108,8 @@ def test_a_tighter_plan_keeps_densify_and_textures_fewer_faces(tmp_path, monkeyp
     programs, _, _, error = _run(
         tmp_path, monkeypatch, "b", kept=first, params={"tighter_plan": True}
     )  # fmt: skip
-    assert error is None and programs.ran == ["TextureMesh"]
+    # Filling less, the tighter plan has no room for the mesh at 1.5 px: the first step down.
+    assert error is None and programs.ran == ["ReconstructMesh", "TextureMesh"]
 
 
 def test_a_step_with_other_arguments_runs_again_with_every_later_one(tmp_path, monkeypatch):

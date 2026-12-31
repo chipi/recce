@@ -33,7 +33,18 @@ export interface Scale {
   earlier: { distance_m: number; typed: string | null; note: string | null } | null;
 }
 
-const percent = (x: number) => `${(x * 100).toFixed(1)}%`;
+/** A "±" is this many standard deviations: the truth is within it 19 times in 20. As scale.py's. */
+const SHOWN_SIGMAS = 2;
+
+/** What is typed after "±", as the one standard deviation the API takes; undefined where nothing
+    usable is typed. */
+export function sigmaOfTyped(text: string): number | undefined {
+  const said = Number(text.trim().replace(',', '.'));
+  return said > 0 ? said / SHOWN_SIGMAS : undefined;
+}
+
+/** A relative standard uncertainty as a person reads it. */
+export const plusMinus = (relative: number) => `± ${(relative * SHOWN_SIGMAS * 100).toFixed(1)}%`;
 
 /** Whose the model's own scale is, before the word "scale". */
 export function ownScale(scale: { model_state: string; gps?: boolean } | null | undefined): string {
@@ -42,11 +53,12 @@ export function ownScale(scale: { model_state: string; gps?: boolean } | null | 
 }
 
 /** How sure the size in force is, beside "Size". */
-export function sizeMeta(scale: { state: string; factor: number | null; uncertainty: number | null; gps?: boolean }): string {
+export function sizeMeta(scale: { state: string; factor: number | null; uncertainty: number | null; gps?: boolean; checked?: boolean }): string {
   if (scale.factor === null) return 'unknown';
   if (scale.uncertainty === null) return '';
-  if (scale.gps && scale.state === 'metric-from-priors') return `good to about ${percent(scale.uncertainty)}`;
-  return `± ${percent(scale.uncertainty)}`;
+  // The GPS figure is how far positions and model disagree, not the error of the size.
+  if (scale.gps && scale.state === 'metric-from-priors') return scale.checked ? 'checked' : 'not checked';
+  return plusMinus(scale.uncertainty);
 }
 
 export interface Measurement {
@@ -88,13 +100,14 @@ function metric(m: number): { value: string; unit: string; per: number; decimals
   return { value: m.toFixed(decimals), unit: 'm', per: 1, decimals };
 }
 
-/** "412 mm ± 3", "3.42 m ± 0.03". The uncertainty is in the length's own unit. */
+/** "412 mm ± 3", "3.42 m ± 0.03". `sigma` is one standard deviation in metres; what is shown is in
+    the length's own unit. */
 export function formatMetres(m: number, sigma?: number | null): string {
   const f = metric(m);
   const text = `${f.value} ${f.unit}`;
   if (sigma === null || sigma === undefined || !(sigma > 0)) return text;
   const step = 10 ** -f.decimals;
-  const s = sigma * f.per;
+  const s = SHOWN_SIGMAS * sigma * f.per;
   return `${text} ± ${s < step / 2 ? `<${step.toFixed(f.decimals)}` : s.toFixed(f.decimals)}`;
 }
 
@@ -114,6 +127,21 @@ export function lengthText(m: { length_units: number; length_m: number | null; u
   return m.length_m === null
     ? { text: formatUnits(m.length_units), known: false }
     : { text: formatMetres(m.length_m, m.uncertainty_m), known: true };
+}
+
+/** What the "±" of the lengths listed covers, or why there is none; '' where no length is in metres. */
+export function lengthNote(
+  list: { length_m: number | null; uncertainty_m: number | null }[],
+  scale?: { state: string; gps?: boolean; trust: Scale['trust'] } | null
+): string {
+  const metric = list.filter((m) => m.length_m !== null);
+  if (!metric.length) return '';
+  if (metric.some((m) => m.uncertainty_m !== null))
+    return '± covers your two clicks and the size, 19 times in 20. A bend in the model itself is not in it.';
+  // `trust` is set only where a distance was given to a model that has a size of its own.
+  return scale?.gps && scale.state === 'metric-from-priors' && scale.trust === 'model'
+    ? 'No ±: the distance you gave checks the GPS size. Choose “Your distance” under “Which scale to use” for lengths with a ±.'
+    : 'No ±: how sure the size is, is not known. Give a distance you measured.';
 }
 
 /** Model units that one screen pixel covers at a distance from the camera. */

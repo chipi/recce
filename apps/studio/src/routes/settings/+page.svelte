@@ -11,6 +11,7 @@
   import CatalogSettings from '#lib/CatalogSettings.svelte';
   import ServerSettings from '#lib/ServerSettings.svelte';
   import RentedNodes from '#lib/RentedNodes.svelte';
+  import ProgramsSettings from '#lib/ProgramsSettings.svelte';
   import { catalogs } from '#lib/catalogs.svelte.ts';
   import { runSetupAgain, setup } from '#lib/setup.svelte.ts';
   import Icon from '#lib/Icon.svelte';
@@ -46,6 +47,7 @@
   {/snippet}
   {#if catalogs.view}<CatalogSettings />{/if}
   <ServerSettings />
+  <ProgramsSettings />
   <div class="grid">
     <Panel title="Appearance">
       <div class="opt">

@@ -1,7 +1,9 @@
 """The reference figures are tested themselves: a reconstruction against its own cameras and its
 own surface is without error, and each planted defect shows where it is and nowhere else."""
 
+import argparse
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,6 +12,7 @@ import trimesh
 from recon import cli
 from recon.capture_set import YUP_TO_ZUP, matrix_to_quat
 from recon.ruler import between, complete, measure, views
+from recon.ruler import cli as ruler_cli
 from recon.ruler.load import Camera
 from recon.ruler.reference import Inputs
 from recon.ruler.reference_cameras import read
@@ -361,3 +364,13 @@ def test_the_command_and_compare_of_two_references(tmp_path, capsys):
     assert any("different references" in n for n in row["notes"])
     half = ["ruler", "measure", "--reconstruction", str(rec), "--out", str(tmp_path / "x")]
     assert cli.main([*half, "--control-points", str(truth)]) == 2
+
+
+@pytest.mark.parametrize("kind", ["points", "observations"])
+def test_the_check_point_options_keep_their_old_names(kind):
+    parser = argparse.ArgumentParser()
+    ruler_cli.configure(parser)
+    base = ["measure", "--reconstruction", "r", "--out", "o"]
+    for name in (f"--check-{kind}", f"--control-{kind}"):
+        said = parser.parse_args([*base, name, "a.csv"])
+        assert getattr(said, f"control_{kind}") == Path("a.csv")

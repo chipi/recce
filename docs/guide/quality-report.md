@@ -20,7 +20,15 @@ Read this box before any number. It can say, for example:
 - surfaces without texture are missing;
 - under water, refraction at the housing's port is not modelled;
 - which way is up is estimated, or not determined;
-- no reference or check points were given, so accuracy is not checked.
+- no reference or check points were given, so accuracy is not checked. The reprojection error
+  the live view shows, in pixels, is how well the photographs fit the model, not how accurate the
+  model is;
+
+## Placed, partial, poor, failed
+
+A pass carries the mark of its cameras. A product that failed, such as the dense mesh, has its own
+mark beside it (**1 product failed**), and what succeeded is still delivered. The report names each
+missing product and why.
 
 ## A partial result, and a failed pass
 
@@ -28,7 +36,7 @@ A full pass from photographs alone ends in one of three ways:
 
 | What happened | What you get |
 | --- | --- |
-| 95% or more of the photographs in the model, in one piece, and the focal length determined | A complete result |
+| 95% or more of the photographs in the model, in one piece, and the focal length determined | A result marked **Photographs placed** |
 | Fewer than 95%, several pieces, or a focal length that the photographs do not determine or that is taken from the camera's file | A partial result: the report's first line under **What it does not know** starts "A partial result:" |
 | Fewer than 65% | A partial result marked as poor: the line starts "A poor result:" |
 | No model, or a handful of photographs (under 10%, or at most 5 and under half) | The pass fails and builds nothing |
@@ -41,6 +49,9 @@ The lines at 95% and 65% are first guesses. They follow the bands
 uses for the share of calibrated images. A poor result is delivered, so that you can look at what
 came out: a set in two halves, or an archive of mixed photographs, can place well under 65% and
 still hold a usable model.
+
+**Photographs placed** says that much and no more: not that the whole subject is in the model,
+and not that the model is accurate.
 
 A partial result is usable for what it covers. The photographs left out, and what only they saw,
 are not in it. Add photographs that overlap both the placed and the unplaced parts, then run the
@@ -60,8 +71,62 @@ A failed pass shows on the **Jobs** tab. Its message starts with how many photog
 ## What it holds, and what to shoot next
 
 **What it holds** counts the photographs joined, the separate pieces, the mesh triangles and the
-extent. The extent is in metres only when the size is known, otherwise in model units. **What to
-shoot next** is the [gap list](first-project.md#follow-the-gap-list).
+extent. The extent is in metres only when the size is known, otherwise in model units.
+
+**What to shoot next** is [Before the next pass](#before-the-next-pass). In a report of a preview
+it is the [gap list](first-project.md#follow-the-gap-list).
+
+**What the pass found** explains the result: what was measured first, then findings not yet checked
+on real sets (closed until you open them), then possible causes that were not measured. It asks for
+no photographs: those are all under What to shoot next.
+
+<!-- screenshot: Report of a partial pass, size unknown, with What to shoot next and What the pass found -->
+
+**Show the datasheet** also says, for a dense mesh or a splat, which program made it: the entry's
+`tool` gives its name, version and source. A node that does not report it leaves it out.
+
+## Before the next pass
+
+After a full pass, a cameras-only one included, Recce gives you one list of things to do before you
+photograph again, the most useful first. You see the same list, with the same numbers and words:
+
+| Where | What you see |
+| --- | --- |
+| Studio, **Live** tab, **Next capture** | The list, and the plan on the model |
+| Report, **What to shoot next** | The list and a link to the plan |
+| [Phone](phone.md#before-the-next-pass), a project's screen | The list, and a plan you can turn |
+| [Your own agent](agents.md) | The list |
+
+The Studio, the report and the phone show the first three; **Show all** opens the rest. Each item says what to do, why (what was
+measured) and where, with a photograph that circles the place where Recce knows it. After the next
+pass the list says what is fixed, what is still to do and what it cannot compare. Where the size of
+the model is not known or not checked, it also asks you to measure one distance with a tape.
+
+In the Studio, **Plan** (the P key) draws the list on a rough surface of your subject: numbered
+places, weakly seen parts tinted amber and, for some, suggested spots to stand. It switches on by
+itself after a cameras-only pass that has things to do.
+
+<!-- screenshot: Live tab with the plan on, numbered places and the Next capture list -->
+
+**A side never photographed.** Where your photographs clearly go round a subject and leave 75
+degrees or more of the circle out, the list says that you have not photographed it from this side,
+and draws an arc there. It is told from the camera positions alone. It is not said for a wall, a
+room photographed from inside or a flight straight down, nor where the photographs fell into pieces
+or many are missing.
+
+**While you add photographs** for the next pass, the list stays and says how many you added since:
+they are what you are taking for its items. A full pass counts them.
+
+**Limits.**
+
+- Nobody has followed the list at a real place and compared the two passes. Its thresholds are
+  first guesses.
+- A top, an underside or something hidden behind something else is not named. Look for those
+  yourself.
+- A pass cannot tell what you never photographed, apart from the side above.
+- A pass without a rough surface, such as one made before version 0.2, marks no places of this
+  kind.
+- An earlier pass has no list; its page shows what that pass found.
 
 ## The size
 
@@ -78,16 +143,17 @@ Photographs alone do not give a size. The report states which of these applies:
 ### Size from a drone's GPS
 
 Most drones write into each photograph where it was taken. A full pass uses those positions to
-give the model its true size, to set which way is up, and to note where on the map it is. You do
+give the model a size in metres, to set which way is up, and to note where on the map it is. You do
 nothing extra. The live preview does not use them: the size appears after a full pass.
 
-The report then reads **Size from the photographs' GPS**, with a figure such as "good to about
-0.8%". It also says if some photographs were left out because their position did not fit.
-Ordinary GPS is only good to metres, so the figure depends on how far apart you flew. On a flight
-of a few hundred metres, expect about 1% or better. A smaller flight is less exact. Trust the
-figure in your report over this rule of thumb. To check it, measure something of known length or
-use [printed markers](#set-the-size-with-printed-markers). With markers, they give the size, GPS
-gives up and the map position, and the report says how far the two sizes differ.
+The report then reads **Size from the photographs' GPS**, and says how far the GPS positions and
+the model typically differ, sideways and in height, and over how long a stretch. It also says if
+some photographs were left out because their position did not fit.
+
+That difference is not the error of the size. A GPS error that all positions share does not show
+in it, so the size's error is not known until you measure a distance. Measure something of known
+length, or use [printed markers](#set-the-size-with-printed-markers). With markers, they give the
+size, GPS gives up and the map position, and the report says how far the two sizes differ.
 
 GPS does not give a size when:
 
@@ -114,6 +180,11 @@ the report says it could not use the positions.
 2. Lay the sheet flat where the photographs see it, and do not move it while you shoot.
 3. Run a full pass with the **Scale and references** step on (it is on by default).
 
+The report says how well the markers agree with each other. That is not the error of the size. A
+small marker sizes a large scene less surely: an error of 1 mm on a 15 cm bar is 4 cm across a
+6 m scene. Where the model is ten times the marker's length or more, the report says this with
+your model's figures. Measure one long distance to check it.
+
 When the references disagree, the markers are not used and the report says which disagree.
 
 ### Set the size from a known distance
@@ -125,6 +196,14 @@ When the references disagree, the markers are not used and the report says which
 
 When the model already has a size of its own, **Which scale to use** lets you keep it or use your
 distance.
+
+### What the ± of a length covers
+
+"3.42 m ± 0.03" counts how exactly your two points could be picked and how sure the size of the model
+is. If nothing else is wrong, the true length lies within it 19 times in 20. **It does not count a
+bend or a stretch in the model itself**: the way to see one is a second known distance, far from the
+first and in another direction. A length without a ± is in metres whose error is not known, such as
+those from GPS.
 
 ## Fit for
 

@@ -1,18 +1,18 @@
 # Your first project
 
 A project holds the photographs of one place, every run of them, and what Recce made from them.
-You need a [running Studio](install.md). For a full pass you also need a
-[server and a node](render-nodes.md).
+You need a [running Studio](install.md). The desktop app makes the models by itself; a Studio run
+from the source code also needs a [server and a node](render-nodes.md) for a full pass.
 
 ## Create the project
 
 1. On **Projects**, under **New project**, type the name of the place (at most 30 characters).
-2. Choose a **Workflow**. It decides what a full pass makes ([workflows](workflows.md)):
-   **Camera photographs** for JPEG or HEIC from a camera, **Action camera**, **DSLR RAW**,
-   **iPhone with LiDAR** for the Recce phone app, and so on.
+2. Leave **Workflow** on **Chosen from your photographs**. The first photographs that arrive
+   choose it ([how](workflows.md#chosen-from-your-photographs)). Pick a workflow instead when you
+   know better, such as **Underwater DSLR** or **Drone**.
 3. Press **Create project**.
 
-You can change the workflow later from the project card's menu, **Workflow…**.
+You can change the workflow at any time from the project card's menu, **Workflow…**.
 
 ## Add photographs
 
@@ -57,10 +57,14 @@ pictures. With no phone position and no scale reference, the model's size is unk
 
 ## Start a full pass
 
+For a first try with photographs without depth, the **Cameras only** workflow shows whether they
+join before you wait for a mesh ([how](compare-passes.md#cameras-only-first-products-afterwards)).
+
 1. In the right panel, or on the **Jobs** tab, press **Start a full pass**.
 2. Check the server it is sent to and the products listed. **No online node runs …** beside a
    product means no node can make it now.
-3. Press **Start**.
+3. Press **Start**. In the desktop app, the first pass that needs
+   [OpenMVS or Brush](install.md#external-programs-for-a-full-pass) asks to download it.
 
 The **Jobs** tab shows each stage, why it waits or failed, and **Cancel the job**. A cancelled
 pass keeps its finished stages for the next one. The preview keeps working meanwhile.
@@ -70,6 +74,8 @@ pass keeps its finished stages for the next one. The preview keeps working meanw
 *Screenshot data: ETH3D (Schöps et al.), CC BY-NC-SA 4.0.*
 
 ## Look at the result
+
+<!-- screenshot: Live tab after a full pass, dense mesh, Passes panel and Next capture showing Before the next pass (replaces studio-model.png) -->
 
 ![A project's live view with the dense mesh, the layer list, the gap list and the photograph strip](../assets/screenshots/studio-model.png)
 
@@ -85,20 +91,30 @@ The buttons above the model:
 | **Coverage** (V) | What was seen and what is missing, with gap pins |
 | **Fit** (F), **Top**, **Front**, **Side** | The viewpoint |
 
+**Measure** works where there is a mesh, also with the splat shown. Pick two points and the line
+shows its length: in metres when the size is known, otherwise in model units. A length may carry a
+±; read [what it covers](quality-report.md#what-the-of-a-length-covers) before you rely on it.
+**Measurements** in the right panel lists what you measured.
+
+Each full pass stays. See [list, open and compare passes](compare-passes.md).
+
 **Floor grid** in the layer list draws the ground where the phone's depth gives it. It is off for a
 model made from photographs alone, and over a splat or a point cloud, until you switch it on.
 
 ## Follow the gap list
+
+While you photograph, the advice is the preview's. After a full pass it is
+[**Before the next pass**](quality-report.md#before-the-next-pass), in the same place, and the gap
+list steps aside. Set **Numbers from** to **Preview** to see the preview's list again.
 
 The **Gap list** says what to shoot, why and where, worst first. **Show in 3D** points at the
 place and **G** goes to the next gap. **Next capture** above it gives general changes for your
 kind of capture: **Phone**, **Drone**, **Diver** or **Camera**.
 
 A project whose photographs the preview never placed has no live preview: the timeline then shows
-the full pass's photographs, and **Next capture** and the **Gap list** say what they would hold.
+the full pass's photographs, and **Next capture** shows Before the next pass.
 
-The gap list comes from the preview. Shoot what it asks, add the photographs to the same project,
-and run another full pass.
+Shoot what is asked, add the photographs to the same project, and run another full pass.
 
 ## Sort out photographs
 

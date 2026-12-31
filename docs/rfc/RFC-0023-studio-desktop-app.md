@@ -1,6 +1,6 @@
 # RFC-0023: The Studio as a desktop app
 
-> Status · Draft v0.4 · 2026-12-26
+> Status · Draft v0.5 · 2026-12-30
 > TA anchor · [RC-TA §components/studio-engine](../adr/RC-TA.md#components) · §components/studio-ui · §contracts/engine-api
 > Related · [ADR-0004](../adr/ADR-0004-catalogs-and-storage-locations.md) · [ADR-0005](../adr/ADR-0005-where-an-import-may-read.md) · [LICENSING](../LICENSING.md)
 > Closes into · ADR (pending)
@@ -18,10 +18,10 @@ beside `recon studio`, and without the window weakening what the service already
 - One Studio holds a home at a time, by a lock in it. The Studio's token is kept in the home.
 - The render agent build (`make dist`) already packages a standalone CPython
   (python-build-standalone) and every wheel per platform.
-- The app is in `apps/desktop/`: a shell that runs from a checkout, and a script that builds
-  `Recce Studio.app` with its own Python. The build is signed ad hoc and runs on the Mac that
-  built it. No Developer ID certificate exists yet, so signing, notarisation and updates have not
-  run.
+- The app is in `apps/desktop/`: a shell that runs from a checkout, and one command that builds its
+  packages with their own Python, a `.dmg` on a Mac and a `.deb` and `.tar.gz` on Linux. The Mac
+  build is signed ad hoc. No Developer ID certificate exists yet, so signing, notarisation and
+  updates have not run.
 
 ## Decisions
 
@@ -40,6 +40,9 @@ beside `recon studio`, and without the window weakening what the service already
 | 2026-12-26 | Electron's debugging entry points are off in the packaged app: its fuses are set with `@electron/fuses`, a further dependency, and it refuses Chromium's remote-debugging switches |
 | 2026-12-26 | The app has a new icon (`apps/desktop/assets/`) |
 
+| 2026-12-30 | Mac and Linux packages use `hdiutil` and `dpkg-deb`; Windows waits for 0.3 |
+| 2026-12-30 | CI builds and starts the packages on a release tag and by hand only, and publishes nothing |
+
 v0.4 makes no new owner decision: it closes what a second review of the build found (the switch in
 the menus, what the packaged app starts with, what leaves the window).
 
@@ -50,13 +53,18 @@ the menus, what the packaged app starts with, what leaves the window).
 - The dependencies approved are Electron, `@electron/packager` and `@electron/fuses`.
 - An import reads only from named places
   ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)).
-- A node downloads nothing from outside its Studio (the owner, 2026-12-24).
+- A node downloads nothing from outside its Studio (the owner, 2026-12-24), but for the two
+  programs of [ADR-0044](../adr/ADR-0044-two-programs-are-fetched-from-their-makers.md).
 
 ## Proposed approach *(proposed)*
 
 ### Process model
 
-The Electron main process is the only supervisor.
+The Electron main process supervises one child, the Studio's service. The service supervises a
+server and a node of its own when started with `--local-compute`
+([ADR-0043](../adr/ADR-0043-the-studio-runs-its-own-server-and-node.md)). The app passes the flag.
+With phones on the service has two listeners, each of which starts and ends the application, and
+there is still one server and one node.
 
 1. It takes a single-instance lock. A second start shows the first one's window.
 2. It chooses the window's port: the one used last if free, else any free one. The port is part
@@ -69,19 +77,23 @@ The Electron main process is the only supervisor.
 5. If the child does not come up, a window shows the reason and the service's last lines, with the
    token removed.
 6. A child that ends by itself is started again, at most three times in five minutes.
-7. On quit it sends SIGTERM and waits at most 30 s, then kills. The service gives open requests
-   3 s and a running import 10 s for each listener it serves.
+7. On quit it sends SIGTERM and waits at most 100 s, then kills. The service's worst case is 76 s,
+   the sum of the limits in `recon/service/stopping.py`: open requests 3 s, the supervisor's thread
+   10 s, the node 15 s, the server 8 s, the coach 30 s and the imports 10 s. A test holds the
+   shell's limit above it. A stop with nothing running takes about a second.
 
 A child whose parent dies must not live on. The shell starts Python through a small launcher
 (`apps/desktop/python/supervised.py`) that reads the pipe from its parent: the kernel closes the
 pipe however the parent dies, and the launcher then stops the service as SIGTERM does, and ends it
-outright after 20 s. It does not reach programs the service started in process groups of their
-own, such as a stage container.
+outright after 86 s. The service's server, node and stage processes each watch a pipe of their own.
+It does not reach a stage container.
 
 **Running work at quit.** Before it quits, the app asks the service what runs
 (`GET /api/v1/activity`) and, when something does, names it and offers "Keep running in the menu
-bar" (the default; the windows are hidden) and "Stop and quit". An answer that does not come is
-asked about too.
+bar" ("Keep running" on Linux; the default; the windows are hidden) and "Stop and quit". It says
+that a pass running on this computer goes on from its finished steps next time, and an unfinished
+download of a program where it stopped. An answer that does not come is asked about too. A download
+of OpenMVS or Brush has no activity kind yet: it is named once the service tells of one.
 
 | Kind | Read from, in every catalog |
 |---|---|
@@ -93,14 +105,16 @@ asked about too.
 | `move`, `take_in` | The moves' own state: a running move, files being brought back, files being taken in |
 | `check` | A check of a project's stored files |
 | `full_pass_send` | A pass's thread whose server has no job yet |
+| `local_pass` | A pass held by the server the Studio runs, while its node runs |
 
 Each item carries `kind`, a `label` for a person, and `project` and `catalog` where they apply. A
 service that answers 404 is older than the route, and the shell then reads what its other routes
 tell.
 
 A full pass its server holds is not cut: the Studio only follows it, and follows it again at the
-next start. The service runs no full pass itself; a server or node installed on the same computer
-is its own service and outlives the app. Not counted, since the next start does it again or it is
+next start. The service runs no full pass itself. A server or node installed on the same computer
+is its own service and outlives the app; the ones the Studio runs stop with it, and a pass on them
+goes on at the next start. Not counted, since the next start does it again or it is
 brief: an open capture run with no photograph on its way, the preview's and the phone copies'
 processing, and the fetching of a finished pass's results. Keeping the computer from sleeping while
 work runs is not built.
@@ -225,49 +239,64 @@ project's jobs. A cancelled one raises none. The cost grows with the number of p
 
 ### The server and node on this machine
 
-`recon server install` and `recon agent install` write services that run the Python that
-installed them. A path inside an app bundle breaks when the app moves or updates, and an app opened
-from Downloads runs from a temporary read-only path. The app therefore copies its bundled Python
-and packages to `~/.local/share/recce-server` and `recce-agent`, where the install scripts put
-them, and runs the install commands from there, after asking. An app update offers to update these
-copies.
+The Studio's service runs them as its own children and links them without a pairing step; nothing
+is copied out of the app and no service file is written
+([ADR-0043](../adr/ADR-0043-the-studio-runs-its-own-server-and-node.md)). A node or server
+installed on the computer is left alone.
 
 ### Packaging
 
-`apps/desktop/scripts/package.mjs` builds `Recce Studio.app` (`net.recce.studio`) into
-`dist/desktop/` with `@electron/packager`. The engine is made the way `make dist` makes a node's:
+`npm run package` (`apps/desktop/scripts/package.mjs`) builds the packages of the system it runs on
+into `dist/desktop/`. The engine is made the way `make dist` makes a node's:
 `scripts/dist_platforms.py` fetches the Python and the wheels and checks them against the release's
-sums and `uv.lock`, and they are installed into that Python inside `Resources/engine`.
+sums and `uv.lock`, and they are installed into that Python. `@electron/packager` makes the app.
 
-| Part | Source | Installed size |
+| | Mac | Linux |
 |---|---|---|
-| Electron 45.8.2 (arm64) | The npm package's download | about 0.25 GB |
-| CPython 3.12, the wheels `uv.lock` names, the `recon` wheel | python-build-standalone and PyPI | about 0.8 GB |
-| The built UI | `apps/studio/build` | under 0.01 GB |
-| **Total** (measured 2026-12-26) | | **about 1.0 GB** |
+| Built on | Apple silicon | x86-64, with `dpkg-deb` |
+| Written | `Recce Studio.app` (`net.recce.studio`), `.dmg` (`hdiutil`) | `.deb` (`dpkg-deb`), `.tar.gz` |
+| Oldest system | macOS 15 (`LSMinimumSystemVersion`; packaging fails on a wheel that needs newer) | Ubuntu 24.04: the downloaded OpenMVS needs glibc 2.38 |
 
-The download is estimated at about 0.33 GB; no disk image or archive has been measured. Open3D,
-SciPy, OpenCV and pycolmap are the largest packages; Open3D's viewer requirements (plotly, dash,
-IPython) come with it.
-
-- `resolveRuntime` in the shell is the one place that names the interpreter: `Resources/engine` in
-  the packaged app, the repository's `.venv` otherwise.
-- `.pyc` files are compiled at packaging and the child runs without writing more: a file written
-  into a signed bundle breaks its signature. The packaged interpreter also runs isolated (`-I`),
-  so a Python package of the person's own is never imported.
-- **macOS 15 or later, Apple silicon only.** `LSMinimumSystemVersion` is 15.0, and packaging fails
-  on a wheel that needs a newer macOS. The locked OpenCV wheel requires macOS 15; Open3D, pycolmap
-  and rawpy have no wheel for Intel Macs.
-- **External tools are not bundled.** OpenMVS, OpenSplat, darktable and PyMeshLab stay the user's
-  own installs, run as separate processes. The packaged app gives its service the system's `PATH`
-  (`/usr/bin:/bin:/usr/sbin:/sbin`), as a start from the Finder does: tools that Homebrew installs
-  are not found on it.
-- **This is the first time the project distributes binaries.** The wheels carry libraries of their
-  own (FFmpeg in OpenCV, libheif and libde265 in pi-heif, LibRaw in rawpy, and what pycolmap links
-  statically). Their licence texts ship with the app, and their terms are audited before the first
-  release. That audit is not done.
+- `resolveRuntime` in the shell is the one place that names the interpreter: `engine` in the
+  packaged app's resources, the repository's `.venv` otherwise.
+- `.pyc` files are compiled at packaging and nothing writes more: a file written into a signed
+  bundle breaks its signature. The packaged interpreter runs isolated (`-I`), and so does every
+  Python it starts, stages included, so a Python package of the person's own is never imported.
+- **The version** is `pyproject.toml`'s for Python and `apps/desktop/package.json`'s for Electron;
+  the build fails when they differ.
+- **External tools are not bundled.** OpenMVS and Brush are fetched by the person's click
+  ([ADR-0044](../adr/ADR-0044-two-programs-are-fetched-from-their-makers.md)). On a Mac the packaged
+  app gives its service the system's `PATH`; on Linux it keeps the person's.
+- **This is the first time the project distributes binaries.** The build writes what it carries and
+  on what terms to `licenses/` in the app ([LICENSING](../LICENSING.md#bundled-with-the-desktop-app)),
+  which names one open matter: GPL code that appears to be inside pycolmap's wheel.
 - **The node kit is not in the bundle.** The install builds the Studio serves to other machines
   are several times the app's size across platforms. Fetching them on request is not built.
+
+**The `.deb`** installs into `/opt/recce-studio`, with a menu entry, icons, `/usr/bin/recce-studio`
+and the libraries it needs as dependencies. Chromium's sandbox stays on: `chrome-sandbox` is root's
+and set-user-id, and where `/etc/apparmor.d/abi/4.0` exists (Ubuntu 24.04) the package installs a
+profile that lets this one program make user namespaces, as Ubuntu restricts them otherwise. Files
+of the package belong to root; an update or a removal touches nothing in a home folder. The
+`.tar.gz` is for other distributions, unsupported, with a script that sets up the sandbox.
+
+**Size** (2026-12-31, version 0.1.0):
+
+| | Installed | Download |
+|---|---|---|
+| Mac | 1.1 GB | `.dmg` 0.44 GB |
+| Linux | 1.6 GB | `.deb` 0.36 GB, `.tar.gz` 0.54 GB |
+
+On a Mac the Python packages are 0.74 GB of it: Open3D, SciPy, OpenCV, Plotly, pycolmap and Dash are
+the largest; Electron is 0.25 GB. What could go without harm, none of it removed yet: the packages'
+own test folders (60 MB), `pip` and `setuptools` (20 MB), `idlelib`. Plotly, Dash and IPython serve
+Open3D's viewers, which Recce never shows, but `import open3d` imports them.
+
+**Tried** (2026-12-31): the Mac app as built and as rehearsed under the hardened runtime, and the
+Linux packages installed in a clean Ubuntu 24.04 container, each made a full pass on its own server
+and node and left no process; a removal of the `.deb` left the person's files. Not tried: a Mac
+other than the builder, and an Ubuntu kernel with its limit on user namespaces in force (a container
+has its host's).
 
 ### What another program cannot make the app do
 
@@ -324,8 +353,12 @@ The owner supplies:
 3. notarises and staples with `@electron/notarize`, checks with `codesign --verify --deep --strict`
    and `spctl --assess`, and writes the zip an update feed points at.
 
-No credential is in the repository. None of this has run: there is no certificate yet. The disk
-image for the first download is not built.
+It then builds the `.dmg` from the stapled app, signs it, notarises it and staples it.
+
+No credential is in the repository. There is no certificate, so notarisation has not run.
+`RECCE_SIGN_IDENTITY=-` rehearses the signing ad hoc under the hardened runtime with these
+entitlements and library validation off; a rehearsed app makes a full pass on its own server and
+node.
 
 ### Updates
 
@@ -442,7 +475,7 @@ exposes the steps serves best.
 | Question | Recommendation |
 |---|---|
 | Folders outside the places | A route that adds a place, with the Studio's own token, from the native picker only; a new ADR over ADR-0005 |
-| Server and node on this machine | Copy the bundled Python out, then run the install commands, after asking |
+| Server and node on this machine | Decided: the Studio runs them as its children ([ADR-0043](../adr/ADR-0043-the-studio-runs-its-own-server-and-node.md)) |
 | The node kit | Fetched on request, not bundled |
 | Where the update feed and archives live | The repository's GitHub releases |
 | Cookie encryption, which puts a key in the keychain for cookies the app does not store | Off |
@@ -461,7 +494,8 @@ shows, with what was seen recorded:
 5. A full pass shows in the menu bar and raises a notice when it ends.
 6. Quitting during an import, and killing the app outright, leave no Python process, and the next
    start takes the import up.
-7. A server and a node switched on from the setup survive a restart of the Mac and an app update.
+7. A server and a node the Studio runs start with the app after a restart of the Mac and an app
+   update, and a pass goes on.
 8. An update installs from the feed.
 9. The same home serves the app and a `recon studio` of the previous release without loss.
 

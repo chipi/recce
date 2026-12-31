@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.32 · 2026-12-30
+> Status · v0.37 · 2026-12-31
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -33,7 +33,7 @@ model" card.
 | §surfaces/import | Add photographs | `/projects/{id}/import` | Built: browse the Studio's computer (cards first, then disks and the home folder) or send from the browser's own computer; only new photographs are read; a deleted one stays out until asked back; on macOS a first step asks for the system's permissions ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)) |
 | §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
 | §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
-| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, the [linked servers](#servers), the theme and motion, paired phones, [Rented render nodes](#render-nodes) |
+| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, [a catalog's backup](#backup), the [linked servers](#servers), the theme and motion, paired phones, [Rented render nodes](#render-nodes) |
 | §surfaces/nodes | Render nodes | `/nodes` | Built: [the pipeline, what needs attention, a table of nodes and one node's detail](#render-nodes), [grouped by server](#servers) |
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
 | §surfaces/phone-capture | [The phone app](#the-phone-app): pair, projects, a project, capture, add photographs and video, settings | `apps/ios/` | Built |
@@ -42,6 +42,26 @@ model" card.
 | §surfaces/share-viewer | A share's viewer | `/s/{share_id}/` on the gateway | Built |
 | §surfaces/compare, learn, presentation, underwater | Compare (RC-M4), Learn (RC-M5), Presentation (RC-M6), Underwater (RC-M7) | Mock-ups only | Not built |
 | §surfaces/station | A robot operator's station | none | Planned |
+
+## A project's workflow
+
+A new project's workflow is chosen by the first photographs that arrive, unless a person chose one.
+
+| What arrives first | Workflow |
+|---|---|
+| A capture of the iPhone app, with depth or positions | iPhone with LiDAR |
+| Only videos | Action camera |
+| Only RAW files | DSLR RAW |
+| Any other photographs, or a mixture | Camera photographs |
+
+- **New project** offers **Chosen from your photographs** first and selected, then the workflows.
+- Until photographs arrive, the project's card says **Workflow: Chosen from your photographs**.
+- An import that chose says so once, in one line under **Add photographs**: the workflow, why, and
+  where to change it (**Workflow…** in the project's menu on Projects).
+- The choice is made once. Later photographs do not change it, and neither does deleting them.
+- A workflow a person picks, at creation or later, stays theirs. A workflow named for the first
+  import is also the project's; one named for a later import applies to that import alone.
+- A capture that ends with no photograph chooses nothing.
 
 ## Library
 
@@ -116,15 +136,15 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
 - **A focal-length finding of an older camera solve** (`sfm/colmap` before 19, or a pass that does
   not record its version) is left out. One line stands in its place: "This pass was made with an
   older camera solve: run it again to see whether its focal length is determined."
-- **Live page, "Next capture":** where [Before the next pass](#before-the-next-pass) has no answer
-  (an opened earlier pass, an older service), and only for a project with no live preview, at most three findings from
-  the list, each with its instruction and one line of evidence, and a link to the report. With none
-  of them it says "The report lists what was found" and links there. It never shows an unchecked
-  finding or a possible cause. A project with a preview shows the preview's advice alone. A pass
-  that is out of date is said to be.
-- **Report, "What to shoot next":** every group: the listed findings in full, then the unchecked
-  ones, then the possible causes. Open gaps of a preview stay above them; "No open gaps" gives way
-  to the findings.
+- **A finding explains and does not ask.** It gives no instruction to photograph: what to
+  photograph is [Before the next pass](#before-the-next-pass) alone. An instruction about a pass to
+  run or a distance to measure stays. The number of photographs to add is not shown, and a full
+  pass's limits are shown without their advice to add photographs.
+- **Live page, "Next capture":** findings stand there where [Before the next
+  pass](#before-the-next-pass) has no answer: an opened earlier pass, or a block that did not load.
+  At most three from the list, each with one line of evidence, and a link to the report.
+- **Report, "What the pass found":** every group: the listed findings in full, then the unchecked
+  ones, then the possible causes. It stands under "What to shoot next".
 - **Library, details:** the findings that name the photograph, the unchecked ones closed until
   opened. A finding lists at most 50 photographs.
 - A size given by hand since the pass takes back the findings that say the model has none.
@@ -193,7 +213,10 @@ before it. Without a mesh the button is off and its title says why.
 The outliner holds two sections of the tool:
 
 - **Measurements:** each with its name and length; show, hide, rename, delete, bring into view, and
-  "Set the size from this".
+  "Set the size from this". One line says what the "±" covers, or why there is none; on a model sized
+  by GPS with a distance given but not chosen, it says that the distance checks the GPS size and that
+  "Your distance" under "Which scale to use" gives the lengths their "±". A tolerance typed after "±"
+  means what a shown "±" means.
 - **Size:** what the size rests on and its uncertainty, the distances a person has given, each
   removable, and, for a model that has a scale of its own, one choice between that and the
   distances.
@@ -258,8 +281,8 @@ of options changed.
 - **An earlier pass, read-only:** the Live page and the report show it, and a strip across the top
   says "Showing the pass of 27 Dec, 09:00. The newest is 28 Dec, 14:30." with **Back to the newest**.
   The view, the datasheet, the findings, the size statement and the pass's numbers are that pass's;
-  the gap list and the "Next capture" advice of a live preview stay the preview's, and the report
-  leaves the preview's gaps out. What would change or publish something is not there: adding a
+  there is no gap list, gap pin or preview advice, and "Next capture" and the report say that
+  Before the next pass is said for the newest pass. What would change or publish something is not there: adding a
   product, starting or cancelling a full pass, share, export, measuring, the workflow note and
   protection. The project's picture is not taken from it; the pass's own picture is. Jobs, Shares and the other tabs are of the
   project and leave the pass behind.
@@ -282,7 +305,7 @@ in; a capture in progress opens first.
 | Surface | What it holds |
 |---|---|
 | Projects | The Studio as one chip (status, its name, the open catalog; a tap shows its address and "Pair another Studio"), Settings and New project in the bar, a search by name or tag in the bar's drawer; "Recent", the projects opened on this phone, else the Studio's latest changed; "All projects", newest activity first, two cards across and one at the accessibility text sizes, archived ones under "Archived". A line for each piece of work the phone holds: a send, photographs waiting, rejected or damaged |
-| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Complete", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
+| A card | The project's picture, else its initial on a tinted tile; its name; its photographs; after a full pass "Photographs placed", "Partial result" or "Poor result". A Studio that states no outcome gets "89% placed", unjudged |
 | New project | A name of at most 30 characters; left empty, the project is named for today |
 | A project | Its picture, name, photographs, runs and last capture; **Results** (the pass's line, its mark, date and "View results", or "No full pass yet. Start one in the Studio."; while a pass waits or runs, that and its progress, and after one failed, "The last full pass failed: " and the reason; with the Studio's switch on, [the buttons that start, add and stop](#starting-a-pass-from-the-phone)); **Add to this project**: Capture, Photographs, Video; **On this phone**, only while something is held; [**Before the next pass**](#before-the-next-pass), or **Next capture** without a finished pass |
 
@@ -293,6 +316,25 @@ and "Show all". Under the heading it says where this comes from, the preview (be
 "not the full pass") and when photographs were last added. With nothing to say there is no block.
 
 The workflow is chosen where an upload is reviewed (Add photographs, Add video).
+
+### Mobile data
+
+Photographs and videos, a capture's depth with them, go over Wi-Fi only, unless the person turns on
+**Send photographs over mobile data** in Settings. It is off on a new and on an older install.
+Everything else (the lists, the advice, starting a pass) goes over any network. A phone's hotspot
+counts as mobile data. In Low Data Mode files wait whether the setting is on or off.
+
+| Where | What shows while files wait |
+|---|---|
+| Projects, a project, the send's own screen, the end of a run, the capture screen | **Waiting for Wi-Fi** (or **Waiting: Low Data Mode is on**), the project, how many and how much, and **Send now over mobile data (1.2 GB)** (or **Send now despite Low Data Mode (1.2 GB)**). The size says "about" while some files are not read yet |
+| The same, the first time | One sentence: why they wait, and that Settings changes it |
+| The line of a send, and of a run on this phone | ends "waiting for Wi-Fi" |
+| The capture screen's count | "12 for Wi-Fi" |
+| The start of a capture with only mobile data | Asked once: **Send as I capture** or **Keep for Wi-Fi**. The preview is the point of capturing, and it needs the photographs as they are taken |
+
+**Send now** holds for what waits: that send, or those runs, and no later one. Turning the setting
+off takes every such permission back. While photographs of a capture wait for Wi-Fi, Video goes on
+taking frames and the Live or Later choice stays as the person set it.
 
 ### Before the next pass
 
@@ -338,8 +380,23 @@ The block is answered from what the pass brought along and does not wait for the
 coach finds joins a later answer, and until then "Nothing found so far. The pass is still being
 read." stands where nothing is found. A pass that kept no rough surface says so.
 
-In the Studio the same words stand in the Live page's "Next capture" panel once a pass stands. An
-opened earlier pass, and an older service, keep that panel's earlier forms.
+**One list.** Once a full pass stands, these are the only things said to photograph, with the same
+numbers, words and order:
+
+| Where | What it shows |
+|---|---|
+| Live page, "Next capture" | The block. The gap list, its pins, its count, "Next gap" and the preview's advice are not there |
+| Report, "What to shoot next" | The block's things with "Show all", what was fixed, and a link to the plan on the model. Without a full pass, the preview's open gaps |
+| Phone, a project's screen and the plan's page | The block |
+| An agent's `capture_advice` | The block |
+| An agent's `list_gaps` | The preview's places without instructions, and that they are not the pass's tasks |
+
+**While photographs arrive for the next pass** the block stays, in every place, and says how many were
+added: they are being taken from its things. **Numbers from: Preview** in the Studio shows the
+preview's list and pins in its place; the two never stand together. With photographs added and
+nothing left to do the block does not claim that nothing more is needed: no pass has looked at them.
+Where no place says which part is in too few photographs, although the pass shows
+that much of it is, one thing says so about the whole set.
 
 ### The plan before the next pass
 
@@ -537,6 +594,20 @@ from what the catalog was called before.
 Removing a catalog whose half-finished move cannot be resumed says to connect the disk, and offers
 **Give up the move and remove**.
 
+### Backup
+
+Each catalog card whose folder is there has **Back up this catalog**, **Import a backup** and,
+quietly beside them, `Last backup: 12 days ago` or `Last backup: Never`. Nothing asks for a backup.
+
+**Back up this catalog** opens a dialog: the number of projects and photographs, a choice of
+**Everything** or **Without what can be made again**, each with about how large it is, and
+**Download the backup**. While the browser saves the file the dialog says how much is written;
+closing it does not stop the download. At the end it says what was written and names what was
+missing, damaged or left out, or that the download did not finish.
+
+**Import a backup** takes the `.zip` and says which projects were imported, which the catalog had
+already and left as they are, and which were not imported and why.
+
 ## Topbar patterns
 
 The top bar is contextual, not a global menu of surfaces (RC-05 §5).
@@ -572,6 +643,41 @@ on a narrow window.
 | Phone | The pairing QR code, who has paired, and whether phones may start and stop passes |
 
 The summary lists each step as done, skipped or not yet, with the place that changes it.
+
+**Where the Studio computes itself** (`--local-compute`), the Rendering and Render nodes steps are
+not shown while it computes or is getting ready: one line, "This computer makes your models.", stands
+on the Catalog step and the summary. Where it cannot (the pair has failed, or the computer has a
+render node of its own), the two steps are shown, and the line that says why stands on every step.
+See [this computer](#this-computer).
+
+## This computer
+
+What a Studio that computes itself shows of it. Without `--local-compute` none of this appears.
+
+| State | Line | Action |
+|---|---|---|
+| Starting | "This computer is getting ready to make models." | |
+| Ready | "This computer makes your models." | |
+| Failed | "This computer cannot make models: " and the reason | "Try again" |
+| Another node installed | That a Recce render node is installed already, and where its settings are | |
+| Another server linked, or the local link removed | That this computer does not compute | "This computer also computes" |
+
+The lines stand in Settings, "Programs", and on Render nodes. A failure also shows as a quiet banner
+at the bottom of other pages, which can be dismissed. This computer's own server offers no "Add a
+node": adding a second computer to the app is not part of 0.2.
+
+**A pass that needs a program.** Starting a full pass, or adding a product, that needs OpenMVS or
+Brush opens one dialog, "Recce needs OpenMVS" (or "OpenMVS and Brush"): that it is a separate free
+program, from its own makers' page; what it is for; version, size, licence and a link to the
+release page; "Download" and "Not now". While it downloads: the size so far, "Cancel", then
+"Checking", "Installing" and "Getting ready", and the pass starts by itself while the person stays
+on the page. A failure shows its sentence, with "Try again" where trying again can help. "Not now"
+starts nothing and leaves everything else working. A computer that cannot make splats is offered no
+Brush and says so in one line.
+
+**Settings, "Programs".** Each program: state, version, size, licence and release page, "Download",
+"Cancel" or "Remove" (which asks once), and an older version still on the disk. A computer with too
+little memory for a dense mesh says so beside OpenMVS, with what still works.
 
 ## Signing in, sends and downloads
 
@@ -727,6 +833,18 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.37, 2026-12-31.** A typed "±" means what a shown one does; a GPS-sized model says where its
+  lengths' "±" comes from; the setup offers a server and nodes where this computer cannot compute.
+- **v0.36, 2026-12-30.** A new project's workflow is chosen from the first photographs that
+  arrive, and a person's own choice comes first (owner).
+- **v0.35, 2026-12-30.** The "±" of a length counts its two clicks and holds 19 times in 20; a line
+  under the measurements says what it covers, and GPS gives none.
+- **v0.34, 2026-12-30.** What to photograph is said once: with a finished pass, "Before the next
+  pass" in the Studio's Live page, the report, the phone and what an agent reads; the preview's gap
+  list only without a pass or when its numbers are chosen; findings explain
+  and do not ask (owner).
+- **v0.33, 2026-12-30.** Back up a catalog as one download, and import a backup, on each catalog
+  card in Settings.
 - **v0.32, 2026-12-30.** One stray photograph from another lens is not "several lenses", in the
   findings or before the next pass.
 - **v0.31, 2026-12-30.** A resting render node says why it takes no work; default memory is said.

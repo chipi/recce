@@ -18,7 +18,7 @@ from pathlib import Path
 
 from recon import pointcloud
 from recon.project import Project, library
-from recon.project.store import VIEW_COPIES
+from recon.project.store import MADE_WITH_FILE, VIEW_COPIES
 from recon.service import phone_copies, renditions
 from recon.stages import STAGES
 
@@ -64,7 +64,7 @@ _STEP_OF_KIND = {"mesh_dense": "dense", "points": "dense", "splat": "splat"}
 VIEW_FILE = "points_view.ply"
 MESH_VIEW_FILE, SPLAT_VIEW_FILE = VIEW_COPIES
 _VIEWS = {"points": VIEW_FILE, "mesh_dense": MESH_VIEW_FILE}
-MADE_WITH = "made_with.json"
+MADE_WITH = MADE_WITH_FILE
 
 
 def set_size(photos: list[dict], long_side: int) -> tuple[int, int, int]:
@@ -232,7 +232,7 @@ def refusal(
 def document(path: Path) -> dict:
     try:
         found = json.loads(path.read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return found if isinstance(found, dict) else {}
 
@@ -358,11 +358,16 @@ def why_stale(project: Project, sheet: dict, folder: Path, params: dict) -> str 
         return None
     new = made_with(project, params)
     then, now = was.get("settings"), new["settings"]
+    if not isinstance(then, dict | None):
+        return "the workflow's settings changed"
     if then is not None and "dense" not in held_steps(sheet):
         # The crop shapes the dense mesh alone, which this pass has none of.
         then = {k: v for k, v in then.items() if k != "crop_to_subject"}
         now = {k: v for k, v in now.items() if k != "crop_to_subject"}
-    if any(new["recipes"].get(run, held) != held for run, held in was.get("recipes", {}).items()):
+    recipes = was.get("recipes", {})
+    if not isinstance(recipes, dict) or any(
+        new["recipes"].get(run, held) != held for run, held in recipes.items()
+    ):
         return "the photographs are developed differently now"
     if then != now:
         return "the workflow's settings changed"
@@ -427,7 +432,8 @@ def job_of_pass(project: Project, folder: Path | None = None) -> dict | None:
     """The `job` of the latest full pass, or of the one in `folder`; None for one stored before
     it was kept."""
     folder = folder or latest_sheet(project)[0]
-    return document(folder / MADE_WITH).get("job") if folder else None
+    job = document(folder / MADE_WITH).get("job") if folder else None
+    return job if isinstance(job, dict) else None
 
 
 def keep_asked(folder: Path, asked: dict) -> None:

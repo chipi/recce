@@ -49,10 +49,14 @@ def configure(parser: argparse.ArgumentParser) -> None:
         ("--reference-cameras", "known poses: a COLMAP text model folder, or a JSON list"),
         ("--reference-surface", "a laser scan or reference mesh: PLY, or a MeshLab .mlp"),
         ("--reference-transform", "JSON: model coordinates to the reference surface's"),
-        ("--control-points", "CSV label,X,Y,Z of surveyed points"),
-        ("--control-observations", "CSV photo,label,x,y: where they are seen"),
     ):
         p.add_argument(name, type=Path, help=said)
+    # The old names stay: scripts give them.
+    for name, old, said in (
+        ("--check-points", "--control-points", "CSV label,X,Y,Z of surveyed points"),
+        ("--check-observations", "--control-observations", "CSV photo,label,x,y: where seen"),
+    ):
+        p.add_argument(name, old, dest=old[2:].replace("-", "_"), type=Path, help=said)
     p.add_argument("--reference-kind", help="what the reference is, kept in the scorecard")
     c = sub.add_parser(
         "compare", help="the ranges of scorecards: of one set, or of one before and after"

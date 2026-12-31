@@ -1,5 +1,6 @@
-"""Whether a node should work just now (ADR-0039): not on battery, not while a laptop is short of
-memory; and, while it does work on mains power, not let it fall asleep from idleness."""
+"""Whether a node should work just now (ADR-0039, ADR-0045): on battery only what no other node
+can do, not while a laptop is short of memory; and, while it works, not let it fall asleep from
+idleness."""
 
 from __future__ import annotations
 
@@ -11,13 +12,12 @@ import sys
 import time
 from collections.abc import Callable
 
+from ..limits import ON_BATTERY, SHORT_OF_MEMORY
 from . import capabilities
 
 log = logging.getLogger("recon.agent")
 
-ON_BATTERY = "on battery"
-SHORT_OF_MEMORY = "short of memory"
-# A running task goes on, on battery, down to this charge. A choice, not a measurement.
+# On battery a task is taken and goes on down to this charge. A choice, not a measurement.
 HAND_BACK_PERCENT = 40
 # After battery, mains power has to hold this long before new work: a loose plug would have a task
 # taken and handed back without end.
@@ -34,11 +34,15 @@ class Conditions:
         total_gb: float,
         on_battery_allowed: bool = False,
         clock: Callable[[], float] = time.monotonic,
+        battery_when_alone: bool = True,
     ) -> None:
         self._clock = clock
         self._last_on_battery = float("-inf")
         self._low = False
         self.on_battery_allowed = on_battery_allowed
+        self.battery_when_alone = battery_when_alone
+        # The last `resting` found nothing but the battery against a task no other node can do.
+        self.if_alone = False
         self.short_below = min(total_gb * _SHORT_SHARE, _SHORT_MAX_GB)
         self.again_at = min(total_gb * _AGAIN_SHARE, _AGAIN_MAX_GB)
         self._short = False
@@ -46,17 +50,27 @@ class Conditions:
     def resting(self) -> str | None:
         """Why no new task is to be taken; None when one may be."""
         power = self._power()
+        self.if_alone = False
         steady = self._clock() - self._last_on_battery >= STEADY_S
         if not self.on_battery_allowed and (power.on_battery or not steady):
+            charged = power.percent is not None and power.percent >= HAND_BACK_PERCENT
+            if self.battery_when_alone and charged:
+                # Named for the memory, or a person would plug in and go on waiting.
+                if self._short_of_memory(power):
+                    return SHORT_OF_MEMORY
+                self.if_alone = True
             return ON_BATTERY
+        return SHORT_OF_MEMORY if self._short_of_memory(power) else None
+
+    def _short_of_memory(self, power: capabilities.Power) -> bool:
         # Short of memory because of a person's programs passes. A machine without a battery may
         # be a server whose memory is held for good, and its node would never work again.
         if not power.battery:
-            return None
+            return False
         free = capabilities.available_memory_gb()
         mark = self.again_at if self._short else self.short_below
         self._short = free is not None and free < mark
-        return SHORT_OF_MEMORY if self._short else None
+        return self._short
 
     def must_hand_back(self) -> bool:
         """Whether a running task is to be given back now: at the second low reading in a row."""

@@ -1,13 +1,19 @@
-// Builds "Recce Studio.app" for Apple silicon, unsigned (ad hoc): node scripts/package.mjs [--ui DIR] [--out DIR]
+// Builds the packages of the system it runs on: node scripts/package.mjs [--ui DIR] [--out DIR]
+// On an Apple silicon Mac, "Recce Studio.app" (ad hoc signed) and a .dmg; on x86-64 Linux, a .deb
+// and a .tar.gz.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { MIN_MACOS, packed as isPacked, tooNew } from './checks.mjs';
+import { MIN_MACOS, packed as isPacked, pythonVersion, tooNew, versionProblem } from './checks.mjs';
+import { linuxPackages } from './linux.mjs';
+import { EXECUTABLE } from './linux-files.mjs';
+import { macPackages } from './mac.mjs';
 
 const desktop = path.resolve(import.meta.dirname, '..');
 const repo = path.resolve(desktop, '..', '..');
 const NAME = 'Recce Studio';
+const SYSTEMS = { 'darwin-arm64': 'macos-arm64', 'linux-x64': 'linux-x86_64' };
 
 const { values } = parseArgs({ options: { ui: { type: 'string' }, out: { type: 'string' } } });
 const ui = path.resolve(values.ui ?? path.join(repo, 'apps', 'studio', 'build'));
@@ -19,7 +25,11 @@ const fail = (message) => {
 };
 const run = (program, args, options) => execFileSync(program, args, { stdio: 'inherit', ...options });
 
-if (process.platform !== 'darwin' || process.arch !== 'arm64') fail('the app is built on an Apple silicon Mac');
+const platform = SYSTEMS[`${process.platform}-${process.arch}`];
+if (!platform) fail('a package is built on an Apple silicon Mac or an x86-64 Linux machine');
+const about = JSON.parse(readFileSync(path.join(desktop, 'package.json'), 'utf8'));
+const differ = versionProblem(pythonVersion(readFileSync(path.join(repo, 'pyproject.toml'), 'utf8')), about.version);
+if (differ) fail(differ);
 if (!existsSync(path.join(ui, 'index.html'))) fail(`no built Studio at ${ui}: run "npm run build" in apps/studio, or name one with --ui`);
 // A running Studio serves these two.
 for (const served of ['agent', 'server']) {
@@ -37,16 +47,18 @@ mkdirSync(wheelDir);
 // The same Python and wheels a render node gets (`make dist`), for this platform only.
 run('uv', ['build', '--wheel', '--out-dir', built], { cwd: repo });
 run('uv', ['run', '--frozen', '--no-sync', '--with', 'pip', 'python', 'scripts/dist_platforms.py', built,
-  '--platform', 'macos-arm64', '--cache', path.join(out, '.cache')], { cwd: repo });
+  '--platform', platform, '--cache', path.join(out, '.cache')], { cwd: repo });
 
 const said = Object.fromEntries(
-  readFileSync(path.join(built, 'platform-macos-arm64.env'), 'utf8').trim().split('\n').map((line) => line.split('='))
+  readFileSync(path.join(built, `platform-${platform}.env`), 'utf8').trim().split('\n').map((line) => line.split('='))
 );
 if (said.SKIPPED) fail(`no wheel for ${said.SKIPPED}`);
 run('tar', ['-xzf', path.join(built, said.PYTHON), '-C', stage]);
 run('tar', ['-xf', path.join(built, said.WHEELS), '-C', wheelDir]);
-const young = tooNew(readdirSync(wheelDir));
-if (young.length) fail(`these need a macOS newer than ${MIN_MACOS}: ${young.join(', ')}`);
+if (platform === 'macos-arm64') {
+  const young = tooNew(readdirSync(wheelDir));
+  if (young.length) fail(`these need a macOS newer than ${MIN_MACOS}: ${young.join(', ')}`);
+}
 
 const engine = path.join(stage, 'engine');
 renameSync(path.join(stage, 'python'), engine);
@@ -69,40 +81,50 @@ const compiled = spawnSync(python, ['-I', '-m', 'compileall', '-q', '-q', '-j', 
   '-s', engine, lib], { stdio: 'inherit' });
 if (compiled.error) fail(compiled.error.message);
 
+// What travels with the app to say what is in it and on what terms.
+const licences = path.join(stage, 'licenses');
+run(python, ['-I', '-B', path.join(repo, 'scripts', 'bundle_licences.py'), licences,
+  '--studio', ui, '--electron', about.devDependencies.electron]);
+
+const mac = process.platform === 'darwin';
 const { packager } = await import('@electron/packager');
-const about = JSON.parse(readFileSync(path.join(desktop, 'package.json'), 'utf8'));
 const reads = (what) => `Recce Studio reads photographs and videos from ${what} when you import them or keep a catalog there.`;
 const [packed] = await packager({
   dir: desktop,
   out: path.join(stage, 'app'),
   name: NAME,
-  platform: 'darwin',
-  arch: 'arm64',
+  platform: process.platform,
+  arch: process.arch,
   electronVersion: about.devDependencies.electron,
-  appBundleId: 'net.recce.studio',
-  appCategoryType: 'public.app-category.photography',
   appVersion: about.version,
-  icon: path.join(desktop, 'assets', 'icon.icns'),
   asar: true,
   prune: true,
   ignore: (file) => !isPacked(file),
-  extendInfo: {
-    LSMinimumSystemVersion: `${MIN_MACOS}.0`,
-    NSDesktopFolderUsageDescription: reads('the Desktop folder'),
-    NSDocumentsFolderUsageDescription: reads('the Documents folder'),
-    NSDownloadsFolderUsageDescription: reads('the Downloads folder'),
-    NSRemovableVolumesUsageDescription: reads('cards and external disks'),
-    NSNetworkVolumesUsageDescription: reads('network drives'),
-    NSLocalNetworkUsageDescription: 'Recce Studio talks to your phones, render servers and nodes on your network.'
-  }
+  ...(mac
+    ? {
+        appBundleId: 'net.recce.studio',
+        appCategoryType: 'public.app-category.photography',
+        icon: path.join(desktop, 'assets', 'icon.icns'),
+        extendInfo: {
+          LSMinimumSystemVersion: `${MIN_MACOS}.0`,
+          NSDesktopFolderUsageDescription: reads('the Desktop folder'),
+          NSDocumentsFolderUsageDescription: reads('the Documents folder'),
+          NSDownloadsFolderUsageDescription: reads('the Downloads folder'),
+          NSRemovableVolumesUsageDescription: reads('cards and external disks'),
+          NSNetworkVolumesUsageDescription: reads('network drives'),
+          NSLocalNetworkUsageDescription: 'Recce Studio talks to your phones, render servers and nodes on your network.'
+        }
+      }
+    : { executableName: EXECUTABLE })
 });
 
-const bundle = path.join(packed, `${NAME}.app`);
-const resources = path.join(bundle, 'Contents', 'Resources');
+const bundle = mac ? path.join(packed, `${NAME}.app`) : packed;
+const resources = mac ? path.join(bundle, 'Contents', 'Resources') : path.join(packed, 'resources');
 // Copied here rather than as the packager's extra resources: the interpreter's links stay relative.
 const put = (from, to) => cpSync(from, path.join(resources, to), { recursive: true, verbatimSymlinks: true });
 put(engine, 'engine');
 put(ui, 'studio-ui');
+put(licences, 'licenses');
 put(path.join(desktop, 'python', 'supervised.py'), path.join('launcher', 'supervised.py'));
 put(path.join(repo, 'LICENSE'), 'LICENSE');
 for (const file of ['LICENSE', 'LICENSES.chromium.html']) put(path.join(packed, file), path.join('electron-licenses', file));
@@ -110,7 +132,7 @@ for (const file of ['LICENSE', 'LICENSES.chromium.html']) put(path.join(packed, 
 // What a stock Electron lets another program do with the app's own permissions is switched off, and
 // the app's code is read only from the archive whose digest the packager recorded.
 const { flipFuses, FuseV1Options, FuseVersion } = await import('@electron/fuses');
-await flipFuses(bundle, {
+await flipFuses(mac ? bundle : path.join(bundle, EXECUTABLE), {
   version: FuseVersion.V1,
   [FuseV1Options.RunAsNode]: false,
   [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
@@ -121,11 +143,8 @@ await flipFuses(bundle, {
   [FuseV1Options.GrantFileProtocolExtraPrivileges]: false
 });
 
-// Ad hoc: enough to run here, and no more. Gatekeeper refuses it on another Mac.
-run('codesign', ['--force', '--deep', '--sign', '-', bundle]);
-
-const app = path.join(out, `${NAME}.app`);
-rmSync(app, { recursive: true, force: true });
-renameSync(bundle, app);
+const made = mac
+  ? macPackages({ bundle, out, version: about.version })
+  : linuxPackages({ bundle, out, stage, version: about.version, python, desktop });
 rmSync(stage, { recursive: true, force: true });
-console.log(`package: ${app} (unsigned, ad hoc; sign with scripts/sign.mjs)`);
+console.log(`package: ${made.join(', ')}`);

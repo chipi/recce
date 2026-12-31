@@ -27,6 +27,7 @@ _API = "/api/v1"
 # What may be downloaded this way.
 _DOWNLOADS = re.compile(
     r"/api/v1/(projects/[^/]+/(export|export/[A-Za-z0-9_-]+|model-export/[A-Za-z0-9_-]+)|markers/sheet\.pdf"
+    r"|catalogs/[^/]+/backup/file"
     r"|workflows/[^/]+/export)"
 )
 

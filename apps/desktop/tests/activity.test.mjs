@@ -67,9 +67,22 @@ test('an answer that does not come is not taken for an idle Studio', async () =>
 test('the question names the work and keeping is the default', () => {
   const question = quitQuestion(['An import into Kitchen']);
   assert.match(question.detail, /^An import into Kitchen\n/);
-  assert.deepEqual(question.buttons, ['Keep running in the menu bar', 'Stop and quit']);
+  assert.deepEqual(question.buttons, [process.platform === 'darwin' ? 'Keep running in the menu bar' : 'Keep running', 'Stop and quit']);
   assert.equal(question.defaultId, 0);
   assert.equal(question.cancelId, 0);
+});
+
+test('a pass that runs here and a download are named, and go on next time', () => {
+  const work = ['A full pass of Kitchen is running on this computer', 'OpenMVS is being downloaded'];
+  const { detail } = quitQuestion(work);
+  assert.ok(detail.startsWith(`${work.join('\n')}\n\n`));
+  assert.match(detail, /full pass .*goes on from its finished steps next time/);
+  assert.match(detail, /download .*goes on where it stopped/);
+});
+
+test('the button that keeps it running says where it then is', () => {
+  assert.equal(quitQuestion(['x'], 'darwin').buttons[0], 'Keep running in the menu bar');
+  assert.equal(quitQuestion(['x'], 'linux').buttons[0], 'Keep running');
 });
 
 test('the service’s own account of its work is what is asked about', async () => {

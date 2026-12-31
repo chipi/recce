@@ -6,110 +6,72 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](pyproject.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Recce turns photographs into 3D models on your own machines: camera positions, a point cloud, a
-mesh and a gaussian splat. With every model it says what it knows and what it does not: its size,
-its frame, what the photographs cover, and where to photograph next.
+Recce turns your photographs of an object or a place into a 3D model, on your own computers. With
+each model it says what it does not know, and what to photograph next. It is for people who take the
+photographs: with a camera, an action camera, a drone or an iPhone, above water or below.
 
 ![A project in the Studio: the dense mesh of a courtyard, its layers on the left, the gap list on the right](docs/assets/screenshots/studio-model.png)
 
 *The Studio's live view of a project, on the public ETH3D courtyard set (Schöps et al.,
 CC BY-NC-SA 4.0).*
 
-## What it does
+## What you get
 
-- **From photographs to a model.** Photographs from a camera, an action camera, a drone or a
-  phone go in; camera positions, a dense mesh, a dense point cloud and a gaussian splat come out.
-  Photographs alone are enough. Depth from an iPhone's LiDAR is used when it is there.
-- **A quality report with every model.** The report states the model's size or says that the
-  size is unknown, lists what the model is fit for (viewing, measuring, placing a robot,
-  printing) with the rule behind each stamp, and names what the pass did not determine.
-- **A gap list.** Places seen from one side only or in too few photographs are marked in the
-  model, each with what to photograph and the nearest photograph that shows it.
-- **Workflows.** A workflow is the list of steps a project runs, from input to delivery. Eight
-  ship with Recce (iPhone with LiDAR, camera photographs, action camera, DSLR RAW, two for
-  underwater, drone, cameras only); a copy of one can be changed step by step.
-- **Your machines as render nodes.** A Recce server hands each task to the node that finishes
-  it first and shows the reason. A node is installed with one line from the Studio, on a Mac or
-  on Linux, with or without a GPU.
-- **Capture with an iPhone.** The capture app sends each photograph to the Studio as it is
-  taken, and the Studio builds a preview while you walk.
-- **Share and export.** A share link opens the model in a browser; an export writes files for
-  other tools and for printing.
+- **A model:** camera positions, a point cloud, a textured mesh and, if you want it, a gaussian
+  splat. Photographs are enough; an iPhone's LiDAR depth is used when it is there.
+- **A list of what to shoot next**, at most three things at a time, drawn on your model.
+- **A report that does not overstate:** the size, or that it is unknown; what the model is fit for;
+  what was not checked.
+- **Your files:** export to OBJ, GLB, PLY, STL or 3MF, share a link, back up a whole catalog as one
+  file.
 
-| | |
-|---|---|
-| ![The quality report: size unknown, what the model does not know, and what it is fit for](docs/assets/screenshots/studio-report.png) | ![A workflow: six groups of steps from input to delivery](docs/assets/screenshots/studio-workflows.png) |
-| The quality report | A workflow |
-| ![Render nodes: which node runs each stage, and each node's machine, memory and speed](docs/assets/screenshots/studio-nodes.png) | ![A project's full passes with their stages](docs/assets/screenshots/studio-jobs.png) |
-| Render nodes | A project's full passes |
+## Start
 
-## The parts
+Recce is one app, **Recce Studio**, for a Mac with Apple silicon (macOS 15 or newer) or x86-64
+Linux (Ubuntu 24.04 or newer). The app makes the models on the same computer. When a model first
+needs OpenMVS or Brush, two separate free programs, the app asks and downloads them from their
+makers.
 
-```mermaid
-flowchart LR
-  phone[iPhone capture app] -- photographs, HTTPS --> studio
-  card[Camera, card, folder] -- import --> studio
-  studio[Studio: web app and service] -- full pass --> server[Recce server]
-  server -- tasks --> n1[Render node]
-  server -- tasks --> n2[Render node]
-  studio -- share link --> viewer[A browser anywhere]
-```
-
-| Part | What it is | Where |
-|---|---|---|
-| Studio | The web app and its service: catalogs, projects, import, the live preview, results, the quality report | `src/recon/service`, `apps/studio` |
-| Recce server | Takes a full pass, splits it into tasks, keeps the results | `src/recon/server` |
-| Render node | Pulls tasks from a server and runs them | `src/recon/agent` |
-| iPhone capture app | Captures with ARKit and uploads to a Studio | `apps/ios` |
-| Desktop app | The Studio in an Electron shell, for Apple silicon Macs | `apps/desktop` |
-
-One computer can be all of them: the Studio, a server and a node run side by side on a laptop.
-
-## Quick start
-
-Recce runs from a checkout. It needs Python 3.12 or newer with [`uv`](https://docs.astral.sh/uv/),
-and Node for the Studio's pages.
+**No app is published yet:** the newest release, 0.1.0, has none. Build it from the source code,
+with `git`, `make`, [`uv`](https://docs.astral.sh/uv/) and Node.js 22.17 or newer:
 
 ```sh
 git clone https://github.com/chipi/recce.git && cd recce
-make setup                              # the Python environment and the Studio's packages
-(cd apps/studio && npm run build)       # the Studio's pages
-uv run recon studio --ui apps/studio/build
+make setup
+cd apps/studio && npm run build
+cd ../desktop && npm ci && npm run package
 ```
 
-The Studio opens in the browser, signed in. Make a project, add photographs, and the preview
-starts. A full pass (the dense mesh, the splat, the quality report) runs on a Recce server with
-at least one render node; the Studio's setup and its "Render nodes" page install both.
+The package is in `dist/desktop/`. [From download to your first model](docs/guide/first-model.md)
+goes on from there; [install](docs/guide/install.md) also shows how to run Recce in a browser
+without the app.
 
-The [user guide](https://chipi.github.io/recce/guide/) walks through each step: installing, a
-first project, reading the quality report, workflows, render nodes, the phone, the desktop app,
-sharing and storage.
+## Good photographs
 
-## Status
+Overlap each picture with the next by two thirds, walk around the subject and do not turn on the
+spot, go round again from higher up, and keep the zoom fixed.
+[Capture tips](docs/guide/capture-tips.md) say more.
 
-Version 0.1.0 is version 1: the complete path from photographs to a model with a stated quality.
-Its known limits:
+## Limits
 
-- The dense mesh needs OpenMVS and the splat needs Brush on a render node; Recce does not
-  install them yet ([install](docs/guide/install.md)).
-- The desktop app is not signed or notarised yet.
-- The iPhone app is built from source with Xcode; it is not in the App Store.
-- macOS on Apple silicon and Linux are served. Windows and Intel Macs are not.
-- Moving a catalog's storage between disks is tested in the suite only, not yet on a real second
-  disk.
-
-Version 2 runs Recce over a ladder of public sets, from 40 photographs to 10,000, and tunes it
-until each one works well; the plan is among the [working notes](docs/wip/index.md).
+- Accuracy is not promised. Without a known length, the size of a model is not known or not checked.
+- Glass, mirrors, plain walls and moving water do not reconstruct.
+- A dense mesh needs a computer with memory to spare: a laptop with 8 GB cannot make one with the
+  default limits.
+- A splat needs a Mac with Apple silicon or an NVIDIA graphics card.
+- The iPhone app is built with Xcode; it is not in the App Store.
+- The desktop app is not signed.
+- Windows and Intel Macs are not served (Windows is planned for 0.3).
 
 ## Documentation
 
 The documentation is published at **<https://chipi.github.io/recce/>**.
 
 | Document | What it holds |
-|---|---|
-| [User guide](docs/guide/index.md) | Using Recce: install, a first project, the quality report, workflows, render nodes, the phone |
+| --- | --- |
+| [User guide](docs/guide/index.md) | From a first model to sharing it |
 | [Photogrammetry primer](docs/reference/photogrammetry-primer.md) | The theory behind every stage |
-| [Technical architecture](docs/adr/RC-TA.md) | Components, contracts, constraints, and the decisions (ADRs) and open questions (RFCs) |
+| [Technical architecture](docs/adr/RC-TA.md) | Components, contracts, constraints, the decisions (ADRs) and open questions (RFCs) |
 | [Concept package](docs/photogrammetry/concept/index.md) | RC-00 to RC-05: what Recce is, its data, its architecture, its design system |
 | [Run a server on its own machine](docs/reference/run-a-server.md) | A server and its nodes away from the Studio's computer |
 | [Tools overview](docs/reference/tools-overview.md) | Libraries, models, formats and products, with licences and platform support |
@@ -117,6 +79,12 @@ The documentation is published at **<https://chipi.github.io/recce/>**.
 | [Licensing](docs/LICENSING.md) | MIT, and the rules that keep it honest |
 
 Working notes and dated plans live in [`docs/wip/`](docs/wip/index.md); they may be superseded.
+
+## Status
+
+Version 0.1.0 is the newest release: the path from photographs to a model with a stated quality,
+run from the source code. The code on `main` goes further, the desktop app included; it is version
+0.2 in work and not released.
 
 ## Development
 

@@ -175,6 +175,15 @@ def check_pixels(
     return found
 
 
+# Why a node takes no new work, as it says it and the server reads it (ADR-0039, ADR-0045).
+ON_BATTERY = "on battery"
+SHORT_OF_MEMORY = "short of memory"
+# What a pass says of the computer it needs, as `condition` under a stage.
+WORKING_ON_BATTERY = "Working on battery"
+WAITING_FOR_POWER = "Waiting for power"
+WAITING_FOR_MEMORY = "Waiting: this computer is short of memory"
+CONDITIONS = (WORKING_ON_BATTERY, WAITING_FOR_POWER, WAITING_FOR_MEMORY)
+
 # A render node and its server (ADR-0008, housekeeping). How long a result that could not be handed
 # in is kept by the node, and accepted late by the server; each is set apart, in these bounds.
 RESULT_KEPT_H = 24

@@ -1,6 +1,7 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
+import type { BackupChoice, BackupContents, BackupStatus, Brought } from './backup.ts';
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
 import type { Findings } from './findings.ts';
@@ -32,9 +33,12 @@ export function configureAuth(p: AuthProvider) {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  /** The Studio's answer, where it says more than a sentence. */
+  detail: unknown;
+  constructor(status: number, message: string, detail: unknown = null) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -53,7 +57,7 @@ async function fail(res: Response): Promise<never> {
     /* no JSON body */
   }
   const text = typeof detail === 'string' ? detail : (detail as { message?: string })?.message ?? JSON.stringify(detail);
-  throw new ApiError(res.status, errorText(res.status, text));
+  throw new ApiError(res.status, errorText(res.status, text), detail);
 }
 
 /** A render node as the Recce server sees it (RFC-0020). */
@@ -106,7 +110,40 @@ export type ServerNodes = {
   queue: QueuedTask[];
   offered_stages: string[];
 };
-export type NodesView = { servers: ServerNodes[]; studio_build?: string | null };
+export type NodesView = {
+  servers: ServerNodes[];
+  studio_build?: string | null;
+  this_computer?: ThisComputer;
+  /** Only where this Studio computes: per stage, what a download would give this computer. */
+  programs?: Record<string, StageProgram>;
+};
+
+/** The server and node the Studio runs on its own computer (ADR-0043). */
+export type ThisComputer = {
+  state: 'off' | 'starting' | 'ready' | 'failed' | 'other_node';
+  reason: 'not_requested' | 'other_server' | 'removed' | 'unsupported' | null;
+  detail: string | null;
+  server_id: string | null;
+};
+
+export type StageProgram = { program: string; state: 'installed' | 'download' | 'unsuitable' | 'unavailable'; why: string };
+
+/** A program as the dialog offers it (ADR-0044). */
+export type NeededProgram = { name: string; title: string; purpose: string; version: string; licence: string; page: string; size: number };
+
+export type DownloadPhase = 'downloading' | 'checking' | 'installing' | 'starting';
+
+export type Program = NeededProgram & {
+  state: StageProgram['state'];
+  note: string;
+  warning: string;
+  unpacked_size: number;
+  installed: boolean;
+  partial: number;
+  older: { version: string; size: number }[];
+  download: { phase: DownloadPhase; done: number; total: number } | null;
+  error: { sentence: string; retry: boolean } | null;
+};
 /** What is set for the Studio as a whole, kept in its home and not in a browser. */
 /** `phones_run_passes` is absent from an older Studio. */
 export type StudioSettings = { rented_nodes: boolean; phones_run_passes?: boolean };
@@ -400,6 +437,7 @@ export interface Snapshot {
   latency?: {
     received_to_placed?: EngineStat | null;
     received_to_gaps_updated?: EngineStat | null;
+    working_long_side?: number | null;
   };
 }
 
@@ -524,6 +562,8 @@ export interface JobStage {
   blocked?: boolean;
   /** Why the node that has it, or had it, was given it. */
   assigned_because?: string;
+  /** What the only computer works or waits under: on battery, for power, short of memory. */
+  condition?: string;
 }
 
 export interface Job {
@@ -624,14 +664,17 @@ export interface VideoRead {
 }
 
 /** `run_id` is absent when nothing was new: `found` is then 0 and `runs` empty. */
-export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string; already?: number; deleted?: number; unreadable?: number; not_imported_files?: NotImported[]; unverified?: number; repaired?: number; not_supported?: NotSupported[]; not_supported_count?: number };
+export type ImportAnswer = { run_id?: string; found: number; runs: ImportRun[]; not_imported?: number; unreadable_folders?: number; message?: string; already?: number; deleted?: number; unreadable?: number; not_imported_files?: NotImported[]; unverified?: number; repaired?: number; not_supported?: NotSupported[]; not_supported_count?: number; workflow_chosen?: WorkflowChosen };
+
+/** The workflow this import's photographs chose for a project that had none. */
+export type WorkflowChosen = { id: string; name: string; why: string };
 
 export type NotImported = { name: string; reason: string };
 export type NotSupported = { name: string; why: string };
 export type SetAsideFile = { id: number; name: string; bytes: number; reason: string; at: string; path: string };
 export type SetAsideView = { items: SetAsideFile[]; count: number; bytes: number };
 
-export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; repaired?: number; items: { index: number | null; status: string }[] };
+export type UploadAnswer = { run_id: string | null; photos: number; runs: ImportRun[]; missing: number; refused: string[]; already?: number; already_indices?: number[]; deleted?: number; deleted_indices?: number[]; unreadable?: number; not_imported_files?: NotImported[]; repaired?: number; items: { index: number | null; status: string }[]; workflow_chosen?: WorkflowChosen };
 
 /** A paired phone; times are epoch seconds, null when never recorded. */
 export type PairedPhone = { id: string; client_name: string; paired_at: number | null; last_used_at: number | null };
@@ -800,6 +843,18 @@ export const api = {
   /** Takes it off the list; with `confirm` (its name) its folder is deleted too. */
   removeCatalog: (id: string, confirm?: string, giveUpMove?: boolean) =>
     send(`/catalogs/${enc(id)}${confirm !== undefined ? `?delete_files=true&confirm=${enc(confirm)}` : giveUpMove ? '?give_up_move=true' : ''}`, { method: 'DELETE' }),
+  backupStatus: (id: string) => request<BackupStatus>(`/catalogs/${enc(id)}/backup`),
+  backupContents: (id: string) => request<BackupContents>(`/catalogs/${enc(id)}/backup/contents`),
+  /** Saved by the browser itself: the page never holds the file. */
+  async downloadBackup(id: string, what: BackupChoice, refused: (said: string) => void) {
+    download(await ticketed(`/catalogs/${enc(id)}/backup/file?what=${what}`), refused);
+  },
+  async importBackup(id: string, file: File): Promise<Brought> {
+    const headers = { ...authHeaders(), 'Content-Type': 'application/zip' };
+    const res = await fetch(`${API_BASE}/catalogs/${enc(id)}/backup/import`, { method: 'POST', body: file, headers });
+    if (!res.ok) await fail(res);
+    return (await res.json()) as Brought;
+  },
   storage: (signal?: AbortSignal) => request<StorageView>('/storage', { signal }),
   storageOf: (id: string) => request<StorageView>(`/storage?catalog=${enc(id)}`),
   /** `to` null: back inside each project. */
@@ -971,6 +1026,13 @@ export const api = {
   studioSettings: () => request<StudioSettings>('/studio-settings'),
   setStudioSettings: (settings: Partial<StudioSettings>) => request<StudioSettings>('/studio-settings', { method: 'PUT', body: JSON.stringify(settings) }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
+  thisComputer: () => request<ThisComputer>('/this-computer'),
+  retryThisComputer: () => request<ThisComputer>('/this-computer/retry', { method: 'POST' }),
+  enableThisComputer: () => request<ThisComputer>('/this-computer/enable', { method: 'POST' }),
+  programs: () => request<{ programs: Program[] }>('/programs'),
+  downloadProgram: (name: string) => request<{ programs: Program[] }>(`/programs/${enc(name)}/download`, { method: 'POST' }),
+  cancelDownload: (name: string) => request<{ programs: Program[] }>(`/programs/${enc(name)}/download`, { method: 'DELETE' }),
+  removeProgram: (name: string) => request<{ programs: Program[] }>(`/programs/${enc(name)}`, { method: 'DELETE' }),
   nodeAction: (server: string, id: string, action: 'pause' | 'resume') =>
     request<unknown>(`/nodes/${enc(id)}/${action}?server=${enc(server)}`, { method: 'POST' }),
   unpairNode: (server: string, id: string) => request<unknown>(`/nodes/${enc(id)}?server=${enc(server)}`, { method: 'DELETE' }),

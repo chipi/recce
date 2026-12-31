@@ -1,5 +1,9 @@
 # Render nodes and the server
 
+**One computer needs none of this.** The [desktop app](desktop-app.md) runs a server and a node of
+its own and links them itself. Read this page to add a second computer, to work from the source
+code, or to share a server with somebody.
+
 A full pass needs two things besides the Studio:
 
 - A **Recce server** takes the job, hands its tasks to nodes and keeps the results. It renders
@@ -13,15 +17,20 @@ Whoever runs the server or a node can read what is processed on their machines.
 
 ## Before you add a machine
 
-The Studio hands out the programs that servers and nodes install. Build them once, in the Recce
-folder on the Studio's computer:
+The server of the desktop app takes no other computer, and the app hands out no server or node
+build. A second computer therefore takes a server of its own, installed from a Studio that runs
+[from the source code](install.md#from-the-source-code). Build the programs once, in the Recce
+folder on that computer:
 
 ```sh
 make dist
 ```
 
 To add a **different** machine, that machine must reach the Studio: start the Studio with
-`--host 0.0.0.0` or an address that machine can reach.
+`--host 0.0.0.0` or an address that machine can reach. The app and `recon studio` share a home, so
+quit the app while you do this. Once the server and the node are installed, open the app, link the
+server under **Settings** → **Recce servers**, and press **Make default** on it to send passes
+there. A workflow can also name its server.
 
 ## Get a server
 
@@ -47,11 +56,13 @@ server** and enter the address `https://127.0.0.1:8711`, the code and the pin.
    and starts it as a service.
 
 The code works once, for a few minutes; the page says how long. Options go at the end of the line:
-`--name`, `--max-memory-gb`, `--threads`, `--stages`, `--on-battery`. To move a node to the Studio's current
+`--name`, `--max-memory-gb`, `--threads`, `--stages`, `--on-battery`, `--no-battery-when-alone`. To move a node to the Studio's current
 build, run the line again.
 
-The install line does not include OpenMVS or Brush: see
-[external programs](install.md#external-programs-for-a-full-pass).
+The install line does not include OpenMVS or Brush, and such a node downloads neither: see
+[external programs](install.md#on-a-node-you-set-up-yourself).
+
+<!-- screenshot: Render nodes page as it is now, one node resting on battery (replaces studio-nodes.png) -->
 
 ![The Render nodes page: the pipeline with the node that runs each stage, and three node cards](../assets/screenshots/studio-nodes.png)
 
@@ -59,28 +70,34 @@ The install line does not include OpenMVS or Brush: see
 
 You need to set nothing. A node on a machine with a battery:
 
-- uses at most half the memory and half the cores;
+- uses at most half the memory and half the cores, so that the other half stays yours. On a laptop
+  with 16 GB the node plans its work within about 8 GB;
 - runs behind your own programs;
-- takes no new work on battery, or while your programs leave little memory free;
+- rests, taking no new work, while your programs leave little memory free;
+- takes work on battery only when no other node of the server can do it, and at 40% charge or more;
 - finishes a running task on battery down to 40% charge, then hands it back;
-- keeps the computer from falling asleep from idleness while it works on mains power. The screen
-  may still go dark, and closing the lid may still put it to sleep. A task interrupted that way
-  goes on when you open it, unless another node has taken it meanwhile.
+- keeps the computer from falling asleep from idleness while it works on mains power, or on battery
+  as the only node that can do the task. The screen may still go dark, and closing the lid may
+  still put it to sleep. A task interrupted that way goes on when you open it, unless another node
+  has taken it meanwhile.
 
 A machine without a battery leaves 2 GB or a tenth of its memory, whichever is more, to the system.
 
-The **Render nodes** page shows a node that waits as **Resting: on battery** or **Resting: short of
-memory**.
+The **Render nodes** page shows a resting node as **Resting: on battery** or **Resting: short of
+memory**. A task that waits for such a node says so on the **Jobs** tab. Plug the computer in, or
+close programs you do not need, and it takes work again.
 
 To choose for yourself, add to the install line:
 
 | Option | Effect |
 | --- | --- |
 | `--max-memory-gb N`, `--threads N` | The node's own limits, in place of the defaults |
-| `--on-battery` | It works on battery too, at any charge (`--no-on-battery` to undo) |
+| `--on-battery` | It takes any work on battery, at any charge (`--no-on-battery` to undo) |
+| `--no-battery-when-alone` | It rests on battery even when it is the only node that can do the work |
 
-A laptop with 8 GB cannot make a dense mesh with these defaults, and 16 GB cannot do the thorough
-(guided) matching. See
+A laptop with 8 GB cannot make a dense mesh with these defaults, and one with 16 GB cannot do the
+thorough (guided) matching. An 8 GB laptop can still place the cameras, which is what **Cameras
+only** does. See
 [ADR-0039](../adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) for what each size runs.
 
 ## Which node runs a task

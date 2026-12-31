@@ -94,6 +94,14 @@ struct CaptureView: View {
                     hintLine
                     statusLines
                 }
+                .alert(queue.mobileWait?.why == .lowData ? "Low Data Mode is on" : "Only mobile data here",
+                       isPresented: Binding(get: { queue.asksMobile != nil }, set: { _ in }),
+                       presenting: queue.asksMobile) { runID in
+                    Button("Send as I capture") { queue.answerMobile(runID: runID, send: true) }
+                    Button("Keep for Wi-Fi", role: .cancel) { queue.answerMobile(runID: runID, send: false) }
+                } message: { _ in
+                    Text(MobileWait.question)
+                }
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("capture")).maxY } action: { stripBottom = $0 }
                 Spacer()
                 if app.guided { guideCard } else { countsBar }
@@ -174,6 +182,10 @@ struct CaptureView: View {
             if line.pairAgain {
                 Button { app.pairAnother() } label: { PrimaryLabel(title: "Pair again", icon: "qrcode") }
             }
+        }
+        if let wait = queue.mobileWait {
+            MobileWaitCard(wait: wait) { queue.sendNowOverMobile() }
+                .dynamicTypeSize(...Self.largestControlType)
         }
         if let message = app.message { status(message) }
         if app.saving { status("Saving the last photograph…") }
@@ -469,8 +481,10 @@ struct CaptureView: View {
                         HStack(spacing: 4) { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Ink.warn); Text("\(held)") }
                             .accessibilityElement(children: .ignore).accessibilityLabel("\(held) held")
                         if app.queue.waiting > 0 {
-                            Text(Prefs.uploadLater ? "\(app.queue.waiting) stored" : "\(app.queue.waiting) waiting")
-                                .foregroundStyle(Prefs.uploadLater ? .white.opacity(0.8) : Ink.warn)
+                            let kept = Prefs.uploadLater || app.queue.currentWaits
+                            Text(app.queue.currentWaits ? "\(app.queue.waiting) for Wi-Fi"
+                                 : Prefs.uploadLater ? "\(app.queue.waiting) stored" : "\(app.queue.waiting) waiting")
+                                .foregroundStyle(kept ? .white.opacity(0.8) : Ink.warn)
                         }
                     }
                     if capture.freeBytes < CaptureController.warnBelowBytes {

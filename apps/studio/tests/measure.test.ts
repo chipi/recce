@@ -5,6 +5,7 @@ import {
   IDLE,
   clipNear,
   formatMetres,
+  lengthNote,
   formatUnits,
   isClick,
   lengthText,
@@ -16,7 +17,8 @@ import {
   type Pick,
   type Tool,
   ownScale,
-  sizeMeta
+  sizeMeta,
+  sigmaOfTyped
 } from '../src/lib/measure.ts';
 import { isMetric, scaleShort } from '../src/lib/stats.ts';
 import { stamps } from '../src/lib/readiness.ts';
@@ -30,11 +32,11 @@ test('millimetres under a metre, centimetre precision to ten, decimetres beyond'
 });
 
 test('an uncertainty is in the unit of the length, and never a false zero', () => {
-  assert.equal(formatMetres(3.42, 0.031), '3.42 m ± 0.03');
-  assert.equal(formatMetres(0.412, 0.0031), '412 mm ± 3');
+  assert.equal(formatMetres(3.42, 0.0155), '3.42 m ± 0.03');
+  assert.equal(formatMetres(0.412, 0.0015), '412 mm ± 3');
   assert.equal(formatMetres(3.42, 0.001), '3.42 m ± <0.01');
   assert.equal(formatMetres(0.412, 0.0001), '412 mm ± <1');
-  assert.equal(formatMetres(12.44, 0.26), '12.4 m ± 0.3');
+  assert.equal(formatMetres(12.44, 0.13), '12.4 m ± 0.3');
   assert.equal(formatMetres(3.42, null), '3.42 m');
 });
 
@@ -43,7 +45,7 @@ test('an unscaled length is in units, never in metres', () => {
   assert.equal(formatUnits(0.012345), '0.0123 units');
   assert.equal(formatUnits(234.56), '235 units');
   assert.deepEqual(lengthText({ length_units: 2, length_m: null, uncertainty_m: null }), { text: '2.00 units', known: false });
-  assert.deepEqual(lengthText({ length_units: 1, length_m: 2, uncertainty_m: 0.02 }), { text: '2.00 m ± 0.02', known: true });
+  assert.deepEqual(lengthText({ length_units: 1, length_m: 2, uncertainty_m: 0.01 }), { text: '2.00 m ± 0.02', known: true });
 });
 
 const ray = (from: number[], to: number[]) =>
@@ -148,13 +150,40 @@ test('a distance given is a size, checked only when the Studio says so', () => {
 test("the panel names whose the model's scale is, and says GPS's uncertainty in words", () => {
   const gps = { state: 'metric-from-priors', model_state: 'metric-from-priors', factor: 1, uncertainty: 0.006, gps: true };
   assert.equal(ownScale(gps), 'GPS');
-  assert.equal(sizeMeta(gps), 'good to about 0.6%');
+  assert.equal(sizeMeta(gps), 'not checked');
   assert.equal(ownScale({ ...gps, gps: false }), "Phone's");
-  assert.equal(sizeMeta({ ...gps, gps: false }), '± 0.6%');
+  assert.equal(sizeMeta({ ...gps, gps: false }), '± 1.2%');
   assert.equal(ownScale({ model_state: 'from-markers' }), "Markers'");
   assert.equal(ownScale({ model_state: 'metric' }), "Model's");
   // A distance the person trusts is the size in force: its uncertainty is not GPS's.
-  assert.equal(sizeMeta({ ...gps, state: 'from-reference', uncertainty: 0.02 }), '± 2.0%');
+  assert.equal(sizeMeta({ ...gps, state: 'from-reference', uncertainty: 0.02 }), '± 4.0%');
   assert.equal(sizeMeta({ ...gps, factor: null, uncertainty: null }), 'unknown');
   assert.equal(sizeMeta({ ...gps, uncertainty: null }), '');
+});
+
+test('the list says what its ± covers, or why there is none', () => {
+  assert.equal(lengthNote([]), '');
+  assert.equal(lengthNote([{ length_m: null, uncertainty_m: null }]), '');
+  assert.match(lengthNote([{ length_m: 1, uncertainty_m: 0.01 }]), /two clicks.*not in it/);
+  assert.match(lengthNote([{ length_m: 1, uncertainty_m: null }]), /^No ±/);
+});
+
+
+test('what is typed after ± means what a shown ± means: two standard deviations', () => {
+  assert.equal(sigmaOfTyped('0.005'), 0.0025);
+  assert.equal(sigmaOfTyped(' 0,01 '), 0.005);
+  assert.equal(sigmaOfTyped(''), undefined);
+  assert.equal(sigmaOfTyped('0'), undefined);
+  assert.equal(sigmaOfTyped('abc'), undefined);
+});
+
+
+test('a GPS model with a distance given and not trusted says where the ± comes from', () => {
+  const bare = [{ length_m: 1, uncertainty_m: null }];
+  const gps = { state: 'metric-from-priors', gps: true, trust: 'model' as const };
+  assert.match(lengthNote(bare, gps), /^No ±: the distance you gave checks the GPS size\./);
+  assert.match(lengthNote(bare, gps), /“Your distance” under “Which scale to use”/);
+  assert.match(lengthNote(bare, { ...gps, trust: null }), /Give a distance you measured/);
+  assert.match(lengthNote(bare, { ...gps, gps: false }), /Give a distance you measured/);
+  assert.match(lengthNote([{ length_m: 1, uncertainty_m: 0.01 }], gps), /two clicks/);
 });

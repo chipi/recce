@@ -297,7 +297,7 @@ def test_video_estimated_up_and_skipped_guided_matching_are_said(tmp_path):
                                    "matching": {"guided": False, "strategy": "exhaustive"},
                                    "versions": {"pycolmap": "4.2.1"}})  # fmt: skip
     said = " ".join(sheet["limits"])
-    assert "estimated from how the camera was held (confidence 90%), not measured" in said
+    assert "estimated from how the camera was held, not measured" in said
     assert "read line by line" in said and "second search for matches" in said
     assert sheet["provenance"]["versions"] == {"pycolmap": "4.2.1"}
 
@@ -487,3 +487,26 @@ def test_the_rough_surface_is_named_in_the_datasheet(tmp_path):
     del inputs["rough_ply"]
     sheet = json.loads(datasheet.run(inputs, {}, tmp_path)["datasheet"].read_text())
     assert "rough" not in sheet
+
+
+@pytest.mark.parametrize(
+    ("source", "extent_m", "said"),
+    [
+        ("bars", 1.0, None),
+        (
+            "bars",
+            6.0,
+            "about 40 times the 15 cm between the two markers, so 1 mm wrong there is 4 cm",
+        ),
+        (
+            "marker sides",
+            60.0,
+            "about 1200 times the 5 cm of a marker's side, so 1 mm wrong there is 1.2 m",
+        ),
+    ],
+)
+def test_a_scene_much_larger_than_the_marker_is_told_what_an_error_there_does(
+    source, extent_m, said
+):
+    words = datasheet._leverage({"from": source}, extent_m)
+    assert (words == "") if said is None else (said in words)

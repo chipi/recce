@@ -110,7 +110,7 @@ _PICTURES = {
     " (from the mean of its edges' midpoints to each edge). In the fixed outside views only where"
     " the drawn model surrounds the area (its 4-connected region does not reach the picture's"
     " edge). In camera views and compared pairs, every such pixel. No figure is made from the"
-    " colour; holes are counted as boundary loops (completeness).",
+    " colour; holes are counted as boundary loops (own coverage).",
 }
 
 _PLACEMENT = {
@@ -135,7 +135,11 @@ _PLACEMENT = {
     "guarded": _f(
         "photographs", "datasheet.registration.guarded: taken out by the agreement check"
     ),
-    "reprojection_px": _f("px", "datasheet.sfm.reprojection_px, as the pass stated it"),
+    "reprojection_px": _f(
+        "px",
+        "datasheet.sfm.reprojection_px, as the pass stated it: pixels of the picture size it"
+        " solved at (`sfm.image_long_side`); not the model's accuracy",
+    ),
     "sparse_points": _f("points", "datasheet.sfm.points"),
     "mean_track_length": _f("photographs per point", "datasheet.sfm.mean_track_length"),
     "sparse_points_per_photograph": _f("points", "not measured: no observations are kept"),
@@ -287,7 +291,7 @@ _SEEN = {
     "photographs": _PHOTOGRAPHS,
     "sampling": _SAMPLING,
     "compared_share": _f(
-        "share", "compared pixels / all pixels of the view: not completeness's covered_share"
+        "share", "compared pixels / all pixels of the view: not own coverage's covered_share"
     ),
     "psnr_raw_db": _f(
         "dB",
@@ -386,7 +390,7 @@ _NAMED = {
     " looking at disputed cameras. Their figures are made as the sample's are and are NOT added"
     " to the sample, so that asking changes no other figure.",
     "file": f"the pair at long side {views.NAMED_LONG_SIDE} px",
-    "covered_share": "as completeness, for this camera",
+    "covered_share": "as own coverage, for this camera",
     "sparse_points_in_picture": "the sparse points that project into this camera's picture"
     " (occlusion not asked): their number, median distance to the mesh as a share of scene_size,"
     " and share within 1%",
@@ -417,11 +421,11 @@ _SUMMARY = {
     "view_angle_median": "views_per_surface largest_angle_deg median, per mesh",
     "surface_view_angle_under_10": "views_per_surface share of the surface seen twice or more"
     " whose largest angle is under 10 degrees, per mesh",
-    "covered_median": "completeness covered median, per mesh",
-    "covered_p10": "completeness covered p10, per mesh",
+    "covered_median": "own coverage: covered median, per mesh",
+    "covered_p10": "own coverage: covered p10, per mesh",
     "area_share_in_large_pieces": "per mesh",
     "area_share_in_largest_piece": "per mesh",
-    "detached_area_share": "completeness detached area_share, per mesh",
+    "detached_area_share": "own coverage: detached area_share, per mesh",
     "triangles": "per mesh, after welding; noted where the meshes of one reconstruction differ:"
     " mesh/textured decimates to a fixed count, so they are not the same geometry",
     "boundary_length": "boundary_length_of_diagonal, per mesh",
@@ -434,7 +438,7 @@ _SUMMARY = {
 }
 
 _REFERENCE = {
-    "what": "part 5 against a reference: cameras, a surface, control points; each alone. `kind` is"
+    "what": "part 5 against a reference: cameras, a surface, check points; each alone. `kind` is"
     " the free text of --reference-kind, `files` the files' names.",
     "photograph_names": "a reference names photographs by file name: the run's images.json"
     " `source_name` (the name before the Studio renamed it), else the photograph's id; else the"
@@ -474,7 +478,7 @@ _REFERENCE = {
         "input": "PLY points or mesh, or a MeshLab .mlp listing them with their matrices; in its"
         " own units",
         "alignment": "--reference-transform (model to reference: {matrix 4x4} or {scale,"
-        " rotation, translation}), else the fit of the reference cameras, else of the control"
+        " rotation, translation}), else the fit of the reference cameras, else of the check"
         " points; `aligned_by` says which",
         "spacing": "points: the median distance to the nearest other point"
         f" ({reference_surface.SPACING_SAMPLES} asked, seed {reference_surface.SEED}); a mesh:"
@@ -503,7 +507,8 @@ _REFERENCE = {
         "fscore": _f("share", "2 P R / (P + R) of the two shares at a tolerance"),
     },
     "control_points": {
-        "input": "points `label,X,Y,Z` in survey units; observations `photo,label,x,y`",
+        "input": "points `label,X,Y,Z` in survey units; observations `photo,label,x,y`. They are"
+        " check points: the pass does not use them. Stored as `control_points`.",
         "pixels": "the photograph at its full size, upright, origin at the top left corner of the"
         " top left pixel (COLMAP's and Pix4D's convention; no half-pixel shift). They are scaled"
         " to the working size of the lens the pass solved, and undistorted with that lens.",
@@ -523,8 +528,9 @@ _REFERENCE = {
         ),
         "leave_one_out": _f(
             "survey units",
-            "fit without one point, that point's error, for every point: the accuracy figure when"
-            " the same points fit and test; four usable points or more",
+            "fit without one point, that point's error, for every point: the headline figure, as"
+            " `residual` is left over after a fit to the points it judges; four usable points"
+            " or more",
         ),
         "to_mesh": _f(
             "survey units",
@@ -535,8 +541,9 @@ _REFERENCE = {
     " reference_cameras_over_1pct and _5pct: from the alignment on positions."
     " reference_rotation_median: from the alignment on orientations. reference_surface_"
     "accuracy_median, _completeness_median and _fscore (at the middle tolerance), per mesh."
-    " reference_control_rms, _median (a surveyed point that is itself wrong sets the rms and not"
-    " the median) and _loo_rms. Each carries a note of the reference; compare flags"
+    " reference_control_loo_rms (each check point left out of the fit that judges it: the"
+    " headline), _rms and _median (a surveyed point that is itself wrong sets the rms and not"
+    " the median). Each carries a note of the reference; compare flags"
     " two groups measured against different ones.",
     "limits": "A reference has its own error and its own coverage: an in-air photogrammetric"
     " model or a publisher's mesh is a reference, not truth. An alignment fitted on the cameras"
@@ -546,8 +553,8 @@ _REFERENCE = {
 
 _LIMITS = [
     "Every figure is descriptive: no threshold and no verdict.",
-    "Without a reference these figures show consistency, not truth: a complete model with wrong"
-    " cameras can score best on completeness and agreement.",
+    "Without a reference these figures show consistency, not truth: a model with few holes and"
+    " wrong cameras can score best on own coverage and agreement.",
     "Seen views are not held-out views: these photographs made the model.",
     "PSNR and SSIM count covered pixels only, so a mesh that covers less or only easy surfaces"
     " can score higher. They must not rank meshes; read them beside covered_share.",

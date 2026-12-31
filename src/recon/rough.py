@@ -20,6 +20,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .supervised import interpreter
+
 log = logging.getLogger("recon.rough")
 
 # Under these there is no surface to speak of.
@@ -300,7 +302,7 @@ def read(path: Path) -> Surface:
 def make(model: Path, out: Path) -> dict | None:
     """The rough surface of the written sparse model at `model`, made by a program of its own, and
     what it says of it; None where none was made. It raises nothing: no pass fails for it."""
-    command = [sys.executable, "-m", "recon.rough", str(model), str(out)]
+    command = [*interpreter(), "-m", "recon.rough", str(model), str(out)]
     try:
         done = subprocess.run(command, capture_output=True, text=True, timeout=TIME_LIMIT_S)  # noqa: S603
         said = json.loads(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 else None

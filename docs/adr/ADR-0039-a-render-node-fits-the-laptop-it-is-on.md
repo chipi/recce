@@ -1,6 +1,6 @@
 # ADR-0039: A render node fits the laptop it is on
 
-**Status:** Accepted
+**Status:** Accepted; the rest on battery and the sleep block are partly superseded by [ADR-0045](ADR-0045-the-only-computer-works-on-battery.md)
 **Date:** 2026-12-30
 **TA anchor:** [RC-TA §contracts/server-api](RC-TA.md#contractsserver-api)
 
@@ -44,8 +44,7 @@ held on battery.
 **It is said.** A resting node goes on asking and sends `"resting"` with the reason. The server
 gives it no task, counts it live and names it in a waiting job's `reason`. Commands reach it.
 
-**A closed lid** may still put the machine to sleep. The task and the node's clock stop, the
-server's do not, so the lease lapses after 60 s. The server waits up to 5 minutes for the holder
+**A closed lid** may still put the machine to sleep. The task and the node's clock stop, the server's do not, so the lease lapses after 60 s. The server waits up to 5 minutes for the holder
 (ADR-0029) and then gives the task to whoever asks. A node that wakes and beats first goes on as
 the same attempt; one that wakes later is answered `409` and stops.
 

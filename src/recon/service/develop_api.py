@@ -130,6 +130,20 @@ class PresetStore:
         atomic_write(self.folder / f"{doc['id']}.json", json.dumps(doc, indent=2).encode())
         return {**doc, "system": False}
 
+    def restore(self, doc: object) -> bool:
+        """A preset of a backup, with its id; False when there is one, or it is not a preset."""
+        try:
+            pid, name = str(doc["id"]), str(doc["name"])[:200]
+            recipe = recipe_from(doc["recipe"])
+        except (HTTPException, KeyError, TypeError, ValueError, AttributeError):
+            return False
+        path = self.folder / f"{pid}.json"
+        if not _ID.fullmatch(pid) or pid in develop.PRESETS or path.exists():
+            return False
+        said = {"id": pid, "name": name, "kind": "look", "recipe": recipe.to_dict()}
+        atomic_write(path, json.dumps(said, indent=2).encode())
+        return True
+
     def delete(self, pid: str) -> None:
         if pid in develop.PRESETS:
             raise HTTPException(403, "a system preset cannot be deleted")

@@ -12,6 +12,7 @@ import time
 
 import uvicorn
 
+from recon.service.stopping import REQUESTS_S
 from recon.service.tls import TlsIdentity
 
 
@@ -49,7 +50,7 @@ class HttpsListener:
             ssl_certfile=str(identity.cert_path),
             ssl_keyfile=str(identity.key_path),
             ssl_context_factory=(lambda _config, _default: context) if context else None,
-            timeout_graceful_shutdown=3,
+            timeout_graceful_shutdown=REQUESTS_S,
         )
         self.server = uvicorn.Server(config)
         self.thread = threading.Thread(

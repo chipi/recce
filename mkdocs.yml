@@ -58,15 +58,18 @@ nav:
   - Home: index.md
   - User guide:
       - guide/index.md
+      - Your first model: guide/first-model.md
       - Install and first start: guide/install.md
       - Your first project: guide/first-project.md
       - Read the quality report: guide/quality-report.md
+      - Passes, list and compare: guide/compare-passes.md
       - Workflows: guide/workflows.md
       - Render nodes and the server: guide/render-nodes.md
       - The iPhone app: guide/phone.md
       - The desktop app: guide/desktop-app.md
       - Share and export: guide/share-and-export.md
       - Storage, protection and archives: guide/storage.md
+      - Back up a catalog: guide/backup.md
       - Capture tips: guide/capture-tips.md
       - Connect your own agent: guide/agents.md
       - Troubleshooting: guide/troubleshooting.md
@@ -86,6 +89,7 @@ nav:
       - RC-PA Product reference: prd/RC-PA.md
       - PRD-0001 Large sets: prd/PRD-0001-large-sets.md
       - PRD-0002 The phone in the field: prd/PRD-0002-the-phone-in-the-field.md
+      - PRD-0003 From photographs to a finished result: prd/PRD-0003-from-photographs-to-a-finished-result.md
   - UX:
       - uxs/index.md
       - RC-IA Information architecture: uxs/RC-IA.md
@@ -132,6 +136,13 @@ nav:
       - ADR-0037 A pass brings a rough surface with its evidence: adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md
       - ADR-0038 A side never photographed is told from the cameras: adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md
       - ADR-0039 A render node fits the laptop it is on: adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md
+      - ADR-0040 A catalog is backed up as one streamed zip: adr/ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md
+      - ADR-0041 The principal point is found where the photographs tell it: adr/ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md
+      - ADR-0042 A pass records everything that was chosen: adr/ADR-0042-a-pass-records-everything-that-was-chosen.md
+      - ADR-0043 The Studio runs its own server and node: adr/ADR-0043-the-studio-runs-its-own-server-and-node.md
+      - ADR-0044 Two programs are fetched from their makers: adr/ADR-0044-two-programs-are-fetched-from-their-makers.md
+      - ADR-0045 The only computer works on battery: adr/ADR-0045-the-only-computer-works-on-battery.md
+      - ADR-0046 Native programs, the point distance and the program's name: adr/ADR-0046-native-programs-are-run-as-they-are-and-named.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
@@ -204,5 +215,9 @@ nav:
       - Research, UX inspiration: wip/research-ux-inspiration-2026-11-24.md
       - Research, drone and phone datasets: wip/research-drone-phone-datasets-2026-11-26.md
       - "Plan: version 2": wip/v2-plan-2026-12-26.md
+      - "Plan: the easy start of 0.2": wip/easy-start-plan-2026-12-30.md
       - "Review: pipeline and nodes (2026-12-28)": wip/review-pipeline-and-nodes-2026-12-28.md
       - "Plan: version 3, rough": wip/v3-plan-2026-12-26.md
+      - "Release notes, 0.2 (draft)": wip/release-notes-0.2.md
+      - "The user guide for 0.2: review and plan": wip/guide-plan-0.2.md
+      - "README for 0.2 (proposal)": wip/readme-0.2.md

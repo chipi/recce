@@ -14,10 +14,17 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ..limits import (
+    ON_BATTERY,
+    SHORT_OF_MEMORY,
+    WAITING_FOR_MEMORY,
+    WAITING_FOR_POWER,
+    WORKING_ON_BATTERY,
+)
 from ..stages import RESTARTED, STAGES, Stage, memory
 from . import faults, logs
 from .accounting import Accounting
@@ -398,7 +405,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         its token, and when it was last used."""
         added = {
             "agents": ("last_seen REAL", "token_sha256 TEXT", "machine TEXT", "versions TEXT",
-                       "holds TEXT", "resting TEXT"),
+                       "holds TEXT", "resting TEXT", "last_resort INTEGER DEFAULT 0"),
             "tokens": (
                 "paused INTEGER DEFAULT 0",
                 "role TEXT",
@@ -409,7 +416,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             "tasks": ("holders TEXT", "produced_by TEXT", "sizes TEXT", "member_id TEXT",
                       "need_gb REAL", "targets TEXT", "photos INTEGER", "long_side INTEGER",
                       "extra INTEGER DEFAULT 0", "held_since REAL", "held_for TEXT",
-                      "note TEXT", "stranded_since REAL"),
+                      "note TEXT", "stranded_since REAL", "on_battery INTEGER DEFAULT 0"),
             "attempts": ("machine TEXT", "because TEXT", "detail TEXT"),
             "usage": ("machine TEXT", "photos INTEGER", "long_side INTEGER"),
             "jobs": ("inventory TEXT", "member_id TEXT", "warnings TEXT"),
@@ -683,7 +690,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if known:
                 self._db.execute(
                     "UPDATE agents SET backends=?, memory_gb=?, stages=?, registered_at=?,"
-                    " last_seen=?, machine=?, versions=?, resting=NULL WHERE agent_id=?",
+                    " last_seen=?, machine=?, versions=?, resting=NULL, last_resort=0"
+                    " WHERE agent_id=?",
                     (*said, agent_id),
                 )
             else:
@@ -740,7 +748,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 ).fetchone()
             )
             fleet, down = self._fleet(), self._down(now)
-            for row in self._node_rows():
+            rows = self._node_rows()
+            for row in rows:
                 sha = row["token_sha256"]
                 ids = [r["agent_id"] for r in self._db.execute(
                     "SELECT agent_id FROM agents WHERE token_sha256=?", (sha,))]  # fmt: skip
@@ -791,12 +800,41 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                         out[-1]["marked_down"] = marked
                     out[-1] |= self._housekeeping_of(row, out[-1]["machine"])
                 if state == "idle" and row["resting"]:
-                    out[-1]["resting"] = row["resting"]
+                    if row["last_resort"] and not set(out[-1]["stages"]) <= self._offered_by(
+                        o for o in rows if o["token_sha256"] != sha and not o["resting"]
+                    ):
+                        out[-1]["on_battery"] = True
+                    else:
+                        out[-1]["resting"] = row["resting"]
                 if shared and not out[-1]["machine"].get("drops_members_files"):
                     out[-1]["warning"] = (
                         "this node keeps members' files, so it takes no member's work: update it"
                     )
         return out
+
+    def _offered_by(self, agents: Iterable[sqlite3.Row]) -> set[str]:
+        """The stages these nodes offer, of those live and not paused."""
+        return {
+            s for a in agents if self._live(a) and not a["paused"] for s in json.loads(a["stages"])
+        }
+
+    def _rests(self, agent: sqlite3.Row) -> bool:
+        """Whether the node takes nothing: one on battery still takes what no other can."""
+        return bool(agent["resting"]) and not agent["last_resort"]
+
+    def _alone(self, task: sqlite3.Row, agent: sqlite3.Row) -> bool:
+        """Whether no other node that is not resting could run the task (ADR-0045)."""
+        return not any(
+            other["token_sha256"] != agent["token_sha256"]
+            and not other["resting"]
+            and self._could_take(task, other)
+            and not self._passed_over(task, self._info(other))
+            for other in self._node_rows()
+        )
+
+    def _declines(self, task: sqlite3.Row, agent: sqlite3.Row) -> bool:
+        """Whether the node, resting, would not be given the task were it to ask."""
+        return bool(agent["resting"]) and not (agent["last_resort"] and self._alone(task, agent))
 
     def _housekeeping_of(self, row: sqlite3.Row, machine: dict) -> dict[str, Any]:
         said: dict[str, Any] = {"takes_commands": bool(machine.get("housekeeping"))}
@@ -815,19 +853,24 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
     ) -> list[dict[str, Any]]:
         """Tasks waiting, oldest first, with the nodes that could take each now; a member's own
         with `member_id`. `viewer`'s tasks say their place among other members'."""
-        nodes = [n for n in self.nodes() if n["state"] in ("idle", "busy") and not n.get("resting")]
+        nodes = [n for n in self.nodes() if n["state"] in ("idle", "busy")]
         with self._lock:
             held = self._holds(viewer)
             rows = [r for r in self._queued() if member_id in (None, r["member_id"])]
             latest = {a["token_sha256"][:12]: a for a in self._node_rows()}
-            infos = [(n["name"], self._info(latest[n["id"]])) for n in nodes if n["id"] in latest]
+            infos = [(latest[n["id"]], n["name"]) for n in nodes if n["id"] in latest]
+            infos = [(row, name, self._info(row)) for row, name in infos]
             agents = self._paired_agents()
             tried = self._tried()
             reasons: dict[tuple, str | None] = {}
             out = []
             placed = False
             for row in rows:
-                able = [name for name, info in infos if self._takes(row, info, tried)]
+                able = [
+                    name
+                    for agent, name, info in infos
+                    if self._takes(row, info, tried) and not self._declines(row, agent)
+                ]
                 entry = {"job_id": row["job_id"], "stage": row["stage"],
                          "waiting_s": round(self._clock() - row["created_at"], 1),
                          "need_gb": row["need_gb"], "can_run": able}  # fmt: skip
@@ -956,7 +999,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         tried = self._tried()
         best: tuple[int, str] | None = None
         for agent in self._node_rows():
-            if agent["paused"] or agent["resting"] or not self._live(agent):
+            if agent["paused"] or self._declines(task, agent) or not self._live(agent):
                 continue
             node = self._info(agent)
             if not self._takes(task, node, tried):
@@ -1021,7 +1064,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             return None
         targets = None if task["targets"] is None else json.loads(task["targets"])
         able = self._matching_nodes(task["need_gb"], targets, task["member_id"])
-        if not able or any(not a["paused"] and not a["resting"] and self._live(a) for a in able):
+        if not able or any(not a["paused"] and not self._rests(a) and self._live(a) for a in able):
             return None
         names = ", ".join(dict.fromkeys(a["name"] for a in able))
         return (
@@ -1038,11 +1081,11 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
 
         live = [a for a in offering if self._live(a) and not a["paused"]]
         why = self._why_none_of(task, offering, live)
-        awake = [a for a in live if not a["resting"]]
+        awake = [a for a in live if not self._rests(a)]
         if why or len(awake) == len(live) or not self._why_none_of(task, offering, awake):
             return why
         said = dict.fromkeys(
-            f"{a['name']} is resting ({a['resting']})" for a in live if a["resting"]
+            f"{a['name']} is resting ({a['resting']})" for a in live if self._rests(a)
         )
         return f"waiting: {', '.join(said)}"
 
@@ -1640,12 +1683,15 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         turn: dict[str, str],
         before: dict[str, str],
         assigned: dict[str, str],
+        conditions: dict[str, str],
     ) -> None:
         """Say under each stage why it waits, how it has gone so far and why its node has it."""
         for stage in stages:
             # A stage back in the queue has no assignment to explain.
             if stage["state"] in ("running", "done", "failed") and stage["stage"] in assigned:
                 stage["assigned_because"] = assigned[stage["stage"]]
+            if condition := conditions.get(stage["stage"]):
+                stage["condition"] = condition
             if reason := blocked.get(stage["stage"]):
                 stage |= {"state": "waiting for a node", "reason": reason}
             if said := turn.get(stage["stage"]):
@@ -1719,6 +1765,18 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             }
             turn = self._turns(tasks, blocked, viewer)
             assigned = self._assigned(job_id)
+            conditions = {
+                t["stage"]: said
+                for t in queued
+                if t["stage"] in blocked
+                and t["stage"] not in never
+                and (said := self._condition(t, agents))
+            }
+        conditions |= {
+            t["stage"]: WORKING_ON_BATTERY
+            for t in tasks
+            if t["state"] == "leased" and t["on_battery"]
+        }
         spec = json.loads(row["spec"])
         total_tasks = len(recipe_stages(spec)) if row["recipe"] == "e2e-1" else total
         out: dict[str, Any] = {
@@ -1733,7 +1791,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 "cancelled" if row["state"] == "cancelled" else "waiting",
             ),
         }
-        self._explain(out["stages"], blocked, turn, before, assigned)
+        self._explain(out["stages"], blocked, turn, before, assigned, conditions)
         self._note_matching(out["stages"], tasks)
         errors = {t["stage"]: t["error"] for t in tasks if t["state"] == "failed"}
         warnings = self._stage_warnings(tasks)
@@ -2176,7 +2234,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             member = row["member_id"]
             if member in heads or not (members or member == OWNER):
                 continue
-            if self._takes(row, node, tried) and not held(row):
+            if self._takes(row, node, tried) and not held(row) and not self._declines(row, agent):
                 if scoring:
                     placing = placing or Placing(self, agent, tried, now)
                     if placing.leaves(row, queued, held):
@@ -2184,12 +2242,22 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 heads[member] = row
         return heads, placing
 
-    def note_resting(self, agent_id: str, token_sha256: str | None, why: str | None) -> None:
-        """What a node's ask for work says of why it takes none; None: it takes work."""
+    def note_resting(
+        self,
+        agent_id: str,
+        token_sha256: str | None,
+        why: str | None,
+        battery_if_alone: bool = False,
+    ) -> None:
+        """What a node's ask for work says of why it takes none; None: it takes work.
+        `battery_if_alone`: it rests only for its battery and takes what no other node can."""
         with self._lock, self._db:
             if self._agent_of(agent_id, token_sha256) is None:
                 raise KeyError(agent_id)
-            self._db.execute("UPDATE agents SET resting=? WHERE agent_id=?", (why, agent_id))
+            self._db.execute(
+                "UPDATE agents SET resting=?, last_resort=? WHERE agent_id=?",
+                (why, int(battery_if_alone and why == ON_BATTERY), agent_id),
+            )
 
     def lease(
         self, agent_id: str, token_sha256: str | None = None, members: bool = True
@@ -2209,7 +2277,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 ).fetchone()
                 if paused is not None and paused["paused"]:
                     return None
-            if agent["resting"]:
+            if self._rests(agent):
                 return None
             heads, placing = self._heads(agent, now, members)
             if not heads:
@@ -2236,9 +2304,16 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 because = "again, with a tighter plan: it ran out of memory here"
             self._db.execute(
                 "UPDATE tasks SET state='leased', agent_id=?, lease_expires=?,"
-                " attempts=attempts+1, holders=?, cache_key=?, held_since=NULL, held_for=NULL"
-                " WHERE task_id=?",
-                (agent_id, now + self.lease_s, json.dumps(holders), key, row["task_id"]),
+                " attempts=attempts+1, holders=?, cache_key=?, held_since=NULL, held_for=NULL,"
+                " on_battery=? WHERE task_id=?",
+                (
+                    agent_id,
+                    now + self.lease_s,
+                    json.dumps(holders),
+                    key,
+                    int(bool(agent["resting"])),
+                    row["task_id"],
+                ),
             )
             self._db.execute(
                 "INSERT INTO attempts (task_id, attempt, node, started_at, machine, because)"
@@ -2277,6 +2352,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 # So that a node with no room for them refuses before it fetches.
                 "input_sizes": self._sizes(inputs),
                 "sized_outputs": True,  # this server reads `{name: {sha256, bytes}}`
+                # The node asked as one resting for its battery: it is to keep the task.
+                **({"on_battery": True} if agent["resting"] else {}),
                 # False: the node deletes what it fetched for it once the task ends.
                 "keep": row["member_id"] == OWNER,
             }
@@ -2293,6 +2370,15 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         made = {
             "server": self.identity,
             "stages": [*stages, {"stage": sheet["stage"], "node": node}],
+            # Beside the list, which older readers compare whole (ADR-0042).
+            "versions": {
+                r["stage"]: {
+                    k: v
+                    for k, v in json.loads(r["produced_by"]).items()
+                    if k in ("stage_version", "recce", "build") and v
+                }
+                for r in rows
+            },
         }
         # Inside `made_by`: a node of any version copies it, and refuses a parameter it lacks.
         if self._spec(sheet["job_id"]).get("from_scratch"):
@@ -2522,6 +2608,36 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             # A node at work asks for nothing new; its heartbeat is what says it is alive.
             self._db.execute("UPDATE agents SET last_seen=? WHERE agent_id=?", (now, agent_id))
         return self.lease_s
+
+    def note_power(self, task_id: str, agent_id: str, on_battery: bool) -> bool:
+        """What a heartbeat says of the node's power; whether, on battery, it is the only node
+        that can do the task, and so is to stay awake."""
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE tasks SET on_battery=? WHERE task_id=? AND agent_id=? AND state='leased'",
+                (int(on_battery), task_id, agent_id),
+            )
+            if not on_battery:
+                return False
+            task = self._db.execute(
+                "SELECT * FROM tasks WHERE task_id=? AND agent_id=?", (task_id, agent_id)
+            ).fetchone()
+            agent = self._db.execute(
+                "SELECT * FROM agents WHERE agent_id=?", (agent_id,)
+            ).fetchone()
+            return task is not None and self._alone(task, agent)
+
+    def _condition(self, task: sqlite3.Row, agents: list[sqlite3.Row]) -> str | None:
+        """What a person can do about a blocked task whose nodes rest: the words, or None."""
+        able = [a for a in agents if self._could_take(task, a)]
+        if not able or not all(self._rests(a) for a in able):
+            return None
+        if any(a["resting"] == ON_BATTERY for a in able):
+            return WAITING_FOR_POWER
+        # "This computer" only where there is one it can be.
+        if len({a["name"] for a in able}) == 1 and able[0]["resting"] == SHORT_OF_MEMORY:
+            return WAITING_FOR_MEMORY
+        return None
 
     def _silent_since_lapse(self, task_id: str, agent_id: str) -> int | None:
         """How long the agent has not been heard from, when its lapse is the latest thing that
@@ -3047,7 +3163,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         merged = json.loads(job["outputs"])
         base = merged["_datasheet"]
         inputs = dict(base["inputs"])
-        for name in ("mesh_dense_glb", "mesh_dense_stats", "splat_ply", "sfm_stats", "rough_ply"):
+        made = ("mesh_dense_glb", "mesh_dense_stats", "splat_ply", "splat_stats")
+        for name in (*made, "sfm_stats", "rough_ply"):
             if name in merged:
                 inputs[name] = merged[name]
         spec = json.loads(job["spec"])

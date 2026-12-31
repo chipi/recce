@@ -17,7 +17,7 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 | `docs/reference/` | Standing reference: primer, tools, datasets, product analysis, the Step 0 close-out, the RC audit |
 | `docs/wip/` | Dated research, reviews and drafts; may be superseded |
 | `docs/LICENSING.md` | The licensing boundary rules |
-| `src/recon/` | The engine package (`recon`): preview, Studio service, Recce server, render agent, stages, share gateway, the ruler, the coach, the MCP server; `recon studio|server|agent|share|verify|ruler|coach|mcp` |
+| `src/recon/` | The engine package (`recon`): preview, Studio service, Recce server, render agent, the Studio's own server and node (`local`), stages, share gateway, the ruler, the coach, the MCP server; `recon studio|server|agent|share|verify|ruler|coach|mcp` |
 | `tests/` | Tests for `src/recon` |
 | `prototypes/RC-P<n>-<slug>/` | Step 0 prototypes, one folder each |
 | `mockups/RC-M<n>-<slug>/` | Step 0 UX mock-ups, one folder each ([plan](docs/wip/visual-ideas.md)) |
@@ -68,7 +68,8 @@ contributor.
 `make check` still runs everything on one machine. It is for the rare case that needs it: CI is
 down, a fault that shows only on macOS, or a change to the check itself. Tests that need a dataset,
 a GPU or OpenMVS are skipped in CI: run those by name, on a machine that has what they need, when
-the change touches them (`tests/preview/test_sfm_accuracy.py` for camera solving,
+the change touches them (`tests/preview/test_sfm_accuracy.py` for camera solving: agreement with reference cameras after a
+fit, a guard against getting worse and no measure of accuracy;
 `tests/test_openmvs_real.py` for the dense mesh).
 
 ## Licensing boundary

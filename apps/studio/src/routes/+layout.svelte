@@ -27,6 +27,9 @@
   import FirstRun from '#lib/FirstRun.svelte';
   import Setup from '#lib/setup/Setup.svelte';
   import { checkSetup, runSetupAgain, setup } from '#lib/setup.svelte.ts';
+  import { computer, dropAsk, followComputer, waiting } from '#lib/programs.svelte.ts';
+  import ProgramsDialog from '#lib/ProgramsDialog.svelte';
+  import ThisComputer from '#lib/ThisComputer.svelte';
   import CatalogMenu from '#lib/CatalogMenu.svelte';
   import { catalogs, followCatalogs, loadCatalogs } from '#lib/catalogs.svelte.ts';
   import MovingNotice from '#lib/MovingNotice.svelte';
@@ -105,10 +108,20 @@
   $effect(() => {
     if (auth.token && !bare) untrack(() => void checkSetup());
   });
+  // A pass that waits for a download is dropped with the page it was asked on.
   $effect(() => {
     void path;
-    untrack(() => (setup.open = false));
+    untrack(() => {
+      setup.open = false;
+      dropAsk();
+    });
   });
+  $effect(() => {
+    void auth.token;
+    if (bare) return;
+    return untrack(followComputer);
+  });
+  let quiet = $state(false);
   const flow = $derived(setup.open && !!setup.view && !auth.refused);
 
   $effect(() => {
@@ -266,6 +279,12 @@
     </div>
   </header>
   <main>{#if closed && move}<MovingNotice {move} />{:else}{@render children()}{/if}</main>
+  {#if computer.view?.state === 'failed' && !quiet && path !== '/settings' && path !== '/nodes'}
+    <div class="failed">
+      <Banner tone="warn" ondismiss={() => (quiet = true)}><ThisComputer /></Banner>
+    </div>
+  {/if}
+  {#if waiting.ask}{#key waiting.ask}<ProgramsDialog needed={waiting.ask.needed} />{/key}{/if}
   {#if setup.checked}<FirstRun />{/if}
   {/if}
   {#if catalogs.refused}
@@ -301,6 +320,7 @@
   .shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
   .shell.flow { grid-template-rows: minmax(0, 1fr); }
   main { min-height: 0; overflow: auto; }
+  .failed { position: fixed; left: 50%; bottom: var(--sp-4); transform: translateX(-50%); z-index: 4; width: max-content; max-width: min(560px, calc(100% - 32px)); box-shadow: var(--shadow-pop); }
   .top {
     display: flex; align-items: center; gap: var(--sp-2) var(--sp-3); padding: 0 var(--sp-4); min-width: 0; min-height: 48px;
     background: var(--bg-panel); border-bottom: 1px solid var(--border); position: relative; z-index: 5;

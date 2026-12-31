@@ -17,13 +17,16 @@ from test_fullpass import FakeServer, start, wait_for
 
 from recon.project import Project, inventory, library
 from recon.project import store as store_mod
+from recon.project.store import DEFAULT_WORKFLOW
 from recon.service import auth as auth_mod
 
 API = "/api/v1"
 
 
 def new_run(client, pid) -> str:
-    return client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER}).json()["run_id"]
+    made = client.post(f"{API}/projects/{pid}/runs", json={"manifest": HEADER})
+    assert made.status_code == 200, made.text
+    return made.json()["run_id"]
 
 
 def end(client, pid, run):
@@ -123,6 +126,7 @@ def fill_rows(app, pid, total=500):
     """Catalog rows with no files: two runs, every fifth rejected, every seventh held, every
     eleventh damaged."""
     project = app.state.store.get(pid)
+    project.choose_workflow(DEFAULT_WORKFLOW)  # as any project with photographs has one
     a = project.create_run("capture_set", "phone", {})
     b = project.create_run("capture_set", "import", {"captured": {"from": "2026-12-03T10:00:00"}})
     photos, items = [], []
