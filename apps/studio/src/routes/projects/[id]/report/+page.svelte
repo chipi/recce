@@ -2,7 +2,8 @@
   // The quality report (RC-05 section 7, RC-M3 without AI): what the reconstruction is, what it is
   // fit for, what it does not know, and what to shoot next. The datasheet's readable side; the
   // datasheet itself stays one click away.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { goto } from '$app/navigation';
   import { api, ApiError, type Datasheet, type GapsDoc } from '#lib/api.ts';
   import { projectInfo } from '#lib/projectContext.svelte.ts';
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
@@ -18,6 +19,10 @@
   import PlacementLine from '#lib/PlacementLine.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import CheckPoints from '#lib/CheckPoints.svelte';
+  import SizeCard from '#lib/SizeCard.svelte';
+  import SizeLengths from '#lib/SizeLengths.svelte';
+  import SizePicture from '#lib/SizePicture.svelte';
+  import type { Drawing } from '#lib/size.ts';
   import ScaleBars from '#lib/ScaleBars.svelte';
   import SheetPhotos from '#lib/SheetPhotos.svelte';
   import type { CheckPoints as Checked } from '#lib/checkPoints.ts';
@@ -79,6 +84,11 @@
   }
   onMount(() => {
     const ctrl = new AbortController();
+    try {
+      numbers = localStorage.getItem(NUMBERS) === 'open' || location.hash === '#check-points' || location.hash === '#scale-bars';
+    } catch {
+      numbers = false;
+    }
     void load(ctrl.signal);
     watch();
     return () => {
@@ -99,10 +109,37 @@
   const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
   let checked = $state.raw<Checked | null>(null);
+  // "Can I trust a length on this model?" (ADR-0052): the picture, and under it the numbers.
+  let drawing = $state.raw<Drawing>(null);
+  let shownLength = $state(0);
+  let version = $state(0);
+  let numbers = $state(false);
+  let picture = $state<HTMLElement>();
+  const NUMBERS = 'recce.studio.numbers';
+  function keep(open: boolean) {
+    numbers = open;
+    try {
+      localStorage.setItem(NUMBERS, open ? 'open' : '');
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
+  }
+  async function toNumbers(at: 'points' | 'bars') {
+    keep(true);
+    await tick();
+    const section = document.getElementById(at === 'points' ? 'check-points' : 'scale-bars');
+    section?.scrollIntoView();
+    section?.querySelector<HTMLElement>('select, input, button')?.focus({ preventScroll: true });
+  }
+  function changedByCard(found: Checked) {
+    checked = found;
+    version += 1;
+    void load();
+    watch();
+  }
   // The pass found the printed sheet: it sized the model, or did not agree with itself.
   const hasSheet = $derived(sheet?.kind === 'full' && !!((sheet.scale as { markers?: unknown } | undefined)?.markers || (sheet.sfm as { marker_check?: unknown } | undefined)?.marker_check));
-  // The check's own line is said in full above the list.
-  const limits = $derived(((sheet?.limits as string[] | undefined) ?? []).filter((l) => l !== checked?.limit));
+  const limits = $derived((sheet?.limits as string[] | undefined) ?? []);
   const made = $derived(productsLine(sheet?.product_states, reg));
   // A full pass says what to photograph itself: the preview's gaps stand only without one.
   const full = $derived(sheet?.kind === 'full');
@@ -135,6 +172,24 @@
       {#snippet actions()}<a class="btn primary" href={withPass(`/projects/${info.id}`, info.pass)}>Open the live view</a>{/snippet}
     </EmptyState>
   {:else if sheet}
+    <section class="size" aria-label="Can I trust a length on this model?">
+      <h2>Can I trust a length on this model?</h2>
+      <div class="sizebox" bind:this={picture}>
+        <SizePicture project={info.id} {sheet} pass={info.pass} draw={drawing} up={checked?.placement?.up ?? null} />
+        <SizeCard project={info.id} pass={info.pass} {checked} sized={sized} bind:index={shownLength} bind:draw={drawing} onchange={changedByCard} onnumbers={toNumbers} ontype={() => goto(`/projects/${info.id}?measure=1`)} />
+      </div>
+      <details class="numbers" open={numbers} ontoggle={(e) => keep(e.currentTarget.open)}>
+        <summary>The numbers</summary>
+        <div class="tables">
+          <SizeLengths lengths={checked?.lengths ?? null} unit={checked?.given?.unit ?? 'unknown'} index={shownLength} onpick={(i) => ((shownLength = i), picture?.scrollIntoView({ block: 'nearest' }))} />
+          {#key version}
+            <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) { shownLength = 0; void load(); watch(); } }} />
+          {/key}
+          <ScaleBars project={info.id} pass={info.pass} scale={sized} onchange={() => { void load(); watch(); }} />
+        </div>
+      </details>
+    </section>
+
     <div class="cols">
       <article class="doc">
         <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
@@ -148,8 +203,6 @@
         <!-- The point of the report: said before any number. -->
         <section class="unknown" aria-label="What it does not know">
           <h3>What it does not know</h3>
-          <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) { void load(); watch(); } }} />
-          <ScaleBars project={info.id} pass={info.pass} scale={sized} onchange={() => { void load(); watch(); }} />
           {#if limits.length}
             <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
           {:else if !checked?.given}
@@ -289,6 +342,12 @@
 {/snippet}
 
 <style>
+  .size { display: grid; gap: var(--sp-3); min-width: 0; margin-bottom: var(--sp-6); }
+  .size h2 { font-size: var(--fs-2xl); font-weight: 600; }
+  .sizebox { border: 1px solid var(--border); border-radius: var(--r-3); overflow: hidden; min-width: 0; }
+  .numbers { border: 1px solid var(--border); border-radius: var(--r-3); }
+  .numbers > summary { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-lg); font-weight: 600; }
+  .tables { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: 0 var(--sp-4) var(--sp-4); }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-8); align-items: start; }
   .doc { font-family: var(--serif); font-size: var(--fs-lg); line-height: 1.6; display: grid; gap: var(--sp-3); min-width: 0; }
   .doc .kv { font-family: var(--ui); font-size: var(--fs-md); }

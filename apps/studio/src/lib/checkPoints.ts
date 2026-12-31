@@ -3,6 +3,8 @@
 // at points a fit did not use; the error left over at the points a fit used is not shown. Where the
 // points place the model, the service words the first line itself, as the datasheet carries it.
 
+import type { Lengths } from './size.ts';
+
 export type Unit = 'm' | 'mm' | 'ft' | 'unknown';
 export const UNITS: { value: Unit; label: string }[] = [
   { value: 'm', label: 'Metres' },
@@ -86,6 +88,8 @@ export interface CheckPoints {
   /** Each point's role; where the model is not placed, what placing it would use. */
   roles: Record<string, Role>;
   placement: Placement | null;
+  /** The lengths between the check points of a placed model (ADR-0052). */
+  lengths?: Lengths | null;
 }
 
 export const NOT_USED = 'These points only check the model: they do not size, move or turn it.';

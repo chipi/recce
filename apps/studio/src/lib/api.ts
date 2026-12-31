@@ -16,6 +16,7 @@ import { shareBody, type ShareOptions } from './shares.ts';
 import { errorText } from './errors.ts';
 import { download } from './download.ts';
 import type { BarChange, BarList } from './bars.ts';
+import type { Known } from './size.ts';
 import type { Measurement, Pick as SurfacePick, Reference, Scale } from './measure.ts';
 import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type PhotoKey, type Strays, type TrashBatch } from './library.ts';
 import type { Inventory, VerifyResult } from './inventory.ts';
@@ -1025,6 +1026,7 @@ export const api = {
     }
   ) => request<{ id: string }>(`/projects/${id}/scale-reference`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteReference: (id: string, rid: string) => send(`/projects/${id}/scale-references/${enc(rid)}`, { method: 'DELETE' }),
+  knownLengths: (id: string, signal?: AbortSignal, pass: string | null = null) => request<{ reconstruction: string; lengths: Known[] }>(`/projects/${id}/known-lengths${ofPass(pass)}`, { signal }),
   checkPoints: (id: string, signal?: AbortSignal, pass: string | null = null) => request<CheckPoints>(`/projects/${id}/check-points${ofPass(pass)}`, { signal }),
   giveCheckPoints: (id: string, body: { points?: string; observations?: string; unit: Unit }) =>
     request<CheckPoints>(`/projects/${id}/check-points`, { method: 'PUT', body: JSON.stringify(body) }),
