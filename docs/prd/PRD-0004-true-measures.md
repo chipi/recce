@@ -57,7 +57,7 @@ says so.
 | Control points that size, turn and place a model when it is read, with check points held back ([ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)) | Built (Studio; the accuracy tool with `--point-roles`) |
 | A laser scan or reference cameras to compare with | Built, command line only (`src/recon/ruler/`) |
 | Known lengths between points of the model, as a file | Built, command line only (`src/recon/ruler/scale.py`) |
-| Marking a point by hand, with the other photographs offered ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)) | Built (the Studio's service; no page) |
+| Marking a point by hand, with the other photographs offered ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)) | Built |
 | Any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |
 
 ## The data sets this is built on
@@ -145,7 +145,7 @@ Each piece is usable alone and is proven on a named set before the next begins.
 | --- | --- | --- |
 | 1 | Check points in the Studio: the two files the accuracy tool reads, and the error at them in the report. **Built 2026-12-31** ([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) | HovoPhoto40, 2018 |
 | 2 | Control and check points: some place the model, the rest are held back. **Built 2026-12-31** ([ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)); run on 2018 only | HovoPhoto40, all five years |
-| 3 | Marking a point by hand, with Recce offering it in the other photographs. **Server built 2026-12-31** ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)); no Studio page, not run on Iuvanum | Iuvanum |
+| 3 | Marking a point by hand, with Recce offering it in the other photographs. **Built 2026-12-31** ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)); not run on Iuvanum | Iuvanum |
 | 4 | A bar by its two marked ends; several bars | Soneva |
 | 5 | More printed markings found by themselves: a coded board first | AquaMVS; then MANATEE |
 | 6 | Measuring on the model: height, path, area, volume, angle, section | A set whose true figures are known; to be chosen |
