@@ -13,7 +13,6 @@ import argparse
 import logging
 import os
 import platform
-import signal
 import socket
 import subprocess
 import sys
@@ -21,6 +20,7 @@ from pathlib import Path
 
 import httpx
 
+from .. import supervised
 from ..tlspin import normal_pin, same_server, server_client
 from . import settings as settings_mod
 from .capabilities import fitted, probe, total_memory_gb
@@ -94,9 +94,9 @@ def _keep_limits(changes: dict) -> None:
 def run(s: settings_mod.Settings) -> None:
     if not s.server or not s.token:
         sys.exit("no server or token: pair first (`recon agent pair <server> <code>`)")
-    # Before anything below loads pycolmap: from then on a stop without this ends in its crash
-    # handler, which can hang.
-    stop_hands_back()
+    # Until the loop below starts, a stop ends this process at once: it holds no task yet, and a
+    # stop raised in the middle of loading a library can be swallowed there.
+    supervised.hold_stop()
     # The machine's defaults, where the owner set nothing; never written to the settings file.
     memory_gb, threads, defaults = fitted(s.max_memory_gb, s.threads)
     if threads:
@@ -149,32 +149,25 @@ def run(s: settings_mod.Settings) -> None:
         defaults=defaults,
         beat_client=lambda: _client(s.server, s.pin, s.token),
     )
+    stop_hands_back()
     agent.loop()
-
-
-def hold_stop() -> None:
-    """A stop that arrives from here on waits for `stop_hands_back`. Called before a thread is
-    started, so that every thread holds it and the main thread is the one that takes it."""
-    if hasattr(signal, "pthread_sigmask"):
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 
 
 def stop_hands_back() -> None:
     """The service is stopped with SIGTERM: a task being run is handed back, not left to lapse.
 
     pycolmap's logging library takes SIGTERM for itself while it is loaded, and its handler can
-    hang there. So a stop is held while pycolmap loads, this handler is set after it, and only then
-    is the stop let through, to this handler."""
-    hold_stop()
+    hang. So a stop is held while pycolmap loads (`supervised.hold_stop`), this handler is set
+    after it, and from then on a stop comes here, whichever thread the system gives it to."""
+    supervised.hold_stop()
     try:
         try:
             import pycolmap  # noqa: F401
         except ImportError:  # no wheel for every platform (none for ARM Linux)
             pass
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        supervised.stop_wakes_main(lambda: sys.exit(0))
     finally:
-        if hasattr(signal, "pthread_sigmask"):
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+        supervised.release_stop()
 
 
 def _another_key(old: str, new: str) -> bool:

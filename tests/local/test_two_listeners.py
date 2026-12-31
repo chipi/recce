@@ -56,3 +56,5 @@ def test_two_listeners_have_one_server_and_one_node(
     assert "Traceback" not in log, log[-4000:]
     assert log.count("linked to the server of this computer") == 1
     assert "did not stop" not in log
+    node = studio_home_under_tmp / "local" / "node.log"
+    assert not node.is_file() or "Aborted" not in node.read_text(), node.read_text()[-600:]

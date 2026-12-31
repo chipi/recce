@@ -4,12 +4,11 @@ when the Studio's pipe closes, and holds `<folder>/<role>.lock` while it runs.""
 from __future__ import annotations
 
 import os
-import signal
 import sys
 from functools import partial
 from pathlib import Path
 
-from ..supervised import watch_parent
+from ..supervised import hold_stop, watch_parent
 from . import link
 
 # How long the server goes on for a node whose Studio died, so that the node can hand its task
@@ -27,10 +26,10 @@ def main(argv: list[str]) -> int:
     before = None
     if role == "server":
         before = partial(link.wait_free, local / "node.lock", _HAND_BACK_S)
-    elif hasattr(signal, "pthread_sigmask"):
-        # Held until the node has set its handler (`stop_hands_back`), and before the thread below
-        # exists: a stop taken while pycolmap loads ends in its crash handler, which can hang.
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+    else:
+        # Held until the node has set its handler (`stop_hands_back`), from before any other
+        # thread exists: a stop taken while pycolmap loads ends in its crash handler.
+        hold_stop()
     watch_parent(fd=pipe, before=before)
     with link.hold(local / f"{role}.lock"):
         if role == "server":

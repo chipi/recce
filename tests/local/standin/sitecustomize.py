@@ -5,9 +5,12 @@ The dense stage does one step, keeps it, and waits for `<folder>/release`. The n
 seconds to hand a task back, so that the order in which node and server stop is not left to luck."""
 
 import os
+import sys
 
-# A listener "on the network" that no other computer can reach.
-if _address := os.environ.get("RECCE_TEST_NETWORK"):
+# A listener "on the network" that no other computer can reach. Only the Studio's process plans
+# addresses; loading its code into the server's or the node's process would start them with
+# pycolmap's handler for SIGTERM in place, which a real one never has.
+if (_address := os.environ.get("RECCE_TEST_NETWORK")) and "recon.service" in sys.orig_argv:
     from recon.service import network
 
     network.plan_addresses = lambda *_a, **_k: ([_address], [_address])

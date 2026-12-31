@@ -4,11 +4,10 @@
 import argparse
 import importlib
 import json
-import signal
 import sys
 from pathlib import Path
 
-from recon import __version__, capture_set, components
+from recon import __version__, capture_set, components, supervised
 from recon.coach import cli as coach_cli
 from recon.ruler import cli as ruler_cli
 
@@ -99,12 +98,11 @@ PROCESSES = {
 
 
 def _run_process(name: str, rest: list[str]) -> int:
-    held = name == "agent" and rest[:1] == ["run"] and hasattr(signal, "pthread_sigmask")
+    held = name == "agent" and rest[:1] == ["run"]
     if held:
         # A node's stop is held until it has set its handler (`stop_hands_back`), from before the
-        # import below starts the first threads: a stop taken while pycolmap loads ends in its
-        # crash handler, which can hang.
-        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+        # import below starts the first threads.
+        supervised.hold_stop()
     try:
         module = importlib.import_module(PROCESSES[name][0])
         sys.argv = [f"recon {name}", *rest]
@@ -112,7 +110,7 @@ def _run_process(name: str, rest: list[str]) -> int:
         result = module.main(rest) if takes else module.main()
     finally:
         if held:  # a node that ended before it set its handler
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
+            supervised.release_stop()
     return int(result or 0)
 
 
