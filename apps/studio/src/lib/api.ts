@@ -2,6 +2,7 @@
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
 import type { CheckPoints, Role, Unit } from './checkPoints.ts';
+import type { MarksOverview, PointView } from './marking.ts';
 import type { Region, SheetLook, Sightings } from './checkViews.ts';
 import type { BackupChoice, BackupContents, BackupStatus, Brought } from './backup.ts';
 import type { Holds, NodeCommand } from './care.ts';
@@ -1029,6 +1030,19 @@ export const api = {
   putCheckRoles: (id: string, body: { placed: boolean; roles?: Record<string, Role> | null }) =>
     request<CheckPoints>(`/projects/${id}/check-points/roles`, { method: 'PUT', body: JSON.stringify(body) }),
   removeCheckPoints: (id: string) => send(`/projects/${id}/check-points`, { method: 'DELETE' }),
+  // Marking a surveyed point by hand (ADR-0050): none of these answers a surveyed position.
+  marksOverview: (id: string, signal?: AbortSignal) => request<MarksOverview>(`/projects/${id}/check-points/marks`, { signal }),
+  marksPoint: (id: string, label: string, signal?: AbortSignal) => request<PointView>(`/projects/${id}/check-points/marks/point?label=${encodeURIComponent(label)}`, { signal }),
+  putMark: (id: string, body: { label: string; run_id: string; photo_id: string; x: number; y: number }) =>
+    request<PointView>(`/projects/${id}/check-points/marks`, { method: 'PUT', body: JSON.stringify(body) }),
+  removeMark: (id: string, label: string, runId: string, photoId: string) =>
+    request<PointView>(`/projects/${id}/check-points/marks?${new URLSearchParams({ label, run_id: runId, photo_id: photoId })}`, { method: 'DELETE' }),
+  /** Every mark as one observations file, and how many hand marks could not be written to it. */
+  async marksFile(id: string) {
+    const res = await fetch(`${API_BASE}/projects/${id}/check-points/observations.csv`, { headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    return { blob: await res.blob(), leftOut: Number(res.headers.get('X-Recce-Marks-Left-Out')) || 0 };
+  },
   checkSightings: (id: string, point: string, signal?: AbortSignal, pass: string | null = null) =>
     request<Sightings>(`/projects/${id}/check-points/photographs?point=${encodeURIComponent(point)}${pass ? `&reconstruction=${encodeURIComponent(pass)}` : ''}`, { signal }),
   sheetLook: (id: string, signal?: AbortSignal, pass: string | null = null) => request<SheetLook>(`/projects/${id}/marker-sheet${ofPass(pass)}`, { signal }),

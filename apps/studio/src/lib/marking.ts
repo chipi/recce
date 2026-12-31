@@ -1,0 +1,216 @@
+// Marking a surveyed point by hand (ADR-0050): what the marking routes answer, and the pixel
+// maths. An image pixel is a fractional position in the photograph at its full size, turned as
+// the `region` route cuts it, the origin at the top left corner of the top left pixel: the first
+// pixel's centre is 0.5, 0.5. It is the frame of `observations.csv`.
+// Nothing here takes, or is given, a surveyed position.
+
+export type Px = [number, number];
+
+export interface MarkPointRow {
+  label: string;
+  role: 'control' | 'check' | 'aside' | null;
+  hand: number;
+  file: number;
+  usable: boolean;
+}
+
+export interface MarksOverview {
+  reconstruction: string | null;
+  /** In the order to mark them. */
+  points: MarkPointRow[];
+  unused: { label: string; run_id: string; photo_id: string; why: string }[];
+  error: string | null;
+}
+
+export interface Mark {
+  run_id: string | null;
+  photo_id: string | null;
+  name: string;
+  x: number;
+  y: number;
+  by: 'hand' | 'file';
+  residual_px: number | null;
+  flagged: boolean;
+  unused: string | null;
+  shown: 'none' | 'line' | 'ring' | null;
+  after_figure: boolean;
+}
+
+export type Guide = { kind: 'line'; points: Px[] } | { kind: 'ring'; centre: Px; radius: number };
+
+export interface Offered {
+  run_id: string;
+  photo_id: string;
+  name: string;
+  width: number;
+  height: number;
+  guide: Guide | null;
+}
+
+export interface PointView {
+  label: string;
+  reconstruction: string | null;
+  marks: Mark[];
+  quality: {
+    photographs: number;
+    angle_deg: number | null;
+    spread_units: number | null;
+    spread_m: number | null;
+    why: string | null;
+    warning: string | null;
+  };
+  photographs: Offered[];
+  error: string | null;
+}
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+export interface Crop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The side of the crop that is zoomed, in image pixels, and CSS pixels per image pixel. */
+export const ZOOM_SIDE = 512;
+export const ZOOM = 4;
+
+const clamp = (v: number, low: number, high: number) => Math.min(high, Math.max(low, v));
+
+/** A square of `side` about `centre`, moved to stay inside the photograph, on whole pixels. */
+export function zoomCrop(centre: Px, size: Size, side = ZOOM_SIDE): Crop {
+  const w = Math.min(side, size.width);
+  const h = Math.min(side, size.height);
+  return {
+    x: clamp(Math.round(centre[0] - w / 2), 0, size.width - w),
+    y: clamp(Math.round(centre[1] - h / 2), 0, size.height - h),
+    w,
+    h
+  };
+}
+
+/** The box of an element as `getBoundingClientRect` gives it, in CSS pixels. The device's pixel
+ *  ratio plays no part: the pointer and the box are both in CSS pixels. */
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** The image pixel under a pointer, inside the region the box shows. */
+export function toImage(clientX: number, clientY: number, box: Box, region: Crop): Px {
+  return [
+    clamp(region.x + ((clientX - box.left) / box.width) * region.w, region.x, region.x + region.w),
+    clamp(region.y + ((clientY - box.top) / box.height) * region.h, region.y, region.y + region.h)
+  ];
+}
+
+/** Where an image pixel stands in the box, in CSS pixels from its top left corner. */
+export function toView(p: Px, box: { width: number; height: number }, region: Crop): Px {
+  return [((p[0] - region.x) / region.w) * box.width, ((p[1] - region.y) / region.h) * box.height];
+}
+
+export const inCrop = (p: Px, r: Crop) => p[0] >= r.x && p[0] <= r.x + r.w && p[1] >= r.y && p[1] <= r.y + r.h;
+
+const STEPS: Record<string, Px> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** `p` moved by an arrow key, `step` image pixels, kept inside the photograph; null for another key. */
+export function nudge(p: Px, key: string, step: number, size: Size): Px | null {
+  const d = STEPS[key];
+  if (!d) return null;
+  return [clamp(p[0] + d[0] * step, 0, size.width), clamp(p[1] + d[1] * step, 0, size.height)];
+}
+
+/** What is stored: a hundredth of a pixel, inside the photograph. */
+export function stored(p: Px, size: Size): Px {
+  const two = (v: number, most: number) => clamp(Math.round(v * 100) / 100, 0, most);
+  return [two(p[0], size.width), two(p[1], size.height)];
+}
+
+/** Whether a segment comes into the rectangle (Liang and Barsky). */
+function crosses(a: Px, b: Px, r: Crop): boolean {
+  let low = 0;
+  let high = 1;
+  const d = [b[0] - a[0], b[1] - a[1]];
+  const sides = [[-d[0], a[0] - r.x], [d[0], r.x + r.w - a[0]], [-d[1], a[1] - r.y], [d[1], r.y + r.h - a[1]]];
+  for (const [p, q] of sides) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else if (p < 0) low = Math.max(low, q / p);
+    else high = Math.min(high, q / p);
+  }
+  return low <= high;
+}
+
+/** Whether a guide can be seen in a crop: the line crosses it, or the ring's outline does. */
+export function guideShows(guide: Guide, r: Crop): boolean {
+  if (guide.kind === 'line') return guide.points.some((p, i) => i > 0 && crosses(guide.points[i - 1], p, r));
+  const [cx, cy] = guide.centre;
+  const nearest = Math.hypot(cx - clamp(cx, r.x, r.x + r.w), cy - clamp(cy, r.y, r.y + r.h));
+  const farthest = Math.hypot(Math.max(cx - r.x, r.x + r.w - cx), Math.max(cy - r.y, r.y + r.h - cy));
+  return nearest <= guide.radius && farthest >= guide.radius;
+}
+
+export const photoKey = (p: { run_id: string | null; photo_id: string | null }) => `${p.run_id}/${p.photo_id}`;
+
+/** The hand mark of a photograph, the only one a page changes. */
+export const handMark = (view: PointView, key: string) => view.marks.find((m) => m.by === 'hand' && photoKey(m) === key) ?? null;
+
+/** The mark drawn on a photograph: the hand's, else the file's. */
+export const markOn = (view: PointView, key: string) =>
+  handMark(view, key) ?? view.marks.find((m) => photoKey(m) === key && !m.unused) ?? null;
+
+/** The offered photograph `by` steps from the shown one; the first or last where the shown one is
+ *  offered no longer. */
+export function step(offered: Offered[], key: string | null, by: 1 | -1): Offered | null {
+  if (!offered.length) return null;
+  const at = offered.findIndex((p) => photoKey(p) === key);
+  if (at < 0) return offered[by > 0 ? 0 : offered.length - 1];
+  return offered[(at + by + offered.length) % offered.length];
+}
+
+/** The label to open at: the first in the order to mark with fewer than two marks, else the first. */
+export function firstToMark(points: MarkPointRow[]): string | null {
+  return (points.find((p) => p.hand + p.file < 2) ?? points[0])?.label ?? null;
+}
+
+export function marksCount(row: Pick<MarkPointRow, 'hand' | 'file'>): string {
+  const out = [row.hand ? `${row.hand} by hand` : '', row.file ? `${row.file} from the file` : ''].filter(Boolean);
+  return out.join(', ') || 'none';
+}
+
+const two = (v: number) => Number(v.toPrecision(2)).toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 2 });
+
+const sentence = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`;
+
+/** More than one mark is flagged: the server cannot say which of them is wrong, and nor does the page. */
+export const oneIsOff = (view: PointView) => view.marks.filter((m) => m.flagged).length > 1;
+
+/** What the server says the marks fix, in words. A distance is said only where the server gives one
+ *  in metres. */
+export function qualityLines(view: PointView): string[] {
+  const q = view.quality;
+  const out = [q.photographs ? `Marked in ${q.photographs} photograph${q.photographs === 1 ? '' : 's'}.` : 'Not marked yet.'];
+  if (q.angle_deg !== null) out.push(`Widest angle between them: ${two(q.angle_deg)} degrees.`);
+  if (q.spread_m !== null) {
+    const m = q.spread_m;
+    out.push(`These marks fix the point to about ${m < 1 ? `${two(m * 1000)} mm` : `${two(m)} m`} at 1 px.`);
+  }
+  if (q.photographs && q.why) out.push(sentence(`no position: ${q.why}`));
+  if (oneIsOff(view)) out.push('One of these marks is off.');
+  if (q.warning) out.push(sentence(q.warning));
+  return out;
+}
+
+/** The frame a photograph is marked in, where only its stored width and height are known: the
+ *  `region` route cuts the whole of the frame and refuses one turned the other way. `cuts` asks it
+ *  for the whole photograph at a size and says whether it answered. */
+export async function frameSize(stored: Size, cuts: (size: Size) => Promise<boolean>): Promise<Size> {
+  if (stored.width === stored.height || (await cuts(stored))) return stored;
+  return { width: stored.height, height: stored.width };
+}
