@@ -57,7 +57,8 @@ def _label(value: object) -> bool:
 
 
 def _number(value: object, most: int) -> bool:
-    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= most
+    # Compared first: an integer past a float's range cannot be asked whether it is finite.
+    return type(value) in (int, float) and 0 <= value <= most and math.isfinite(value)
 
 
 def _mark(said: object) -> dict:
@@ -138,11 +139,24 @@ def _why_unused(mark: dict, photo: dict | None, labels) -> str | None:
     if photo["sha256"] != mark["sha256"]:
         return "the photograph's file has changed since it was marked"
     # The frame may stand either way: an upright photograph's record holds the stored sides.
-    if sorted((photo["width"], photo["height"])) != sorted((mark["width"], mark["height"])):
+    sides = (photo["width"], photo["height"])
+    if not all(type(v) is int for v in sides) or sorted(sides) != sorted(
+        (mark["width"], mark["height"])
+    ):
         return "the photograph's size has changed since it was marked"
     if photo["flag"] == library.REJECTED:
         return "the photograph is rejected"
     return None
+
+
+def usable_labels(project: Project, marks: list[dict], surveyed) -> set[str]:
+    """The points with a hand mark that still fits its photograph."""
+    catalog = photographs(project) if marks else {}
+    return {
+        m["label"]
+        for m in marks
+        if not _why_unused(m, catalog.get((m["run_id"], m["photo_id"])), surveyed)
+    }
 
 
 def merged(

@@ -92,7 +92,7 @@ def test_a_size_given_since_the_pass_takes_back_what_said_there_is_none(
 ):
     _made(monkeypatch)
     monkeypatch.setattr(
-        measure_api.Scales, "effective", lambda self, rec: {"state": "from-reference"}
+        measure_api.Scales, "effective", lambda self, rec, serve=True: {"state": "from-reference"}
     )
     found = get(studio, passed[0])
     assert found["measured"] == []

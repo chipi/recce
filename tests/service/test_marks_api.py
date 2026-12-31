@@ -4,6 +4,7 @@ that change after they were marked, and what an archive brings back."""
 import io
 import json
 
+import cv2
 import marks_helpers as m
 import numpy as np
 import pytest
@@ -167,6 +168,15 @@ def crop(client, pid, photo, x, y):
     return np.asarray(Image.open(io.BytesIO(got.content)), float)
 
 
+def centre_of(cut, x, y):
+    """The centre of the quartered target in a 40 px crop about (x, y), in the photograph's
+    pixels, the first pixel's centre at 0.5."""
+    corner = np.array([[[20.0, 20.0]]], np.float32)
+    until = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 50, 0.001)
+    cv2.cornerSubPix(cut.astype(np.float32), corner, (6, 6), (-1, -1), until)
+    return corner[0, 0].astype(float) + 0.5 + [int(x) - 20, int(y) - 20]
+
+
 @pytest.mark.parametrize("orientation", [3, 6, 8])
 def test_a_mark_on_a_turned_photograph_lands_where_it_was_seen(client, monkeypatch, orientation):
     turned(monkeypatch, orientation)
@@ -184,8 +194,14 @@ def test_a_mark_on_a_turned_photograph_lands_where_it_was_seen(client, monkeypat
     # What the page is shown at the mark is the target: black and white quarters about it.
     x, y = m.at(0, "P5")
     seen = crop(client, pid, name, x, y).mean(axis=2)
-    middle = seen.shape[0] // 2
-    assert np.ptp(seen[middle - 200 : middle + 200]) > 180
+    assert np.ptp(seen) > 180
+    upright = m.scene.photograph(0, m.scene.ground()).mean(axis=2)
+    there = centre_of(upright[int(y) - 20 : int(y) + 20, int(x) - 20 : int(x) + 20], x, y)
+    view = m.mark(client, pid, "P5", 0, photo=name, pixel=tuple(there.tolist()))
+    (mark,) = [r for r in view["marks"] if r["photo_id"] == name]
+    x, y = mark["x"], mark["y"]
+    shown = centre_of(crop(client, pid, name, x, y).mean(axis=2), x, y)
+    assert np.linalg.norm(shown - [x, y]) < 0.5, shown - [x, y]
 
 
 def test_before_a_pass_a_turned_photograph_is_marked_upright(client, monkeypatch):
@@ -284,3 +300,53 @@ def test_a_phone_gets_counts_and_words_and_no_pixel_of_a_hand_mark(client):
     assert "All marked by hand." not in json.dumps(shown["result"])
     assert "marked by hand" in shown["limit"]
     assert not {"hand_sightings", "marked"} & set(shown["result"])
+
+
+def test_the_mark_of_a_label_that_is_gone_can_be_removed(client):
+    pid = m.start(client)
+    m.mark(client, pid, "P6", 0)
+    m.give(client, pid, points=m.scene.points_csv(m.scene.surveyed()[:5]))
+    got = m.unmark(client, pid, "P6", 0)
+    assert got.status_code == 200, got.text
+    assert got.json()["unused"] == [] and m.overview(client, pid)["unused"] == []
+    assert m.unmark(client, pid, "P6", 0).status_code == 404
+
+
+def test_a_phone_gets_no_position_and_no_photograph_of_a_hand_mark(client):
+    pid = m.start(client, m.csv_of([("P1", 0), ("P1", 1), ("P1", 2)]))
+    m.mark_all(client, pid, m.LABELS[1:], [0, 1, 2, 3])
+    x, y = m.at(3, "P1")
+    m.mark(client, pid, "P1", 3, pixel=(x + 1, y))
+    m.mark(client, pid, "P1", 0)  # replaces the file's row
+    project = client.app.state.store.get(pid)
+    cameras = project.latest_reconstruction("full", status="done") / "cameras.json"
+    said = json.loads(cameras.read_text())
+    said["cameras"] = said["cameras"][:3] + said["cameras"][4:]  # hand marks now unfit
+    cameras.write_text(json.dumps(said))
+    mine = m.report(client, pid)["result"]
+    assert any(o["why"] != "replaced by a hand mark" for o in mine["left_out"]["first"])
+    assert any(r["at"] for r in mine["points"])
+    theirs = phone(client).get(f"{m.API}/projects/{pid}/check-points").json()["result"]
+    assert [(r["at"], r["survey_at"]) for r in theirs["points"]] == [(None, None)] * 6
+    assert theirs["left_out"] == {"total": mine["left_out"]["total"], "first": []}
+    url = f"{m.API}/projects/{pid}/check-points/photographs"
+    for sighting in phone(client).get(url, params={"point": "P1"}).json()["photographs"]:
+        assert (sighting["model"], sighting["survey"], sighting["offset_px"]) == (None,) * 3
+
+
+def test_the_note_says_how_the_points_of_the_figure_were_marked(client):
+    seen = [(label, i) for label in m.LABELS[:3] for i in (0, 1, 2)]
+    pid = m.start(client, m.csv_of(seen))
+    m.mark(client, pid, "P1", 3)
+    m.mark_all(client, pid, m.LABELS[3:], [0, 1, 2])
+
+    def notes(checks):
+        roles = {n: "check" if n in checks else "control" for n in m.LABELS}
+        url = f"{m.API}/projects/{pid}/check-points/roles"
+        assert client.put(url, json={"placed": True, "roles": roles}).status_code == 200
+        return m.report(client, pid)["placement"]["notes"]
+
+    said = "Of the 3 check points: 1 marked by hand, 1 from the file, 1 both."
+    assert said in notes({"P1", "P2", "P4"})
+    assert "Of the 2 check points: all marked by hand." in notes({"P4", "P5"})
+    assert "Of the 6 points: 3 marked by hand, 2 from the file, 1 both." in notes(set())

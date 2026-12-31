@@ -93,7 +93,7 @@ def test_shown_is_what_the_server_showed_before_the_mark(client):
     # A nudge keeps the most that was ever shown of the point there.
     again = m.mark(client, pid, "P1", 0)
     assert next(r["shown"] for r in again["marks"] if r["photo_id"] == m.photo_id(0)) == "ring"
-    note = "Later photographs were marked with the point's place from earlier marks shown."
+    note = "2 marks were made with a ring from earlier marks shown."
     assert note in m.report(client, pid)["placement"]["notes"]
 
 
@@ -155,3 +155,104 @@ def test_deleting_and_marking_again_does_not_clear_it(client):
         assert m.unmark(client, pid, "P6", index).status_code == 200
     assert NOTE in m.report(client, pid)["placement"]["notes"]  # removing alone is a change
     assert late(m.mark(client, pid, "P6", 2)) == {m.photo_id(2): True}
+
+
+def roles(client, pid, changes, placed=True):
+    body = {"placed": placed, "roles": changes}
+    assert client.put(f"{m.API}/projects/{pid}/check-points/roles", json=body).status_code == 200
+
+
+def test_setting_a_check_point_aside_and_back_hides_nothing(client):
+    pid = one_held_and_marked(client)
+    m.report(client, pid)
+    roles(client, pid, {"P6": "aside"})
+    x, y = m.at(4, "P6")
+    again = m.mark(client, pid, "P6", 4, pixel=(x + 2, y))
+    roles(client, pid, {"P6": "check"})
+    assert late(again)[m.photo_id(4)] is True
+    assert NOTE in m.report(client, pid)["placement"]["notes"]
+
+
+CONTROL = "1 control point was marked again after a check error could be seen."
+
+
+def test_a_control_point_moved_after_a_check_error_was_served_is_flagged(client):
+    pid = one_held_and_marked(client)
+    m.report(client, pid)
+    x, y = m.at(2, "P1")
+    moved = m.mark(client, pid, "P1", 2, pixel=(x + 2, y))
+    assert late(moved)[m.photo_id(2)] is True
+    notes = m.report(client, pid)["placement"]["notes"]
+    assert CONTROL in notes and NOTE not in notes
+
+
+def test_hiding_the_check_points_does_not_hide_a_tuned_control(client):
+    pid = one_held_and_marked(client)
+    m.report(client, pid)
+    roles(client, pid, {"P6": "aside"})
+    x, y = m.at(2, "P1")
+    m.mark(client, pid, "P1", 2, pixel=(x + 2, y))
+    roles(client, pid, {"P6": "check"})
+    assert CONTROL in m.report(client, pid)["placement"]["notes"]
+
+
+def test_a_control_mark_removed_after_a_check_error_was_served_is_said(client):
+    pid = one_held_and_marked(client)
+    m.report(client, pid)
+    assert m.unmark(client, pid, "P1", 2).status_code == 200
+    assert CONTROL in m.report(client, pid)["placement"]["notes"]
+
+
+def test_a_first_marking_of_a_point_without_a_position_does_not_count(client):
+    pid = one_held_and_marked(client)
+    m.report(client, pid)
+    first = m.mark(client, pid, "P4", 2)
+    second = m.mark(client, pid, "P4", 4)
+    assert not any(late(second).values()) and not any(late(first).values())
+    assert CONTROL not in m.report(client, pid)["placement"]["notes"]
+    third = m.mark(client, pid, "P4", 5)  # it had a position: an addition counts
+    assert late(third)[m.photo_id(5)] is True
+    assert CONTROL in m.report(client, pid)["placement"]["notes"]
+
+
+def one_frame(client, pid):
+    """The scene's pass says its cameras were turned apart from the fused surface: here they were
+    not, so that the points size the model."""
+    project = client.app.state.store.get(pid)
+    path = project.latest_reconstruction("full", status="done") / "datasheet.json"
+    sheet = json.loads(path.read_text())
+    del sheet["sfm"]["upright"]
+    path.write_text(json.dumps(sheet))
+
+
+def test_a_scale_that_carries_the_check_error_is_recorded_as_served(client):
+    pid = one_held_and_marked(client)
+    one_frame(client, pid)
+    got = client.get(f"{m.API}/projects/{pid}/scale").json()
+    assert got["state"] == "from-points" and got["uncertainty"] is not None
+    x, y = m.at(4, "P6")
+    assert late(m.mark(client, pid, "P6", 4, pixel=(x + 2, y)))[m.photo_id(4)] is True
+
+
+HIDDEN = "not shown: this project's folder cannot be written"
+
+
+def test_an_error_that_cannot_be_recorded_as_served_is_not_served(client, monkeypatch):
+    pid = one_held_and_marked(client)
+    one_frame(client, pid)
+
+    def refuse(*a, **kw):
+        raise PermissionError("read only")
+
+    monkeypatch.setattr(check_points, "write_marks", refuse)
+    said = m.report(client, pid)
+    assert said["result"]["error"] is None
+    assert all(r["error"] is None and r["survey_at"] is None for r in said["result"]["points"])
+    assert HIDDEN in said["placement"]["line"] and HIDDEN in said["limit"]
+    limits = client.get(f"{m.API}/projects/{pid}/datasheet").json()["limits"]
+    assert any(HIDDEN in x for x in limits) and not any("At 1 check point" in x for x in limits)
+    url = f"{m.API}/projects/{pid}/check-points/photographs"
+    got = client.get(url, params={"point": "P6"}).json()
+    assert all(s["survey"] is None for s in got["photographs"])
+    scale = client.get(f"{m.API}/projects/{pid}/scale").json()
+    assert scale["uncertainty"] is None
