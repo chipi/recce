@@ -75,8 +75,8 @@ FreeType under its own FTL and not GPL-2.0.
 - **The Mac App Store.** Its terms add limits the GPL does not allow. The app is published as a
   download only.
 - **The GPL and LGPL parts inside pycolmap** are named with the version read from its compiled
-  module on a Mac (SuiteSparse 7.13.0, Ceres at commit fa3e134b01). The Linux wheel's were read for
-  two of the GPL pieces only. pycolmap's own wheel does not state them.
+  module (SuiteSparse 7.13.0, Ceres at commit fa3e134b01), the same in the Mac and the Linux build of
+  pycolmap 4.2.1. pycolmap's own wheel does not state them.
 - **OpenMVS.** The app downloads an AGPL program from its makers on a click. Whether that carries
   a duty for Recce is not reviewed.
 - **The list for the Mac** is read from a development environment and not from a built Mac app.
