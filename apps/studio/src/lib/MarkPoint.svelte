@@ -2,11 +2,13 @@
   // Marking a surveyed point by hand in the photographs (ADR-0050). Nothing of the survey comes
   // here: the component asks the marking routes and the photograph, region and thumbnail routes,
   // and no other. A guide is the server's, from the point's own marks: a search aid, with nothing
-  // to accept. Only a click or a key in the zoomed view stores a mark.
+  // to accept. A click or an arrow in the zoomed view places a pending mark; only Enter or "Save
+  // mark" stores it.
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, ApiError } from './api.ts';
   import {
-    firstToMark, frameSize, guideShows, handMark, inCrop, markOn, nudge, oneIsOff, photoKey, qualityLines, step, stored, toImage, ZOOM, zoomCrop,
+    clicked, escaping, firstToMark, frameSize, guideShows, handMark, inCrop, markOn, nudge, nudged, oneIsOff, photoKey, qualityLines, removalKey, saveable, step, stored,
+    toImage, ZOOM, zoomCrop,
     type Crop, type Guide, type Mark, type MarksOverview, type Offered, type PointView, type Px, type Size
   } from './marking.ts';
   import PointMark from './PointMark.svelte';
@@ -39,6 +41,11 @@
   let whole = $state.raw<{ url: string; key: string } | null>(null);
   let cut = $state.raw<{ url: string; key: string; crop: Crop } | null>(null);
   let pending = $state.raw<Px | null>(null);
+  /** The removal that waits for a yes: it is recorded for good on a point whose error was seen. */
+  let asking = $state.raw<(Change & { undo: boolean }) | null>(null);
+  let panel = $state<HTMLElement>();
+  // The browser may send the dialog's cancel for the Escape a key handler has taken.
+  let escaped = false;
   /** Where the keys point on the whole photograph; null until one is pressed. */
   let cursor = $state.raw<Px | null>(null);
   let aim: Px = [0, 0];
@@ -58,6 +65,7 @@
   const guide = $derived(current?.guide ?? null);
   const mark = $derived(view && key ? markOn(view, key) : null);
   const removable = $derived(view && key ? handMark(view, key) : null);
+  const loaded = $derived(!!cut && cut.key === key && cut.crop === crop);
 
   const ROLE = { control: 'Control point, places the model', check: 'Check point, held back', aside: 'Set aside, not used' };
 
@@ -82,7 +90,7 @@
 
   async function show(next: string | null) {
     label = next;
-    view = shown = crop = pending = cursor = null;
+    view = shown = crop = pending = cursor = asking = null;
     refused = '';
     if (next === null) return;
     try {
@@ -103,7 +111,7 @@
 
   async function choose(p: Offered) {
     shown = p;
-    crop = pending = cursor = null;
+    crop = pending = cursor = asking = null;
     await tick();
     stage?.focus({ preventScroll: true });
   }
@@ -191,7 +199,7 @@
   async function zoom(where: Px) {
     if (!shown) return;
     aim = where;
-    pending = null;
+    pending = asking = null;
     crop = zoomCrop(where, shown);
     await tick();
     stage?.focus({ preventScroll: true });
@@ -199,7 +207,7 @@
   }
 
   async function leaveZoom() {
-    crop = pending = null;
+    crop = pending = asking = null;
     await tick();
     stage?.focus({ preventScroll: true });
   }
@@ -243,25 +251,49 @@
     return m ? [m.x, m.y] : null;
   };
 
-  function save(p: Px) {
-    if (!shown || !label) return;
-    const to = stored(p, shown);
-    pending = to;
-    void change(label, shown, to, was(photoKey(shown)));
+  function save() {
+    const p = saveable(pending, loaded);
+    if (!p || !shown || !label || busy) return;
+    busy = true;
+    pending = stored(p, shown);
+    void change(label, shown, pending, was(photoKey(shown)));
   }
 
   function remove() {
     if (!shown || !label || !removable) return;
-    pending = null;
-    void change(label, shown, null, [removable.x, removable.y]);
+    const { run_id, photo_id } = shown;
+    asking = { label, run_id, photo_id, before: [removable.x, removable.y], undo: false };
+  }
+
+  function removeAsked() {
+    const asked = asking;
+    if (!asked || busy) return;
+    asking = pending = null;
+    if (asked.undo) undos = undos.slice(0, -1);
+    void change(asked.label, asked, null, asked.undo ? 'undo' : asked.before);
   }
 
   async function undo() {
     const last = undos.at(-1);
     if (!last || busy) return;
-    undos = undos.slice(0, -1);
     if (last.label !== label) await show(last.label);
+    // Undoing a new mark removes it.
+    if (last.before === null) {
+      asking = { ...last, undo: true };
+      return;
+    }
+    undos = undos.slice(0, -1);
     await change(last.label, last, last.before, 'undo');
+  }
+
+  function escape() {
+    if (asking) asking = null;
+    else {
+      const what = escaping(pending, !!crop);
+      if (what === 'discard') pending = null;
+      else if (what === 'leave') void leaveZoom();
+      else onclose();
+    }
   }
 
   function turn(by: 1 | -1) {
@@ -269,7 +301,7 @@
     if (next) void choose(next);
   }
 
-  function clicked(e: MouseEvent, region: Crop) {
+  function under(e: MouseEvent, region: Crop) {
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return toImage(e.clientX, e.clientY, box, region);
   }
@@ -278,16 +310,16 @@
   function stageKeys(e: KeyboardEvent) {
     if (!shown || e.ctrlKey || e.metaKey) return;
     if (crop) {
-      const from: Px = pending ?? (mark && inCrop([mark.x, mark.y], crop) ? [mark.x, mark.y] : aim);
-      const to = nudge(from, e.key, e.altKey ? 0.25 : 1, shown);
+      const from: Px = mark && inCrop([mark.x, mark.y], crop) ? [mark.x, mark.y] : aim;
+      const to = nudged(pending, from, e.key, e.altKey ? 0.25 : 1, shown, loaded);
+      if (e.key.startsWith('Arrow')) e.preventDefault();
       if (to) {
-        e.preventDefault();
         pending = to;
         if (!inCrop(to, crop)) crop = zoomCrop(to, shown);
         void tick().then(() => follow(to));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        if (pending) save(pending);
+        save();
       }
     } else {
       const from: Px = cursor ?? [shown.width / 2, shown.height / 2];
@@ -303,18 +335,21 @@
   }
 
   function keys(e: KeyboardEvent) {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+    const field = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
+    if (field) return;
     const k = e.key.toLowerCase();
-    if (e.key === 'Escape' && crop) {
+    if (e.key === 'Escape') {
       e.preventDefault();
-      void leaveZoom();
+      escaped = true;
+      setTimeout(() => (escaped = false));
+      escape();
     } else if ((e.metaKey || e.ctrlKey) && k === 'z') {
       e.preventDefault();
       void undo();
     } else if (e.metaKey || e.ctrlKey || e.altKey) return;
     else if (k === 'n') turn(1);
     else if (k === 'p') turn(-1);
-    else if (e.key === 'Delete' || e.key === 'Backspace') {
+    else if (removalKey(e.key, !!panel?.contains(e.target as Node), field)) {
       e.preventDefault();
       remove();
     }
@@ -335,8 +370,8 @@
 {/snippet}
 
 <!-- Escape leaves the zoomed view first; a browser may send the cancel whatever the key did. -->
-<Dialog title="Mark points" full onclose={() => (crop ? void leaveZoom() : onclose())}>
-  <div class="mark">
+<Dialog title="Mark points" full onclose={() => { if (!escaped) escape(); }}>
+  <div class="mark" bind:this={panel}>
     <aside aria-label="The point and its marks">
       <div class="nav">
         <button class="btn small" disabled={at <= 0} onclick={() => show(points[at - 1].label)}>Previous point</button>
@@ -369,6 +404,13 @@
         <p role="status">Reading the point.</p>
       {/if}
       {#if refused}<p class="err" role="alert">{refused}</p>{/if}
+      {#if asking}
+        <div class="nav" role="alertdialog" aria-label="Remove this mark?">
+          <p>Remove this mark?</p>
+          <button class="btn small" disabled={busy} onclick={removeAsked}>Remove it</button>
+          <button class="btn small" onclick={() => (asking = null)}>Keep it</button>
+        </div>
+      {/if}
       <div class="nav">
         <button class="btn small" disabled={!removable || busy} onclick={remove}>Remove mark</button>
         <button class="btn small" disabled={!undos.length || busy} onclick={undo}>Undo</button>
@@ -376,7 +418,7 @@
       </div>
       <p class="note keys">
         <span class="kbd">N</span> <span class="kbd">P</span> photograph, <span class="kbd">arrows</span> move (with <span class="kbd">Alt</span> finer), <span class="kbd">Enter</span> zoom or save,
-        <span class="kbd">Esc</span> whole photograph, <span class="kbd">Delete</span> remove.
+        <span class="kbd">Esc</span> discard, then whole photograph, <span class="kbd">Delete</span> remove.
       </p>
     </aside>
 
@@ -397,11 +439,14 @@
         <div class="head">
           <p class="mono">{shown.name}</p>
           <p class="note">
-            {#if crop}Click where the point is, or move with the arrows and press Enter.{:else}Click where to zoom in. Nothing is marked by this click.{/if}
-            {#if guide?.kind === 'line'} The dashed line: the point lies along it.{:else if guide?.kind === 'ring'} The dashed ring: look within it.{/if}
+            {#if crop}Click where the point is, or move with the arrows. Enter or Save mark stores it.{:else}Click where to zoom in. Nothing is marked by this click.{/if}
+            {#if guide?.kind === 'line'} The dashed line: the point lies along it.{:else if guide?.kind === 'ring'} The ring is where your earlier marks put the point. Mark what you see; if the target is not in it, an earlier mark is wrong.{/if}
             {#if crop && guide && !guideShows(guide, crop)} It does not cross this part of the photograph.{/if}
           </p>
-          {#if crop}<button class="btn small" onclick={leaveZoom}>Whole photograph</button>{/if}
+          {#if crop}
+            <button class="btn small primary" disabled={!saveable(pending, loaded) || busy} onclick={save}>Save mark</button>
+            <button class="btn small" onclick={leaveZoom}>Whole photograph</button>
+          {/if}
         </div>
         <!-- A surface to point at, where the keys do what the pointer does. -->
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -409,19 +454,19 @@
           {#if crop}
             <div class="scroll" bind:this={scroller}>
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="zoom" data-zoom style:width="{crop.w * ZOOM}px" style:height="{crop.h * ZOOM}px" onclick={(e) => save(clicked(e, crop!))}>
-                {#if cut && cut.key === key && cut.crop === crop}<img src={cut.url} alt="" draggable="false" />{:else}<p class="state">Cutting from the photograph.</p>{/if}
+              <div class="zoom" data-zoom style:width="{crop.w * ZOOM}px" style:height="{crop.h * ZOOM}px" onclick={(e) => (pending = clicked(pending, under(e, crop!), loaded, e.detail))}>
+                {#if cut && loaded}<img src={cut.url} alt="" draggable="false" />{:else}<p class="state">Cutting from the photograph.</p>{/if}
                 <svg viewBox="{crop.x} {crop.y} {crop.w} {crop.h}" preserveAspectRatio="none" aria-hidden="true">
                   {#if guide}{@render aid(guide, 0)}{/if}
                   {#if mark && !mark.unused}<g class="saved"><PointMark kind="given" at={[mark.x, mark.y]} px={1 / ZOOM} /></g>{/if}
-                  {#if pending}<path class="pending" d="M {pending[0] - 4} {pending[1]} h 3 m 2 0 h 3 M {pending[0]} {pending[1] - 4} v 3 m 0 2 v 3" />{/if}
+                  {#if pending}<circle class="pending" cx={pending[0]} cy={pending[1]} r="6" stroke-dasharray="3 3" /><path class="pending" d="M {pending[0] - 4} {pending[1]} h 3 m 2 0 h 3 M {pending[0]} {pending[1] - 4} v 3 m 0 2 v 3" />{/if}
                 </svg>
               </div>
             </div>
           {:else}
             <div class="fit">
               <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="whole" data-whole style:--ratio={shown.width / shown.height} style:aspect-ratio="{shown.width} / {shown.height}" onclick={(e) => zoom(clicked(e, { x: 0, y: 0, w: shown!.width, h: shown!.height }))}>
+              <div class="whole" data-whole style:--ratio={shown.width / shown.height} style:aspect-ratio="{shown.width} / {shown.height}" onclick={(e) => zoom(under(e, { x: 0, y: 0, w: shown!.width, h: shown!.height }))}>
                 {#if whole && whole.key === key}<img src={whole.url} alt="" draggable="false" />{:else}<p class="state">Reading the photograph.</p>{/if}
                 <svg viewBox="0 0 {shown.width} {shown.height}" preserveAspectRatio="none" aria-hidden="true">
                   {#if guide}{@render aid(guide, shown.width / 120)}{/if}

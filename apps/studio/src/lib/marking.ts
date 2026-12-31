@@ -126,6 +126,31 @@ export function nudge(p: Px, key: string, step: number, size: Size): Px | null {
   return [clamp(p[0] + d[0] * step, 0, size.width), clamp(p[1] + d[1] * step, 0, size.height)];
 }
 
+/** The pending mark after a click in the zoomed view. Nothing is pending before the crop is seen,
+ *  and the later clicks of a double click (`detail` above 1) place nothing. */
+export function clicked(pending: Px | null, at: Px, loaded: boolean, detail: number): Px | null {
+  return loaded && detail <= 1 ? [Math.round(at[0] * 100) / 100, Math.round(at[1] * 100) / 100] : pending;
+}
+
+/** The pending mark after an arrow key, begun at `from` where nothing is pending yet; null for
+ *  another key, and where nothing can be begun. */
+export function nudged(pending: Px | null, from: Px, key: string, step: number, size: Size, loaded: boolean): Px | null {
+  return pending || loaded ? nudge(pending ?? from, key, step, size) : null;
+}
+
+/** What Enter or "Save mark" stores: the pending mark, on a crop that is seen. */
+export const saveable = (pending: Px | null, loaded: boolean) => (loaded ? pending : null);
+
+/** What Escape does. */
+export const escaping = (pending: Px | null, zoomed: boolean) => (pending ? 'discard' : zoomed ? 'leave' : 'close');
+
+/** Whether a key asks to remove the mark: only from inside the panel, and not while typing. */
+export const removalKey = (key: string, inside: boolean, field: boolean) => inside && !field && (key === 'Delete' || key === 'Backspace');
+
+/** Whether the role of this session may change the points, from the status the marking route
+ *  answered with: only a refusal says it may not. */
+export const mayChange = (status: number | null) => status !== 403;
+
 /** What is stored: a hundredth of a pixel, inside the photograph. */
 export function stored(p: Px, size: Size): Px {
   const two = (v: number, most: number) => clamp(Math.round(v * 100) / 100, 0, most);
@@ -199,7 +224,7 @@ export function qualityLines(view: PointView): string[] {
   if (q.angle_deg !== null) out.push(`Widest angle between them: ${two(q.angle_deg)} degrees.`);
   if (q.spread_m !== null) {
     const m = q.spread_m;
-    out.push(`These marks fix the point to about ${m < 1 ? `${two(m * 1000)} mm` : `${two(m)} m`} at 1 px.`);
+    out.push(`These marks fix the point to about ${m < 1 ? `${two(m * 1000)} mm` : `${two(m)} m`} if every mark is within 1 px of the target.`);
   }
   if (q.photographs && q.why) out.push(sentence(`no position: ${q.why}`));
   if (oneIsOff(view)) out.push('One of these marks is off.');
