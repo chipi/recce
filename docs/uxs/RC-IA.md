@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.43 · 2026-12-31
+> Status · v0.44 · 2027-01-01
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -151,9 +151,31 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
   opened. A finding lists at most 50 photographs.
 - A size given by hand since the pass takes back the findings that say the model has none.
 
+## The size on the report
+
+The Report opens with **Can I trust a length on this model?**
+([ADR-0052](../adr/ADR-0052-a-models-size-is-answered-with-one-length-on-it.md)):
+
+- **The picture:** the model, turnable, with one length drawn on it (end ticks, a thick line in
+  front of the surface, a pill with the length): green where surveyed points test it, the accent
+  colour for a length given, the warning colour for one that disagrees, grey and dashed with "? m"
+  without a size, a ring for a spot that does not fit. Without WebGL or a model the picture is
+  absent.
+- **Under it:** one sentence, one line and one button (**Try another length**, **Choose test
+  points**, **Test it with a second length** or **with a length**, **Tell it one length**, which
+  offers a bar or a typed length). Where surveyed spots do not fit, an amber line with **Show me**:
+  each spot in turn with how far off it is, up to three photograph crops with the mark (a cross) and
+  where the survey puts it (a diagonal cross), the worst length with and without it, **Leave it
+  out**, **Keep it** and **Close**.
+- **The numbers**, folded, the choice remembered: the tested lengths (a row draws its length), the
+  check points and the scale bars.
+- A phone width stacks the picture over the text with buttons full width. A paired phone has the
+  sentences and **Show me**, and no button that changes the project.
+- The Live page's toolbar has **Size**: the same card over the model.
+
 ## Check points on the report
 
-The Report's **Check points** stand first under **What it does not know**
+The Report's **Check points** stand under **The numbers**
 ([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md),
 [ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)). Where the points place
 the model the heading is **Control and check points**.
@@ -207,7 +229,7 @@ the model the heading is **Control and check points**.
 
 ## Scale bars on the report
 
-The Report's **Scale bars** follow the check points under **What it does not know**
+The Report's **Scale bars** follow the check points under **The numbers**
 ([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)).
 
 - With none given: one sentence on what a bar is for, and a form for a name (optional), the length,
@@ -961,6 +983,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.44, 2027-01-01.** The Report opens with the size of the model: one length drawn on it, and
+  the tables folded under **The numbers** ([The size on the report](#the-size-on-the-report)).
 - **v0.43, 2026-12-31.** Scale bars are given and their ends marked on the Report
   ([Scale bars on the report](#scale-bars-on-the-report)); **Which scale to use** names bars.
 - **v0.42, 2026-12-31.** Control points place the model: roles, **Place the model**, their shapes in

@@ -38,6 +38,8 @@
   import Banner from '#lib/ui/Banner.svelte';
   import Dialog from '#lib/ui/Dialog.svelte';
   import CheckPhotos from '#lib/CheckPhotos.svelte';
+  import SizeCard from '#lib/SizeCard.svelte';
+  import type { Drawing } from '#lib/size.ts';
   import type { CheckPoints } from '#lib/checkPoints.ts';
   import Icon from '#lib/Icon.svelte';
   import Stack from 'phosphor-svelte/lib/StackIcon';
@@ -115,6 +117,20 @@
     checkChosen = { label, n: (checkChosen?.n ?? 0) + 1 };
     if (narrow) sheet = null;
   }
+  // "Size" over the view (ADR-0052): the report's card, drawn on this model.
+  let sizeOpen = $state(false);
+  let sizeDraw = $state.raw<Drawing>(null);
+  let sizeIndex = $state(0);
+  let measureAsked = $state(false);
+  $effect(() => {
+    if (!measureAsked || !measurer.available) return;
+    measureAsked = false;
+    untrack(() => measurer.send({ type: 'toggle' }));
+  });
+  function typeLength() {
+    sizeOpen = false;
+    if (!measurer.tool.on) measurer.send({ type: 'toggle' });
+  }
   let fullOpen = $state(false);
   // A narrow window: the outliner and the inspector open as sheets over the scene.
   let sheet = $state<'left' | 'right' | null>(null);
@@ -134,6 +150,7 @@
       layers = { ...layers, checks: true };
       checkChosen = { label: point, n: 1 };
     }
+    measureAsked = !earlier && new URLSearchParams(location.search).has('measure');
     if (!earlier) void measurer.load();
     const mq = window.matchMedia('(max-width: 1279px)');
     const mp = window.matchMedia('(max-width: 760px)');
@@ -300,7 +317,13 @@
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView} {plan} {checks} {checkChosen} oncheck={(label) => (checkOpen = label)} onchecks={(on) => (layers = { ...layers, checks: on })}>
+    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView} {plan} {checks} {checkChosen} oncheck={(label) => (checkOpen = label)} onchecks={(on) => (layers = { ...layers, checks: on })} {sizeOpen} {sizeDraw} sizedOn={store.scale?.reconstruction ?? null} onsize={(open) => (sizeOpen = open)}>
+      {#snippet sizeCard()}
+        <SizeCard project={info.id} pass={info.pass} sized={store.scale} checked={checks} bind:index={sizeIndex} bind:draw={sizeDraw}
+          onchange={(found) => ((checks = found), void store.loadScale())}
+          onnumbers={(at) => goto(`${withPass(`/projects/${info.id}/report`, info.pass)}#${at === 'points' ? 'check-points' : 'scale-bars'}`)}
+          ontype={typeLength} />
+      {/snippet}
       {#snippet tools()}
         <button class="iconbtn drawer" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts">
           <Icon of={Stack} on={sheet === 'left'} />

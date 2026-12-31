@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from recon.capture_set import YUP_TO_ZUP
 from recon.project import Project, measure, scale
 from recon.project.store import atomic_write, now_iso
-from recon.ruler import control_points, names
+from recon.ruler import control_points, lengths, names
 from recon.ruler.load import Reconstruction, Runs, cameras_of
 from recon.safe import UnsafeNameError
 from recon.service import hand_marks, pass_record, point_words, products
@@ -1284,6 +1284,40 @@ def _without_hand(project: Project, result: dict) -> dict:
     return result | {"points": points, "left_out": left | {"first": first}}
 
 
+def _tested(
+    project: Project, folder: Path | None, result: dict, state: str | None, studio: bool
+) -> dict | None:
+    """The lengths between the check points of a placed pass (ADR-0052); `result` as it may be
+    served. None where there is none to show, `withheld` where showing them cannot be recorded."""
+    if state != "placed" or folder is None or _apart(folder):
+        return None
+    rows = result["points"]
+    positions = {r["label"]: np.array(r["at"]) for r in rows if r["usable"]}
+    roles = {r["label"]: r["role"] for r in rows}
+    checks = [n for n in positions if roles[n] == "check"]
+    if len(checks) < 2:
+        return None
+    # A length is an error against the survey: recorded as served before it goes (ADR-0050).
+    if why := result.get("withheld") or note_served(project, checks):
+        return {"withheld": why}
+    try:
+        surveyed = _inputs(project).surveyed
+    except (OSError, ValueError):
+        return None
+    far = [r["label"] for r in rows if r["far"]]
+    factor = result["placement"]["fit"]["scale"]
+    found = lengths.tested(surveyed, positions, roles, factor, far)
+    if studio:
+        return found
+    # A phone gets the count, the worst and the one length it is shown: no end made of a hand mark.
+    hand = {m["label"] for m in read_marks(project)[0]}
+    first = [
+        r | ({"a": None, "b": None} if hand & {r["from"], r["to"]} else {})
+        for r in found["rows"][:1]
+    ]
+    return found | {"rows": first, "without": {}}
+
+
 def _add_photographs_route(
     router: APIRouter,
     project_of: Callable[[str], Project],
@@ -1339,6 +1373,8 @@ def add_routes(  # noqa: C901 - a route table in one closure
             roles = roles_in_force(project, inputs.surveyed, inputs.seen)["roles"]
         limit = limit_line(result, unit, size, placement)
         limit = " ".join([limit, *_hand_notes(project, result)])
+        state = placement["state"] if placement else None
+        tested = _tested(project, folder, result, state, studio)
         if placement:
             placement = {k: v for k, v in placement.items() if k not in ("far", "flipped", "error")}
             if not studio:  # where the survey is stays with the Studio's owner
@@ -1352,7 +1388,8 @@ def add_routes(  # noqa: C901 - a route table in one closure
             "misfit": misfit and misfit | {"words": misfit_words(misfit, unit)},
             "near_line": _NEAR_LINE_SAID if result["near_line"] else None,
         }
-        return out | {"result": shown, "limit": limit, "roles": roles, "placement": placement}
+        said = {"result": shown, "limit": limit, "roles": roles, "placement": placement}
+        return out | said | {"lengths": tested}
 
     @router.get("/projects/{project_id}/check-points")
     def check_points(request: Request, project_id: str, reconstruction: str | None = None) -> dict:
