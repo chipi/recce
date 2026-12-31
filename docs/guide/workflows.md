@@ -25,7 +25,8 @@ their points; [add a dense mesh or a splat from the pass](compare-passes.md#came
 photographs join, then add the dense mesh.
 
 Shipped workflows are locked. The dense mesh and the splat need
-[external programs](install.md#external-programs-for-a-full-pass) on a node.
+[external programs](install.md#external-programs-for-a-full-pass), which the desktop app downloads
+when you first need them.
 
 ## Chosen from your photographs
 

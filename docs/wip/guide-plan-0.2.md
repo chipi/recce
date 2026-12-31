@@ -78,8 +78,9 @@ About what is merged; checked against the code, not run.
 - [x] Phone: results, starting and stopping passes, mobile data.
 - [x] Measuring pointer, workflows' choice and settings, laptop node, report marks, troubleshooting,
   backup, the index's order.
-- [ ] From download to first model, install, desktop app, render nodes' setup part: wait for the
-  easy start.
+- [x] From download to first model, install, desktop app, render nodes' setup part: written once
+  the easy start was built, from the code, not run. With them: troubleshooting's starting part, the
+  index's table of parts and the README.
 - [ ] Screenshots: marked in the pages with HTML comments.
 
 ## The page order proposed

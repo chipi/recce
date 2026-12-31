@@ -1,5 +1,9 @@
 # Render nodes and the server
 
+**One computer needs none of this.** The [desktop app](desktop-app.md) runs a server and a node of
+its own and links them itself. Read this page to add a second computer, to work from the source
+code, or to share a server with somebody.
+
 A full pass needs two things besides the Studio:
 
 - A **Recce server** takes the job, hands its tasks to nodes and keeps the results. It renders
@@ -13,15 +17,20 @@ Whoever runs the server or a node can read what is processed on their machines.
 
 ## Before you add a machine
 
-The Studio hands out the programs that servers and nodes install. Build them once, in the Recce
-folder on the Studio's computer:
+The server of the desktop app takes no other computer, and the app hands out no server or node
+build. A second computer therefore takes a server of its own, installed from a Studio that runs
+[from the source code](install.md#from-the-source-code). Build the programs once, in the Recce
+folder on that computer:
 
 ```sh
 make dist
 ```
 
 To add a **different** machine, that machine must reach the Studio: start the Studio with
-`--host 0.0.0.0` or an address that machine can reach.
+`--host 0.0.0.0` or an address that machine can reach. The app and `recon studio` share a home, so
+quit the app while you do this. Once the server and the node are installed, open the app, link the
+server under **Settings** → **Recce servers**, and press **Make default** on it to send passes
+there. A workflow can also name its server.
 
 ## Get a server
 
@@ -50,8 +59,8 @@ The code works once, for a few minutes; the page says how long. Options go at th
 `--name`, `--max-memory-gb`, `--threads`, `--stages`, `--on-battery`, `--no-battery-when-alone`. To move a node to the Studio's current
 build, run the line again.
 
-The install line does not include OpenMVS or Brush: see
-[external programs](install.md#external-programs-for-a-full-pass).
+The install line does not include OpenMVS or Brush, and such a node downloads neither: see
+[external programs](install.md#on-a-node-you-set-up-yourself).
 
 <!-- screenshot: Render nodes page as it is now, one node resting on battery (replaces studio-nodes.png) -->
 
