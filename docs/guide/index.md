@@ -33,15 +33,25 @@ never to the server or a node.
 
 ## Where to start
 
-1. [Install and first start](install.md).
+1. From download to your first model: this page is to come. Until it is written, follow
+   [install and first start](install.md), then, before your first full pass,
+   [render nodes and the server](render-nodes.md).
 2. [Capture tips](capture-tips.md), before you shoot.
 3. [Your first project](first-project.md).
-4. [Read the quality report](quality-report.md).
-5. [Render nodes and the server](render-nodes.md), before your first full pass.
+4. [Read the quality report](quality-report.md), with what to shoot next.
+5. [List, open and compare passes](compare-passes.md).
 
-Then, as you need them: [workflows](workflows.md), [the iPhone app](phone.md),
-[the desktop app](desktop-app.md), [sharing and export](share-and-export.md),
-[storage](storage.md), [your own agent](agents.md) and [troubleshooting](troubleshooting.md).
+Then, as you need them:
+
+- [The iPhone app](phone.md)
+- [Share and export](share-and-export.md)
+- [Back up a catalog](backup.md)
+- [Storage, protection and archives](storage.md)
+- [Workflows](workflows.md)
+- [More computers: render nodes and the server](render-nodes.md)
+- [The desktop app](desktop-app.md)
+- [Connect your own agent](agents.md)
+- [Troubleshooting](troubleshooting.md)
 
 ## Words this guide uses
 
@@ -52,4 +62,5 @@ Then, as you need them: [workflows](workflows.md), [the iPhone app](phone.md),
 | Run | One capture session or import inside a project |
 | Full pass | The complete processing of all photographs, on render nodes |
 | Quality report | What a reconstruction is, what it is fit for and what it does not know |
-| Gap list | The places the photographs do not cover well, with what to shoot |
+| Gap list | The places the live preview's photographs do not cover well, with what to shoot |
+| Before the next pass | What to do before you photograph again, told from a finished full pass |

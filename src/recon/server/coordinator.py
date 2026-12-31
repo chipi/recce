@@ -3056,7 +3056,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         merged = json.loads(job["outputs"])
         base = merged["_datasheet"]
         inputs = dict(base["inputs"])
-        for name in ("mesh_dense_glb", "mesh_dense_stats", "splat_ply", "sfm_stats", "rough_ply"):
+        made = ("mesh_dense_glb", "mesh_dense_stats", "splat_ply", "splat_stats")
+        for name in (*made, "sfm_stats", "rough_ply"):
             if name in merged:
                 inputs[name] = merged[name]
         spec = json.loads(job["spec"])

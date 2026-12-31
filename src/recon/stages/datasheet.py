@@ -497,11 +497,33 @@ def _made_from(snapshot: dict) -> dict:
     return {"inputs": {"photos": listed.get("photos", []), "omitted": listed.get("omitted", [])}}
 
 
-def _provenance(params: dict, working: dict, sfm: dict) -> dict:
+def _program(inputs: dict[str, Path], product: str, stats: str) -> dict:
+    """The program that made `product`, from its stage's statistics, which come from another
+    node: {name, version, source}; {} where they do not say."""
+    if product not in inputs or stats not in inputs:
+        return {}
+    try:
+        said = json.loads(inputs[stats].read_text())["tool"]
+        name, version, source = said["name"], said["version"], said["source"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return {}
+
+    def short(value: object) -> bool:
+        return isinstance(value, str) and 0 < len(value) <= 64
+
+    if not short(name) or not (version is None or short(version)):
+        return {}
+    if source not in ("tools", "path", "image"):
+        return {}
+    return {"name": name, "version": version, "source": source}
+
+
+def _provenance(params: dict, working: dict, sfm: dict, programs: list[dict]) -> dict:
     """How it was made: the workflow, the server and nodes, the working sizes, how photographs
-    were matched and with which libraries; those known."""
+    were matched, with which libraries and by which programs; those known."""
     found = {k: params.get(k) for k in ("workflow", "made_by")} | {"working": working}
     found |= {k: sfm.get(k) for k in ("matching", "versions")}
+    found["programs"] = {p["name"]: p for p in programs if p}
     return {k: v for k, v in found.items() if v}
 
 
@@ -701,6 +723,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 f"{texture.get('faces'):,} triangles; the mesh statistics are the fused surface's."
             )
     # The products beyond the textured mesh, each with what it is good for (plan, products).
+    openmvs = _program(inputs, "mesh_dense_glb", "mesh_dense_stats")
+    brush = _program(inputs, "splat_ply", "splat_stats")
     if "mesh_dense_glb" in inputs:
         sheet["products"].append(
             {
@@ -711,6 +735,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "good_for": "sharp where the photographs overlap well; holes on blank surfaces",
             }
             | dense
+            | ({"tool": openmvs} if openmvs else {})
         )
     if "splat_ply" in inputs:
         sheet["products"].append(
@@ -722,11 +747,12 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
                 "good_for": "reads as the photographs near where the camera stood; hazy elsewhere",
             }
             | dense
+            | ({"tool": brush} if brush else {})
         )
     working = _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {})
     _say_dense_reduced(inputs, sheet["limits"], working)
     _say_dense_cut(inputs, sheet["limits"])
-    if provenance := _provenance(params, working, sfm):
+    if provenance := _provenance(params, working, sfm, [openmvs, brush]):
         sheet["provenance"] = provenance
     sheet.update(_made_from(snapshot))
     if sfm:

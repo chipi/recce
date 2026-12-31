@@ -201,6 +201,7 @@ def finish(folder: Path, asked: dict, job: dict, datasheet: dict) -> None:
     record["stages"] = _stages(job, provenance, sent)
     record["tools"] = _dict(provenance.get("versions"))
     record["matching"] = provenance.get("matching")
+    record["programs"] = _dict(provenance.get("programs"))
     record["photos"] = asked.get("photos")
     record["scale"] = {
         "state": scale.get("state"),

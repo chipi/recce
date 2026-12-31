@@ -24,6 +24,12 @@ Read this box before any number. It can say, for example:
   the live view shows, in pixels, is how well the photographs fit the model, not how accurate the
   model is;
 
+## Placed, partial, poor, failed
+
+A pass carries the mark of its cameras. A product that failed, such as the dense mesh, has its own
+mark beside it (**1 product failed**), and what succeeded is still delivered. The report names each
+missing product and why.
+
 ## A partial result, and a failed pass
 
 A full pass from photographs alone ends in one of three ways:
@@ -67,12 +73,60 @@ A failed pass shows on the **Jobs** tab. Its message starts with how many photog
 **What it holds** counts the photographs joined, the separate pieces, the mesh triangles and the
 extent. The extent is in metres only when the size is known, otherwise in model units.
 
-**What to shoot next** is "Before the next pass", the same numbered things the phone and the live
-view show, with a link to the plan on the model. If you added photographs since the pass, it says
-how many. In a report of a preview it is the [gap list](first-project.md#follow-the-gap-list).
+**What to shoot next** is [Before the next pass](#before-the-next-pass). In a report of a preview
+it is the [gap list](first-project.md#follow-the-gap-list).
 
-**What the pass found** explains the result. It asks for no photographs: those are all under What to
-shoot next.
+**What the pass found** explains the result: what was measured first, then findings not yet checked
+on real sets (closed until you open them), then possible causes that were not measured. It asks for
+no photographs: those are all under What to shoot next.
+
+<!-- screenshot: Report of a partial pass, size unknown, with What to shoot next and What the pass found -->
+
+**Show the datasheet** also says, for a dense mesh or a splat, which program made it: the entry's
+`tool` gives its name, version and source. A node that does not report it leaves it out.
+
+## Before the next pass
+
+After a full pass, a cameras-only one included, Recce gives you one list of things to do before you
+photograph again, the most useful first. You see the same list, with the same numbers and words:
+
+| Where | What you see |
+| --- | --- |
+| Studio, **Live** tab, **Next capture** | The list, and the plan on the model |
+| Report, **What to shoot next** | The list and a link to the plan |
+| [Phone](phone.md#before-the-next-pass), a project's screen | The list, and a plan you can turn |
+| [Your own agent](agents.md) | The list |
+
+The Studio, the report and the phone show the first three; **Show all** opens the rest. Each item says what to do, why (what was
+measured) and where, with a photograph that circles the place where Recce knows it. After the next
+pass the list says what is fixed, what is still to do and what it cannot compare. Where the size of
+the model is not known or not checked, it also asks you to measure one distance with a tape.
+
+In the Studio, **Plan** (the P key) draws the list on a rough surface of your subject: numbered
+places, weakly seen parts tinted amber and, for some, suggested spots to stand. It switches on by
+itself after a cameras-only pass that has things to do.
+
+<!-- screenshot: Live tab with the plan on, numbered places and the Next capture list -->
+
+**A side never photographed.** Where your photographs clearly go round a subject and leave 75
+degrees or more of the circle out, the list says that you have not photographed it from this side,
+and draws an arc there. It is told from the camera positions alone. It is not said for a wall, a
+room photographed from inside or a flight straight down, nor where the photographs fell into pieces
+or many are missing.
+
+**While you add photographs** for the next pass, the list stays and says how many you added since:
+they are what you are taking for its items. A full pass counts them.
+
+**Limits.**
+
+- Nobody has followed the list at a real place and compared the two passes. Its thresholds are
+  first guesses.
+- A top, an underside or something hidden behind something else is not named. Look for those
+  yourself.
+- A pass cannot tell what you never photographed, apart from the side above.
+- A pass without a rough surface, such as one made before version 0.2, marks no places of this
+  kind.
+- An earlier pass has no list; its page shows what that pass found.
 
 ## The size
 

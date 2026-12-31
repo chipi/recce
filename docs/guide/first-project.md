@@ -57,6 +57,9 @@ pictures. With no phone position and no scale reference, the model's size is unk
 
 ## Start a full pass
 
+For a first try with photographs without depth, the **Cameras only** workflow shows whether they
+join before you wait for a mesh ([how](compare-passes.md#cameras-only-first-products-afterwards)).
+
 1. In the right panel, or on the **Jobs** tab, press **Start a full pass**.
 2. Check the server it is sent to and the products listed. **No online node runs …** beside a
    product means no node can make it now.
@@ -70,6 +73,8 @@ pass keeps its finished stages for the next one. The preview keeps working meanw
 *Screenshot data: ETH3D (Schöps et al.), CC BY-NC-SA 4.0.*
 
 ## Look at the result
+
+<!-- screenshot: Live tab after a full pass, dense mesh, Passes panel and Next capture showing Before the next pass (replaces studio-model.png) -->
 
 ![A project's live view with the dense mesh, the layer list, the gap list and the photograph strip](../assets/screenshots/studio-model.png)
 
@@ -85,14 +90,21 @@ The buttons above the model:
 | **Coverage** (V) | What was seen and what is missing, with gap pins |
 | **Fit** (F), **Top**, **Front**, **Side** | The viewpoint |
 
+**Measure** works where there is a mesh, also with the splat shown. Pick two points and the line
+shows its length: in metres when the size is known, otherwise in model units. A length may carry a
+±; read [what it covers](quality-report.md#what-the-of-a-length-covers) before you rely on it.
+**Measurements** in the right panel lists what you measured.
+
+Each full pass stays. See [list, open and compare passes](compare-passes.md).
+
 **Floor grid** in the layer list draws the ground where the phone's depth gives it. It is off for a
 model made from photographs alone, and over a splat or a point cloud, until you switch it on.
 
 ## Follow the gap list
 
-While you photograph, the advice is the preview's. After a full pass it is **Before the next
-pass**, in the same place, and the gap list steps aside until you add photographs or set **Numbers
-from** to **Preview**.
+While you photograph, the advice is the preview's. After a full pass it is
+[**Before the next pass**](quality-report.md#before-the-next-pass), in the same place, and the gap
+list steps aside. Set **Numbers from** to **Preview** to see the preview's list again.
 
 The **Gap list** says what to shoot, why and where, worst first. **Show in 3D** points at the
 place and **G** goes to the next gap. **Next capture** above it gives general changes for your

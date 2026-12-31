@@ -55,6 +55,7 @@ def _run(
 
     monkeypatch.setattr(external, "run", fake)
     monkeypatch.setattr(mesh_openmvs, "_runner", lambda model: ([], str(model)))
+    monkeypatch.setattr(mesh_openmvs, "tool_path", lambda name: None)  # bare program names
     monkeypatch.setattr(mesh_openmvs, "_limit_bytes", lambda: allowed_gb * 1e9)
     work = tmp_path / "work"
     work.mkdir()
@@ -72,10 +73,17 @@ def test_the_estimate_is_the_largest_of_the_steps():
     points = 20_217_631
     # What was measured on that set.
     assert memory.densify_gb(pixels) == pytest.approx(10.9, abs=0.2)
-    assert memory.reconstruct_gb(points) == pytest.approx(8.43, abs=0.1)
+    assert memory.reconstruct_gb(points, 2.5) == pytest.approx(8.43, abs=0.1)
+    # At 1.5 px, the finest and what OpenMVS takes by itself: the share is another set's.
+    assert memory.reconstruct_gb(points) == pytest.approx(memory.reconstruct_gb(points, 2.5) * 1.8)
     assert memory.reconstruct_gb(points, 4.0) == pytest.approx(5.02, abs=0.1)
     assert memory.reconstruct_gb(points, 6.0) == pytest.approx(4.03, abs=0.1)
-    assert memory.openmvs_gb(pixels) == pytest.approx(memory.densify_gb(pixels) / memory.USABLE)
+    assert memory.openmvs_gb(pixels, distance=2.5) == pytest.approx(
+        memory.densify_gb(pixels) / memory.USABLE
+    )
+    assert memory.openmvs_gb(pixels) == pytest.approx(
+        memory.reconstruct_gb(0, 1.5, pixels) / memory.USABLE
+    )
     pictures = 226 * 2421 * 1820
     assert memory.texture_gb(pictures, 7_768_394) == pytest.approx(21.77, abs=0.6)
     assert memory.texture_gb(pictures, 2_261_659) == pytest.approx(12.97, abs=0.6)
@@ -104,7 +112,7 @@ def test_a_set_that_fits_is_made_as_asked(tmp_path, monkeypatch):
         tmp_path, monkeypatch, 56, photos=226, points=20_217_631, faces=7_768_394
     )  # fmt: skip
     assert _flag(cmds, "DensifyPointCloud", "--max-resolution") == [None]
-    assert _flag(cmds, "ReconstructMesh", "--min-point-distance") == [None]
+    assert _flag(cmds, "ReconstructMesh", "--min-point-distance") == ["1.5"]
     assert _flag(cmds, "TextureMesh", "--decimate") == [None]
     said = json.loads(made["mesh_dense_stats"].read_text())
     assert set(said) == {"plan", "steps"}  # nothing given up, nothing to warn of
@@ -133,7 +141,7 @@ def test_another_face_lever_can_be_plugged_in(tmp_path, monkeypatch):
 
     monkeypatch.setattr(mesh_openmvs, "_FACE_LEVER", again)
     _, cmds = _run(tmp_path, monkeypatch, 23.6, photos=226, faces=7_768_394)
-    assert _flag(cmds, "ReconstructMesh", "--min-point-distance") == [None, "4"]
+    assert _flag(cmds, "ReconstructMesh", "--min-point-distance") == ["1.5", "4"]
     assert _flag(cmds, "TextureMesh", "--decimate") == [None]
 
 
@@ -155,9 +163,11 @@ def test_depth_maps_too_large_to_densify_are_made_smaller(tmp_path, monkeypatch)
     assert memory.densify_gb(226 * side * side * 1820 / 2421) <= memory.USABLE * 22
     said = json.loads(made["mesh_dense_stats"].read_text())
     assert said["depth_side"] == side and said["asked_depth_side"] == 2421
+    # Depth maps that only just fit leave no room for the mesh at 1.5 px: the first step down.
+    assert said["min_point_distance"] == 2.5
     assert said["warning"] == (
-        f"The dense mesh was made at a reduced size ({side:,} px in place of 2,421) to fit this"
-        " node's memory."
+        f"The dense mesh was made at a reduced size ({side:,} px in place of 2,421) and from fewer"
+        " points to fit this node's memory."
     )
 
 

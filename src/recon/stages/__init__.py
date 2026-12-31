@@ -282,7 +282,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "mesh/openmvs",
-            "7",
+            "8",
             ("cpu", "cuda"),
             _mesh_openmvs,
             tools=("openmvs",),
@@ -309,6 +309,7 @@ STAGES: dict[str, Stage] = {
             memory=memory.splat_brush,
             time_limit_s=12 * 3600,
             outputs=("splat_ply",),
+            optional=("splat_stats",),
             params={
                 "splat_resolution": Param(int, 640, 4096),
                 "splat_steps": Param(int, 1000, 100_000),
@@ -316,7 +317,7 @@ STAGES: dict[str, Stage] = {
         ),
         Stage(
             "datasheet/full",
-            "27",
+            "28",
             ("cpu", "cuda", "mps", "rocm"),
             _datasheet_full,
             # Flat in what it reads (recon.stages.mesh_size). A 3 GB node was OOM-killed in it on

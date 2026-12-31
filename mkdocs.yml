@@ -61,6 +61,7 @@ nav:
       - Install and first start: guide/install.md
       - Your first project: guide/first-project.md
       - Read the quality report: guide/quality-report.md
+      - Passes, list and compare: guide/compare-passes.md
       - Workflows: guide/workflows.md
       - Render nodes and the server: guide/render-nodes.md
       - The iPhone app: guide/phone.md
@@ -139,6 +140,7 @@ nav:
       - ADR-0042 A pass records everything that was chosen: adr/ADR-0042-a-pass-records-everything-that-was-chosen.md
       - ADR-0043 The Studio runs its own server and node: adr/ADR-0043-the-studio-runs-its-own-server-and-node.md
       - ADR-0044 Two programs are fetched from their makers: adr/ADR-0044-two-programs-are-fetched-from-their-makers.md
+      - ADR-0046 Native programs, the point distance and the program's name: adr/ADR-0046-native-programs-are-run-as-they-are-and-named.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

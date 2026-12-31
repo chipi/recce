@@ -1689,7 +1689,7 @@ Studio's `GET /servers` warns. Update in this order: the server, then the nodes 
 line), then the Studios. The database records a schema number (12), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`, `holdings`,
-`from_scratch`, `positions`.
+`from_scratch`, `positions`, `splat_stats`.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -2355,9 +2355,9 @@ and the agent (execution).
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
 | `sfm/colmap` | 26 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
-| `mesh/openmvs` | 7 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
-| `splat/brush` | 3 | mps, cuda | Brush | `splat_ply` | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 27 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `mesh/openmvs` | 8 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
+| `splat/brush` | 3 | mps, cuda | Brush | `splat_ply`, (`splat_stats`) | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
+| `datasheet/full` | 28 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2563,12 +2563,13 @@ raises `NotThisNodeError`, which it reports as `retryable` and `not_this_node`.
 ##### The dense mesh's memory
 
 Each OpenMVS step has its own need ([ADR-0019](ADR-0019-the-dense-mesh-fits-itself-to-the-node.md)).
-The figures are from one set of 226 photographs on 2026-12-28.
+The figures are from a set of 226 photographs on 2026-12-28; `ReconstructMesh`'s also from one of 76
+on 2026-12-30 ([ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md)).
 
 | Step | Need | What the stage gives up to fit |
 |---|---|---|
 | `DensifyPointCloud` | 45 bytes a depth pixel of all the photographs | Depth maps' size (`--max-resolution`), to no less than 640 px |
-| `ReconstructMesh` | 420 bytes a dense point at `--min-point-distance` 2.5 px; 0.60 of that at 4, 0.48 at 6. Before the cloud exists, 0.083 points a depth pixel | The point distance, 4 or 6 px |
+| `ReconstructMesh` | The larger of 420 bytes a dense point and 39 bytes a depth pixel, at `--min-point-distance` 2.5 px; 1.8 times that at 1.5, 0.60 at 4, 0.48 at 6. Before the cloud exists, 0.083 points a depth pixel | The point distance, always passed: 1.5 px, else 2.5, 4 or 6 |
 | `CutMesh`, the stage's own, with `crop_to_subject` `on` | 0.2 GB and 350 bytes a face | Nothing |
 | `TextureMesh` | 0.5 GB, 9.4 bytes a picture pixel of all the photographs, 1,600 bytes a face; before the mesh exists, 0.032 faces a depth pixel | The faces (`--decimate`, a placeholder), to no fewer than 1,000,000 |
 
@@ -2581,6 +2582,20 @@ step that ran, `step`, `drivers` (photographs, picture pixels, depth pixels, den
 distance, or faces, as known when it started), `limit_bytes`, `peak_bytes` (null where not
 measured), `seconds` and `ended` (`ok`, `failed`, `oom`, `killed`). A failed attempt sends the same
 records with its failure ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node.md)).
+
+`mesh_dense_stats` and `splat_stats` also hold `tool`: `name`, `version` (null where nothing says
+it) and `source` (`tools`, `path`, `image`). `datasheet/full` states it on the product and under
+`provenance.programs`, and `made_with.json` as `programs`.
+
+##### Where a stage's programs come from
+
+[ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md). `recon.agent.capabilities`
+takes the folder `RECCE_TOOLS_DIR` names (`<program>/<version>/`, with `installed.json`: `program`,
+`version`, `platform`, `sha256`, `files`), then `PATH`, then OpenMVS's image, then
+`$RECCE_DATA_DIR/tools`. Without the variable the folder is not looked at. A file runs natively, with
+`--max-threads` from the node's thread limit; the agent's watch of the process tree is its memory
+limit and ends it when the task is cancelled. `mesh/openmvs` turns a GLB written in the model's own
+frame y up.
 
 ##### The dense mesh's cut
 
@@ -2599,7 +2614,8 @@ reads.
 [ADR-0023](ADR-0023-a-failed-attempts-work-is-used-again.md). `mesh/openmvs` keeps
 `undistorted/mvs`. After each finished step it writes `recce-done-<n>-<program>.json` there: the
 arguments, without the model's path, and the files the step made with their sizes. A step is skipped
-when the mark has the same arguments and the files are unchanged; from the first step that runs, all
+when the mark has the same arguments and the same build of OpenMVS (its installed version, the
+image's id, or the program file's size and time) and the files are unchanged; from the first step that runs, all
 later ones run. Each step record says `reused`.
 
 After a failure, a kill or a stop, a node moves the folder to `resume/<resume_key>/` with the input
@@ -2836,6 +2852,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md) | A pass records everything that was chosen | Accepted; built |
 | [ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md) | The Studio runs a server and a render node of its own | Accepted; built, the app does not switch it on yet |
 | [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
+| [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md) | A program in a file runs natively, the point distance is passed, and a result names its program | Accepted; built, 2.4.0 run natively on Linux x86_64 only; amends ADR-0019 |
 
 ### Decisions awaiting an ADR
 
@@ -3155,3 +3172,6 @@ ADR (no RFC) once the first build confirms it:
   what a small marker does to a large scene, reprojection errors carry their picture size, a pass
   with no caveat reads "Photographs placed", and the ruler's surveyed points are check points
   (`datasheet/full` 27; stored values, API fields and the ruler's version are unchanged).
+- **2026-12-30.** A program found in a file runs natively, from the folder `RECCE_TOOLS_DIR` names
+  first; `ReconstructMesh` is always given its point distance; results name their program
+  (ADR-0046; `mesh/openmvs` 8, `datasheet/full` 28, the output `splat_stats` and its feature).
