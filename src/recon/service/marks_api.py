@@ -134,10 +134,6 @@ class Marking:
     def marks(self, label: str, without: Key | None = None) -> list[marking.Mark]:
         return [(_name(r.key), r.pixel) for r in self.usable(label) if r.key != without]
 
-    def is_check(self, label: str) -> bool:
-        """Where the points only check the model, every point is a check point (ADR-0048)."""
-        return not self.roles["placed"] or self.roles["roles"].get(label) == "check"
-
     def shown(self, label: str, key: Key) -> str:
         """What a page shows in `key` before it is marked: "none", "line" or "ring"."""
         others = self.marks(label, without=key)
@@ -319,7 +315,14 @@ def change(found: Marking, label: str, key: Key, pixel: tuple[float, float] | No
     old = next((m for m in inputs.marks if (m["label"], m["run_id"], m["photo_id"]) == of), None)
     if pixel is None and old is None:
         raise HTTPException(404, "no such mark made by hand")
-    seen_late = found.is_check(label) and label in inputs.served
+    # Recorded without regard to roles, which can be changed and changed back: the report reads
+    # them as they stand. A first marking, of a point with no position yet, is not a change.
+    photographs = {r.key or r.name for r in found.rows.get(label, [])}
+    seen_late = (
+        label in inputs.served
+        or label in inputs.removed_late
+        or (bool(inputs.served) and len(photographs) >= 2)
+    )
     removed = set(inputs.removed_late)
     if seen_late and pixel is None:
         removed.add(label)
@@ -352,6 +355,8 @@ def change(found: Marking, label: str, key: Key, pixel: tuple[float, float] | No
         )
     try:
         check_points.write_marks(found.project, marks, inputs.served, sorted(removed))
+        if pixel is not None:
+            check_points.keep_roles(found.project, inputs.surveyed, inputs.seen)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -422,7 +427,9 @@ def add_routes(  # noqa: C901 - a route table in one closure
     ) -> dict:
         with check_points._write_lock:
             found = opened(request, project_id, rec)
-            if label not in found.inputs.surveyed:
+            # A mark of a label gone from the points file can still be removed.
+            gone = label not in found.inputs.surveyed
+            if gone and pixel is not None:
                 raise HTTPException(404, "no such point")
             if pixel is not None and key not in found.catalog:
                 raise HTTPException(404, "no such photograph")
@@ -430,7 +437,8 @@ def add_routes(  # noqa: C901 - a route table in one closure
         done = "made" if pixel is not None else "removed"
         found.project.log(f"a mark of a surveyed point {done} by hand")
         check_points.record_after(found.project)
-        return view(opened(request, project_id, rec), label)
+        after = opened(request, project_id, rec)
+        return overview(after) if gone else view(after, label)
 
     base = "/projects/{project_id}/check-points"
 

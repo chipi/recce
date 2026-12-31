@@ -284,7 +284,7 @@ def add_routes(
         head = {"reconstruction": folder.name}
         if found is None:
             return head | {"state": "computing", "retry_after_s": agent_view.COACH_RETRY_S}
-        sized = measure_api.Scales(project).effective(folder.name)["state"] in (
+        sized = measure_api.Scales(project).effective(folder.name, serve=False)["state"] in (
             "from-reference",
             "from-points",
         )

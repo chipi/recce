@@ -63,8 +63,9 @@ in a point's row. The points come in the order to mark them, each far from those
 1. Choose a photograph from the row of thumbnails. Those that should see the point come first.
 2. Click the photograph near the point. This click marks nothing: it shows that part of the
    photograph at four times its size.
-3. Click the point. That click is stored. To correct it, move the mark with the arrow keys (one pixel
-   of the photograph, a quarter with **Alt**) and press **Enter**.
+3. Click the point. The mark is pending: nothing is stored yet. Move it with the arrow keys (one
+   pixel of the photograph, a quarter with **Alt**), then press **Enter** or **Save mark**. **Esc**
+   discards it.
 4. Mark the same point in at least two more photographs, taken from well apart. With two, a wrong mark
    along the line of sight cannot be seen.
 
@@ -73,16 +74,24 @@ second, a dashed ring. Both come from your own marks and the cameras, never from
 coordinates. They are places to look, not marks: find the point in the picture and click it.
 
 Keys: **N** and **P** go to the next and previous photograph, **Enter** zooms in on the whole
-photograph (after the arrows have chosen where), **Esc** goes back to the whole photograph,
-**Delete** removes the mark of the photograph shown and **Undo** takes back the last change. A marked
+photograph (after the arrows have chosen where), **Esc** discards a pending mark and then
+goes back to the whole photograph, **Delete** removes the mark of the photograph shown and **Undo**
+takes back the last change. Removing a stored mark asks once. A marked
 photograph opens again from the list of marks.
 
 The panel says how far each mark is from where all of them put the point, and flags one that stands
 far from the others. Where it says that one of the marks is off, look at each: it cannot tell which.
 **Download the marks** gives every mark, from the file and by hand, as one observations file.
 
-Mark before you read the figures. A check point's mark that changes after its error was shown is
-counted in the report. A paired phone cannot mark.
+Mark before you read the figures. Once an error has been shown, a mark you add, move or remove on
+a point that already had marks in two photographs is counted in the report, for control points as
+for check points: moving control marks until the check figure shrinks makes the figure mean less.
+Marking a point for the first time, in another sitting, is not counted. A paired phone cannot mark.
+Marks that are not used, such as those of a point gone from the points file, are listed under the
+table, and **Remove the unused marks** takes them away.
+
+Showing an error is recorded in the project's folder. Where it cannot be written, for instance on a
+read-only location, the report says so and shows no error.
 
 **Control points and check points.** Some points **place** the model: they are the control points.
 The others are **held back**: they are the check points, and the error at them is how far the model
@@ -116,10 +125,13 @@ removes points chooses again, unless you chose.
 - Without a unit the points place the model and give it no metres.
 - **Points wait to be marked** means the points were given with no file of where each is seen, and
   nothing is marked yet.
-- **Marked by hand**, and how many came from the file, says who placed the marks behind the figure.
-  **Marked again after their error could be seen** means a check point's mark was added, moved or
-  removed after the Studio had shown its error, so that figure is less independent. **With the
-  point's place from earlier marks shown** means later marks had a line or a ring to follow.
+- **Of the 6 check points: 4 marked by hand, 2 from the file** says who placed the marks behind the
+  figure; **both** means a point has marks of each.
+- **Check points marked again after their error could be seen** and **control points marked again
+  after a check error could be seen** mean that marks changed once a figure had been shown, so the
+  figure is less independent.
+- **Marks made with a ring from earlier marks shown** counts the marks made where the Studio drew a
+  ring about the place your earlier marks gave.
 
 **What stays in the model's frame.** Files you download keep the model's own frame, not the
 survey's. An exported model of a placed pass has `placement.json` beside the files: a matrix from

@@ -8,7 +8,7 @@
   import Dialog from './ui/Dialog.svelte';
   import MarkPoint from './MarkPoint.svelte';
   import { api, ApiError } from './api.ts';
-  import { marksCount, type MarkPointRow, type MarksOverview } from './marking.ts';
+  import { marksCount, mayChange, type MarkPointRow, type MarksOverview } from './marking.ts';
   import { byLabel, CONSEQUENCES, countLine, errorLine, farOut, farOutLine, holdNone, length, MOST_BYTES, near, NOT_USED, PLACE_SAID, placing, ROLES, rowNote, sorted, two, UNITS, type CheckPoints, type CheckRow, type Role, type Unit } from './checkPoints.ts';
 
   let {
@@ -36,6 +36,9 @@
   // Null for a pass that is only read and for who may not mark (a phone): no marking controls.
   let marking = $state.raw<MarksOverview | null>(null);
   let marked = $state(false);
+  // False until the marking route says this role may change the points (a phone's may not).
+  let owner = $state(false);
+  let dropping = $state(false);
   /** The label the panel opened at, '' for the first still to mark; null while it is closed. */
   let at = $state<string | null>(null);
   let downloadSaid = $state('');
@@ -65,15 +68,15 @@
     void overview();
   }
   async function overview() {
-    if (pass || !found?.given || found.given.error) {
-      marking = null;
-      return;
-    }
+    if (pass) return;
     try {
-      marking = await api.marksOverview(project);
+      const got = await api.marksOverview(project);
+      owner = true;
+      marking = found?.given && !found.given.error ? got : null;
     } catch (e) {
       marking = null;
-      if (!(e instanceof ApiError && (e.status === 403 || e.status === 404))) refused = (e as Error).message;
+      owner = mayChange(e instanceof ApiError ? e.status : null);
+      if (found?.given && !(e instanceof ApiError && (e.status === 403 || e.status === 404))) refused = (e as Error).message;
     }
   }
   /** The figures are read again only now: reading them while marking would say what was seen. */
@@ -85,6 +88,20 @@
       took(await api.checkPoints(project, undefined, pass), true);
     } catch (e) {
       failed = (e as Error).message;
+    }
+  }
+  async function dropUnused() {
+    refused = '';
+    busy = true;
+    try {
+      for (const u of marking?.unused ?? []) await api.removeMark(project, u.label, u.run_id, u.photo_id);
+      dropping = false;
+      took(await api.checkPoints(project, undefined, pass), true);
+    } catch (e) {
+      refused = (e as Error).message;
+      void overview();
+    } finally {
+      busy = false;
     }
   }
   async function downloadMarks() {
@@ -206,8 +223,8 @@
                 <td><button type="button" class="point mono" onclick={() => (opened = p)} title="Point {p.label} on the photographs that see it">{p.label}</button></td>
                 {#if placed}
                   <td>
-                    {#if pass}
-                      {ROLES.find((r) => r.value === found?.roles[p.label])?.label ?? ''}
+                    {#if pass || !owner}
+                      <span class="name">{ROLES.find((r) => r.value === found?.roles[p.label])?.label ?? ''}</span>
                     {:else}
                       <select class="input role" aria-label="Role of point {p.label}" value={found?.roles[p.label] ?? ''} onchange={(e) => setRoles({ placed: true, roles: { [p.label]: e.currentTarget.value as Role } })}>
                         {#if !found?.roles[p.label]}<option value="" disabled>Not usable</option>{/if}
@@ -258,9 +275,22 @@
         {#if anyMarks}<button class="btn small" onclick={downloadMarks}>Download the marks</button>{/if}
       </div>
       {#if downloadSaid}<p class="note" role="status">{downloadSaid}</p>{/if}
+      {#if marking.unused.length}
+        <p class="note">Marks made by hand that are not used:</p>
+        <ul class="note">{#each marking.unused as u (`${u.label} ${u.run_id} ${u.photo_id}`)}<li>Point {u.label}: {u.why}.</li>{/each}</ul>
+        {#if dropping}
+          <p>Remove the unused marks? This cannot be undone.</p>
+          <div class="acts">
+            <button class="btn small" onclick={() => (dropping = false)}>Keep them</button>
+            <button class="btn small" disabled={busy} onclick={dropUnused}>Remove them</button>
+          </div>
+        {:else}
+          <div class="acts"><button class="btn small" onclick={() => (dropping = true)}>Remove the unused marks</button></div>
+        {/if}
+      {/if}
     {/if}
 
-    {#if !pass}
+    {#if !pass && owner}
       {#if editing}
         <form onsubmit={save}>
           <label class="field">Points: label,X,Y,Z<input type="file" accept=".csv,.txt,text/plain,text/csv" required={!given && !pasted.trim()} onchange={(e) => (pointsFile = e.currentTarget.files?.[0] ?? null)} /></label>
@@ -346,7 +376,7 @@
   form { display: grid; gap: var(--sp-3); justify-items: start; }
   .paste { justify-self: stretch; max-width: 64ch; }
   textarea.input { height: auto; padding-block: var(--sp-2); resize: vertical; width: 100%; }
-  .marks { white-space: nowrap; }
+  .name, .marks { white-space: nowrap; }
   .marks span { display: block; }
   .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 </style>

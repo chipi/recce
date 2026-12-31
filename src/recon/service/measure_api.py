@@ -258,7 +258,8 @@ class Scales:
         person's distances: what the points' size is compared with. None where it has none."""
         return 1.0 if scale.has_size(self.base(rec)[0]) else None
 
-    def effective(self, rec: str) -> dict:
+    def effective(self, rec: str, serve: bool = True) -> dict:
+        """`serve` false where the answer's uncertainty goes to nobody."""
         state, relative, _ = self.base(rec)
         found = self.estimates(measure.references(self.project, rec))
         trust = measure.trust(self.project, rec)
@@ -269,7 +270,7 @@ class Scales:
             trust,
             gps=rec in self._gps,
             said=self._said.get(rec),
-            points=check_points.points_scale(self.project, rec),
+            points=check_points.points_scale(self.project, rec, serve),
         )
         return {"reconstruction": rec, **answer}
 

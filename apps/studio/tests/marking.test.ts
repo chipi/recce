@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  firstToMark, frameSize, guideShows, handMark, inCrop, markOn, marksCount, nudge, oneIsOff, qualityLines, step, stored, toImage, toView, ZOOM, zoomCrop,
+  clicked, escaping, firstToMark, frameSize, guideShows, handMark, inCrop, markOn, marksCount, mayChange, nudge, nudged, removalKey, saveable, oneIsOff, qualityLines, step, stored, toImage, toView, ZOOM, zoomCrop,
   type Mark, type Offered, type PointView
 } from '../src/lib/marking.ts';
 
@@ -138,14 +138,66 @@ test('marking opens at the first point with fewer than two marks', () => {
 test('the words say a distance only where the server gives metres', () => {
   const q = { photographs: 2, angle_deg: 31.4, spread_units: 0.02, spread_m: null, why: null, warning: 'with two photographs a wrong mark cannot be seen; mark a third' };
   assert.deepEqual(qualityLines(view({ quality: q })), ['Marked in 2 photographs.', 'Widest angle between them: 31 degrees.', 'With two photographs a wrong mark cannot be seen; mark a third.']);
-  assert.ok(qualityLines(view({ quality: { ...q, spread_m: 0.0042 } })).includes('These marks fix the point to about 4.2 mm at 1 px.'));
-  assert.ok(qualityLines(view({ quality: { ...q, spread_m: 1.26 } })).includes('These marks fix the point to about 1.3 m at 1 px.'));
+  assert.ok(qualityLines(view({ quality: { ...q, spread_m: 0.0042 } })).includes('These marks fix the point to about 4.2 mm if every mark is within 1 px of the target.'));
+  assert.ok(qualityLines(view({ quality: { ...q, spread_m: 1.26 } })).includes('These marks fix the point to about 1.3 m if every mark is within 1 px of the target.'));
 });
 
 test('with a flag on more than one mark, none is singled out', () => {
   const two = view({ marks: [mark({ flagged: true }), mark({ photo_id: 'b', flagged: true })] });
   assert.ok(oneIsOff(two) && qualityLines(two).includes('One of these marks is off.'));
   assert.ok(!oneIsOff(view({ marks: [mark({ flagged: true })] })));
+});
+
+test('a click in the zoom places a pending mark, which only Save or Enter stores', () => {
+  assert.deepEqual(clicked(null, [10.004, 20], true, 1), [10, 20]);
+  assert.deepEqual(clicked([1, 1], [5, 6], true, 1), [5, 6]);
+  assert.deepEqual(saveable([5, 6], true), [5, 6]);
+  assert.equal(saveable(null, true), null);
+});
+
+test('nothing is pending or stored before the crop has loaded', () => {
+  assert.equal(clicked(null, [5, 6], false, 1), null);
+  assert.equal(nudged(null, [5, 6], 'ArrowLeft', 1, size, false), null);
+  assert.equal(saveable([5, 6], false), null);
+});
+
+test('a double click places nothing more', () => {
+  assert.equal(clicked(null, [5, 6], true, 2), null);
+  assert.deepEqual(clicked([1, 1], [5, 6], true, 2), [1, 1]);
+});
+
+test('arrows move the pending mark, or start it where the mark stands', () => {
+  assert.deepEqual(nudged(null, [10, 10], 'ArrowLeft', 1, size, true), [9, 10]);
+  assert.deepEqual(nudged([9, 10], [10, 10], 'ArrowDown', 0.25, size, true), [9, 10.25]);
+  // Cut again about a pending mark that left the crop: it moves on.
+  assert.deepEqual(nudged([9, 10], [10, 10], 'ArrowLeft', 1, size, false), [8, 10]);
+  assert.equal(nudged(null, [10, 10], 'Enter', 1, size, true), null);
+});
+
+test('Escape discards a pending mark, then leaves the zoom, then closes', () => {
+  assert.equal(escaping([1, 1], true), 'discard');
+  assert.equal(escaping(null, true), 'leave');
+  assert.equal(escaping(null, false), 'close');
+});
+
+test('Delete removes only from inside the panel and not from a field', () => {
+  for (const key of ['Delete', 'Backspace']) {
+    assert.ok(removalKey(key, true, false));
+    assert.ok(!removalKey(key, false, false));
+    assert.ok(!removalKey(key, true, true));
+  }
+  assert.ok(!removalKey('n', true, false));
+});
+
+test('a role refused the marks changes nothing of the points', () => {
+  assert.ok(!mayChange(403));
+  for (const status of [null, 404, 409, 500]) assert.ok(mayChange(status));
+});
+
+test('the panel’s words do not tell the person to follow the ring', () => {
+  const panel = source('MarkPoint.svelte');
+  assert.ok(panel.includes('The ring is where your earlier marks put the point. Mark what you see; if the target is not in it, an earlier mark is wrong.'));
+  assert.doesNotMatch(panel, /look within it/);
 });
 
 // ADR-0050: nothing of the survey guides the hand. The marking panel may not be able to reach it.
@@ -163,6 +215,9 @@ test('the marking panel imports nothing that carries a surveyed position or an e
     assert.deepEqual([...new Set(found)].sort(), [...imports].sort(), file);
   }
   // From checkViews the mark's drawing takes types only.
+  for (const file of Object.keys(allowed)) {
+    for (const line of source(file).split('\n')) if (line.includes('checkViews.ts')) assert.match(line, /^\s*import type\b/, `${file}: ${line.trim()}`);
+  }
   assert.match(source('PointMark.svelte'), /import type \{[^}]*\} from '\.\/checkViews\.ts'/);
 });
 
@@ -171,6 +226,12 @@ test('the marking panel asks only the marking, photograph, region and thumbnail 
   const calls = [...new Set([...panel.matchAll(/(?<![./])\bapi\s*\.\s*(\w+)/g)].map((m) => m[1]))].sort();
   assert.deepEqual(calls, ['marksOverview', 'marksPoint', 'photo', 'putMark', 'region', 'removeMark', 'thumb']);
   assert.doesNotMatch(panel, /\bfetch\s*\(|\brequest\s*[<(]|XMLHttpRequest|EventSource|\bapi\s*\[|\{\s*\.\.\.\s*api\b/);
+  // `api` stands only before one of those names: no alias, no destructuring, no passing on.
+  const code = panel.replace(/^\s*import [^\n]*$/gm, '');
+  for (const m of code.matchAll(/(?<![./\w])api\b/g)) {
+    assert.match(code.slice(m.index), /^api\.(marksOverview|marksPoint|photo|putMark|region|removeMark|thumb)\b/, code.slice(m.index, m.index + 40));
+  }
+  assert.doesNotMatch(panel, /\bgetContext\b|\$page\b|\$app\//);
   const api = source('api.ts');
   for (const name of ['marksOverview', 'marksPoint', 'putMark', 'removeMark']) {
     const route = new RegExp(`\\n  ${name}: [\\s\\S]*?(/projects/[^\`]*)\``).exec(api);

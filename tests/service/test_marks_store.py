@@ -181,6 +181,7 @@ HOSTILE = {
     "sha": said(GOOD | {"sha256": "x"}),
     "shown": said(GOOD | {"shown": "map"}),
     "after": said(GOOD | {"after_figure": 1}),
+    "number past a float": said(GOOD | {"x": 10**400}),
     "twice": said(GOOD, GOOD),
     "too many": said(*[GOOD | {"label": f"P{i}"} for i in range(hand_marks.MOST_MARKS + 1)]),
     "seen no list": said(seen="P1"),
@@ -199,7 +200,9 @@ def test_a_broken_or_huge_marks_file_is_said_and_the_report_still_answers(client
     for text in ("{", " " * (check_points.MOST_BYTES + 1)):
         path.write_text(text)
         found = m.report(client, pid)
-        assert error(found) is not None
+        # What is shown cannot be recorded, so no error is shown.
+        assert error(found) is None
+        assert "marks.json cannot be read" in found["placement"]["line"]
         assert any("marks made by hand are not used" in n for n in found["placement"]["notes"])
         assert m.overview(client, pid)["error"]
         got = client.put(
@@ -255,7 +258,8 @@ def test_the_model_is_placed_by_the_third_marked_control_point(client):
         state = m.report(client, pid)["placement"]["state"]
         assert state == ("placed" if n == 3 else "not-placed"), n
     notes = m.report(client, pid)["placement"]["notes"]
-    assert "All marked by hand." in notes and "3 points are not yet marked." in notes
+    assert "Of the 3 points: all marked by hand." in notes
+    assert "3 points are not yet marked." in notes
 
 
 def test_a_mark_changes_the_report_and_the_passes_record(client):
@@ -281,7 +285,7 @@ def test_file_and_hand_are_each_counted(client):
     pid = m.start(client, m.csv_of(seen))
     m.mark_all(client, pid, m.LABELS[3:], [0, 1, 2])
     notes = m.report(client, pid)["placement"]["notes"]
-    assert "3 marked by hand, 3 from the file." in notes
+    assert "Of the 6 points: 3 marked by hand, 3 from the file." in notes
 
 
 def test_a_hand_mark_on_a_point_seen_once_gives_every_label_a_role(client):
@@ -298,3 +302,32 @@ def test_a_hand_mark_on_a_point_seen_once_gives_every_label_a_role(client):
     other = m.start(client, m.csv_of(seen))
     m.mark(client, other, "P6", 2)
     assert m.report(client, other)["roles"] == first
+
+
+def test_a_catalog_row_without_a_size_leaves_the_mark_unused_and_answers(client):
+    pid = m.start(client)
+    m.mark_all(client, pid, ["P1"], [0, 1])
+    with client.app.state.store.get(pid).db() as conn:
+        conn.execute("update photos set width = null, height = null where id = ?", (m.photo_id(0),))
+    (unused,) = m.overview(client, pid)["unused"]
+    assert unused["why"] == "the photograph's size has changed since it was marked"
+
+
+def test_a_unit_that_is_no_word_is_read_as_unknown(client):
+    pid = m.start(client)
+    (folder(client, pid) / "given.json").write_text('{"unit": []}')
+    assert m.report(client, pid)["given"]["unit"] == "unknown"
+
+
+def test_roles_once_given_stay_when_the_mark_that_gave_them_goes(client):
+    seen = m.csv_of([(label, i) for label in m.LABELS[:4] for i in (2, 4)])
+    one = m.start(client, seen)
+    m.mark(client, one, "P5", 3)
+    given = m.report(client, one)["roles"]
+    assert m.unmark(client, one, "P5", 3).status_code == 200
+    assert m.report(client, one)["roles"] == given
+    two = m.start(client, seen)
+    m.mark(client, two, "P6", 3)
+    m.mark(client, two, "P5", 3)
+    assert m.unmark(client, two, "P6", 3).status_code == 200
+    assert m.report(client, two)["roles"] == given and set(given) == set(m.LABELS)

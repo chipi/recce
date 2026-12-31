@@ -916,7 +916,7 @@ def add_routes(
 
         def factor() -> float | None:
             scales = measure_api.Scales(project, runtime(project).snapshot)
-            return scales.effective(rec.name)["factor"]
+            return scales.effective(rec.name, serve=False)["factor"]
 
         return {
             "name": project.name,
