@@ -6,7 +6,7 @@ import type { RunRow } from './api.ts';
 export const RUNS_EVERY_MS = 15_000;
 
 export const END_ASK =
-  'End this run? It takes no more photographs. A phone still capturing into it has to finish and start a new capture; what it has not sent stays on the phone.';
+  'End this run? It takes no more photographs. Those a phone still holds for it are refused: they stay on the phone, marked rejected, and cannot be sent into this run again. A phone still capturing into it has to finish and start a new capture.';
 
 /** An open capture: an import ends its own runs. */
 const open = (run: RunRow) => run.ended_at === null && !run.import;
