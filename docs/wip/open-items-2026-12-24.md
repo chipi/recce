@@ -1,5 +1,7 @@
 # Open items (2026-12-24)
 
+> Not kept up since 2026-12-26. The current list is [open work, 2026-12-31](open-2026-12-31.md).
+
 Working note: every open item from the owner's feedback and the plans of 2026-12-24 in one list, so
 none is dropped. Plans with detail: [products and nodes](plan-products-and-nodes-2026-12-24.md),
 [underwater flows](underwater-flows-2026-12-24.md),

@@ -412,6 +412,17 @@ def culled(project: Project, run_id: str) -> set[tuple[str, str]]:
     return {(r[0], r[1]) for r in rows}
 
 
+def culled_photo(project: Project, run_id: str, sha256: str) -> str | None:
+    """The id of the run's deleted photograph with these bytes."""
+    with project.db() as conn:
+        row = conn.execute(
+            "select item_id from inventory where scope = ? and scope_id = ? and role = 'image'"
+            " and sha256 = ?",
+            (CULL, run_id, sha256),
+        ).fetchone()
+    return row[0] if row else None
+
+
 def highest_culled_index(project: Project, run_id: str) -> int:
     """A deleted photograph's number is not given to another: its batch can come back."""
     with project.db() as conn:

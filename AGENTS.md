@@ -19,7 +19,7 @@ An open-source reconstruction engine that turns photographs into 3D models (came
 | `docs/LICENSING.md` | The licensing boundary rules |
 | `src/recon/` | The engine package (`recon`): preview, Studio service, Recce server, render agent, the Studio's own server and node (`local`), stages, share gateway, the ruler, the coach, the MCP server; `recon studio|server|agent|share|verify|ruler|coach|mcp` |
 | `tests/` | Tests for `src/recon` |
-| `prototypes/RC-P<n>-<slug>/` | Step 0 prototypes, one folder each |
+| `prototypes/RC-P<n>-<slug>/` | Step 0 prototypes and later ones, one folder each |
 | `mockups/RC-M<n>-<slug>/` | Step 0 UX mock-ups, one folder each ([plan](docs/wip/visual-ideas.md)) |
 | `scripts/` | Repo tooling, such as `check_docs.sh`, `simulate_phone.py`, which replays a dataset as the phone, and `build-openmvs-image.sh`, which builds the image a node runs its dense mesh from |
 | `apps/studio/` | The Studio web UI (SvelteKit), served by `recon studio --ui` |
@@ -111,7 +111,8 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make docs-check` | `scripts/check_docs.sh`: links, voice, per-artifact rules, private-guide leak, tracked data |
 | `make check` | lint + test-groups + ui + docs + docs-check; ends with `CHECK: PASS` or `CHECK: FAIL` |
 | `make dist` | The render-agent build a Studio serves: the wheel, and per platform a Python and every wheel, into `dist/agent/` |
-| `make clean` | Removes caches and build output |
+| `make apps` | Fetches the desktop apps GitHub last built into `dist/apps/` (git-ignored): the Mac `.dmg`, the Linux `.deb` and `.tar.gz` |
+| `make clean` | Removes caches and build output, `dist/apps/` included |
 
 CI (`.github/workflows/ci.yml`) runs every step of `make check` on a pull request: `ci` (lint, UI, docs), and `tests`, four jobs with two of the eight groups each. See "Branching" for when to run what. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
 

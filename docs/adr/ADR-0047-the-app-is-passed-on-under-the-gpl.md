@@ -62,7 +62,6 @@ GPL version 3 and not with version 2.
 - The app is not published in the Mac App Store, whose terms add limits the GPL does not allow.
 - The server-only build (`dist/server`) carries no pycolmap and is not touched.
 - A release page states both terms. None is published yet.
-- Not settled, and listed in the inventory: the render-node build carries neither the GPL text
-  nor the list yet; whether the project keeps the other parts' source
+- Not settled, and listed in the inventory: whether the project keeps the other parts' source
   archives beside each release; how a signed Mac app lets a person replace an LGPL library; whether
   fetching AGPL OpenMVS on a click carries a duty. No lawyer has read any of it.

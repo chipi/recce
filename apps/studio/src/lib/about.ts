@@ -17,15 +17,23 @@ const COMPUTER: Record<ThisComputer['state'], string> = {
 export function versionRows(a: About): [string, string][] {
   return [
     ['Recce', a.version],
-    // The packaged app notes no build id of its own: its version names it.
-    ['Build', a.build ?? (a.packaged ? 'not noted' : 'none (a checkout)')],
-    ['Runs', a.packaged ? 'the packaged app' : 'from source'],
+    // A built copy notes no build id of its own: its version names it.
+    ['Build', a.build ?? (a.packaged || a.installed ? 'not noted' : 'none (a checkout)')],
+    ['Runs', a.packaged ? 'the packaged app' : a.installed ? 'an installation' : 'from source'],
     ['System', `${SYSTEMS[a.system] ?? a.system} ${a.release}, ${a.machine}`],
     ['Python', a.python],
     ['Phone API', `${a.api}, apps from ${a.min_app_api}`],
     ['Server and node here', COMPUTER[a.this_computer.state] ?? a.this_computer.state],
     ...a.programs.map((p): [string, string] => [p.title, p.version])
   ];
+}
+
+/** The terms this copy is passed on under, as its build wrote them. */
+export function termsLine(a: About): string {
+  const { package: under, source } = a.licence;
+  return under
+    ? `This copy is passed on under ${under}; the source is ${source}.`
+    : `The desktop app is passed on under GPL-3.0-or-later; the source is ${source}.`;
 }
 
 export function detailsText(a: About): string {

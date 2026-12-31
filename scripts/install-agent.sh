@@ -149,6 +149,9 @@ PYTHON="$STAGE/python/bin/python3"
   --no-deps --require-hashes -r requirements.txt)
 "$PYTHON" -m pip install --quiet --disable-pip-version-check --no-index --no-deps "$WORK/$WHEEL"
 cp "$WORK/manifest.json" "$STAGE/python/recce-build.json"
+# What this build carries and on what terms, with the GPL text where a part asks for it.
+"$PYTHON" -I -B -m recon.licences "$STAGE/licenses" > /dev/null 2>&1 ||
+  echo "   the list of licences could not be written"
 # The restart below would cut off a task, and a new pairing would refuse its result.
 if [ -z "$NOW" ] && [ -d "$DIR" ]; then
   limit=${RECCE_INSTALL_WAIT_S:-21600}

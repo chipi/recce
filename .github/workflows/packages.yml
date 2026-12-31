@@ -2,7 +2,8 @@ name: packages
 
 # The desktop app's packages, built and started on a clean machine of each system. On a release tag
 # and by hand only (owner, 2026-12-30): never on a pull request or a push of a branch, and no part
-# of what `main` asks for. It publishes nothing.
+# of what `main` asks for. It publishes nothing: the packages are kept with the run for 30 days, for
+# those who may read the repository's Actions (owner, 2026-12-31).
 on:
   push:
     tags: ["v*"]
@@ -58,6 +59,13 @@ jobs:
           app="$PWD/dist/test/signed-copy/signed.app/Contents"
           "$app/Resources/engine/bin/python3" -I -B scripts/smoke_app.py \
             --app "$app/MacOS/Recce Studio" --root "$PWD/dist/test/hardened"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: recce-studio-mac
+          path: dist/desktop/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
 
   linux:
     name: linux
@@ -95,3 +103,12 @@ jobs:
               --app /opt/recce-studio/recce-studio --root "$PWD/dist/test/$end" --end "$end" \
               --wrapper "xvfb-run -a"
           done
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: recce-studio-linux
+          path: |
+            dist/desktop/*.deb
+            dist/desktop/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

@@ -670,6 +670,29 @@ def test_a_run_ended_by_hashes_does_not_ask_for_a_deleted_photograph(client, pro
     assert client.post(url, json={"manifest": {"sha256": hashes}}).status_code == 200
 
 
+def test_a_rejected_photograph_sent_again_stays_rejected(client, project, run):
+    upload(client, project, run, 1)
+    flag(client, project, run, 1)
+    assert upload(client, project, run, 1).json()["status"] == "duplicate"
+    assert [p["flag"] for p in listed(client, project)["photos"]] == ["rejected"]
+
+
+def test_a_culled_photograph_sent_again_is_held_not_stored_again(client, project, run):
+    """A phone that never heard the answer sends it again: it is in the trash, not new."""
+    first = upload(client, project, run, 1).json()
+    upload(client, project, run, 2)
+    flag(client, project, run, 1)
+    batch = delete_rejected(client, project).json()["trash"].rsplit("/", 1)[1]
+    again = upload(client, project, run, 1)
+    assert again.status_code == 202, again.text
+    assert again.json()["status"] == "duplicate"
+    assert (again.json()["photo_id"], again.json()["sha256"]) == ("000001.png", first["sha256"])
+    assert [p["photo_id"] for p in listed(client, project)["photos"]] == ["000002.png"]
+    back = client.post(f"{API}/projects/{project}/trash/{batch}/restore").json()
+    assert back == {"restored": 1, "skipped": 0}
+    assert listed(client, project)["counts"]["rejected"] == 1
+
+
 # A move that was cut off
 
 

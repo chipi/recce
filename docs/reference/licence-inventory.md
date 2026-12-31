@@ -55,7 +55,7 @@ FreeType under its own FTL and not GPL-2.0.
 
 | Duty | From | How it is met |
 |---|---|---|
-| The GPL text travels with the package | GPL | `COPYING` in the app's resources, put there by the build |
+| The GPL text travels with the package | GPL | `COPYING` in the app's resources and, on Linux, at the top of the package, put there by the build. A render node's installation writes it into its own folder, with its list (`licenses/`) |
 | Every part and its terms are named | all | `licenses/THIRD-PARTY.md` and `third-party.json`, written from what is in the package (`src/recon/licences.py`) |
 | Each part's own notice and licence text travel with it | permissive, LGPL, MPL, OFL | Left where the part's maker put them: its `.dist-info` folder, `electron-licenses/`, `studio-ui/licenses/` |
 | The source of the package is offered | GPL, LGPL, MPL | Recce's source is the release's tag in this repository. Every other part is unchanged and its source is its maker's, at the version the list names |
@@ -75,13 +75,8 @@ FreeType under its own FTL and not GPL-2.0.
 - **The Mac App Store.** Its terms add limits the GPL does not allow. The app is published as a
   download only.
 - **The GPL and LGPL parts inside pycolmap** are named with the version read from its compiled
-  module on a Mac (SuiteSparse 7.13.0, Ceres at commit fa3e134b01). The Linux wheel's were read for
-  two of the GPL pieces only. pycolmap's own wheel does not state them.
-- **The render-node build** a Studio hands to a node carries the same parts and, today, neither
-  the GPL text nor the list. It needs both before a Studio outside the owner's own machines hands
-  it out.
-- **The Linux package's top folder** still shows Electron's MIT `LICENSE`, with the GPL `COPYING`
-  one folder down in `resources/`. To be put right when the first package is built for release.
+  module (SuiteSparse 7.13.0, Ceres at commit fa3e134b01), the same in the Mac and the Linux build of
+  pycolmap 4.2.1. pycolmap's own wheel does not state them.
 - **OpenMVS.** The app downloads an AGPL program from its makers on a click. Whether that carries
   a duty for Recce is not reviewed.
 - **The list for the Mac** is read from a development environment and not from a built Mac app.

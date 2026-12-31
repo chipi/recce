@@ -22,7 +22,57 @@ Read this box before any number. It can say, for example:
 - which way is up is estimated, or not determined;
 - no reference or check points were given, so accuracy is not checked. The reprojection error
   the live view shows, in pixels, is how well the photographs fit the model, not how accurate the
-  model is;
+  model is. You can [check it against surveyed points](#check-your-model-against-surveyed-points);
+
+## Check your model against surveyed points
+
+If the place was surveyed (with a total station or RTK, say) and you can see the points in your
+photographs, the report can say how far the model is from them. After a full pass, open **Report**
+and press **Add check points**. Give two files and the unit of the points.
+
+The points, one a line, `label,X,Y,Z`; a first line of names is allowed:
+
+```text
+P1,455012.431,434108.220,38.114
+P2,455018.902,434111.645,38.902
+```
+
+Where each point is seen, one a line, `photo,label,x,y`. `x` and `y` are pixels of the photograph
+at its full size, measured from the top left corner of the top left pixel. The photograph is named
+as your file was, with or without its ending:
+
+```text
+DSC02861,P1,3519.27,4519.78
+DSC02862.JPG,P1,3102.50,4470.12
+```
+
+A point needs at least two photographs that the pass placed; more, from well apart, place it better.
+A file is at most 1 MB. Values are separated by commas, and a number is written with plain digits
+and a point for the decimals.
+
+**The points only check the model.** They do not size, move or turn it.
+
+**Read it like this.**
+
+- First, how many points were given and how many could be used, with the reason for each that could
+  not.
+- The error at each point comes from a fit of the model to the *other* points, so a point never
+  judges itself. The report gives the typical (median) and the largest. This needs four usable
+  points. With three, the model can be fitted and nothing independent can be said.
+- A point more than three times the median is named. It stays in the figures: look at whether it was
+  marked or surveyed wrongly.
+- Where the model has a size of its own, the report says how much larger or smaller it is than the
+  points say, never finer than the points can tell. Where it has none, or the unit of the points is
+  unknown, the check sized it for itself only.
+- **The model does not fit these points** means they stay far apart however the model is fitted.
+  Check the unit and the coordinates, the labels, and where each point is seen.
+- Points nearly on a line say nothing of the model away from that line, and the report warns of it.
+- The table also says how many pixels off each point is in its own photographs: a large number
+  points at a point marked wrongly.
+
+The line about the check that a share, the phone and an assistant read says the same of the size.
+
+The figure speaks for the part of the model among your points, not for what lies far from them.
 
 ## Placed, partial, poor, failed
 

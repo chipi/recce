@@ -86,7 +86,9 @@ direction. A legend under it, on one line where it fits.
 - [x] With more than three tasks, three are marked until "Show all".
 - [x] The cards are readable while the surface loads.
 - [x] The phone's page stays under 5 MB with a surface of 120,000 triangles.
-- [ ] Every control works from the keyboard in both themes.
+- [x] Every control works from the keyboard in both themes. (2026-12-31, one project, in a test
+      browser: P switches the plan, Tab reaches all 86 controls of the page, each shows its ring,
+      Enter on a card moves the view.)
 - [ ] Read outdoors on a phone, on a real project.
 
 Measured on generated passes, from a Studio on the same machine: the phone's page loads 3.7 MB with a

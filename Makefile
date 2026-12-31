@@ -1,5 +1,5 @@
 # Run `make` or `make help` to list targets.
-.PHONY: help setup lint format test test-groups test-fast test-deep ui docs docs-serve docs-check check clean dist
+.PHONY: help setup lint format test test-groups test-fast test-deep ui docs docs-serve docs-check check clean dist apps
 
 help:
 	@echo "Recce development targets:"
@@ -17,6 +17,7 @@ help:
 	@echo "  make docs-check   scripts/check_docs.sh (links, voice, artifact rules, data leaks)"
 	@echo "  make check        lint + test + ui + docs + docs-check (the full local gate)"
 	@echo "  make dist         the agent and server builds a Studio serves: Python and wheels per platform"
+	@echo "  make apps         fetch the desktop apps GitHub last built (Mac, Linux) into dist/apps/"
 	@echo "  make clean        remove caches and build output"
 
 setup:
@@ -94,6 +95,15 @@ dist:
 	cp scripts/install-server.sh dist/server/server.sh
 	uv run python scripts/dist_manifest.py dist/server
 	@echo "dist: DONE"
+
+# The packages of the newest green run of the packages workflow, to hand to someone: the Mac .dmg,
+# the Linux .deb and .tar.gz. `RUN=<id>` takes another run. Needs `gh`, signed in.
+apps:
+	@run=$${RUN:-$$(gh run list --workflow packages --status success --limit 1 --json databaseId --jq '.[0].databaseId')}; \
+	test -n "$$run" || { echo "apps: no green run of the packages workflow"; exit 1; }; \
+	rm -rf dist/apps && mkdir -p dist/apps && gh run download "$$run" --dir dist/apps && \
+	gh run view "$$run" --json headSha,headBranch,createdAt --jq '"apps: run '"$$run"' of \(.headBranch) at \(.headSha[0:12]), \(.createdAt)"' | tee dist/apps/BUILD.txt
+	@ls -lh dist/apps/*/
 
 clean:
 	rm -rf site build dist .pytest_cache .pytest-tmp .ruff_cache .coverage htmlcov

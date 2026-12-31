@@ -84,6 +84,7 @@ from recon.service import (
     backup_api,
     browse,
     catalogs_api,
+    check_points,
     client_json,
     develop_api,
     downloads,
@@ -108,6 +109,7 @@ from recon.service import (
     phone_passes,
     programs_api,
     renditions,
+    retry,
     servers,
     servers_api,
     setup_api,
@@ -1158,7 +1160,8 @@ def store_upload(
     source: tuple[str, int] | None = None,
 ) -> tuple[dict, bool]:
     """Store one checked photograph in a run: (photo, new). Bytes the run already holds are
-    answered with the held photograph, as a phone's retry after a lost answer needs."""
+    answered with the held photograph, as a phone's retry after a lost answer needs; so are
+    a capture's bytes that the person has since deleted from the run."""
     _, data, fmt, sha, size, extras = up
     with rt.upload_lock:
         keys = project.photo_keys(run_id)
@@ -1166,6 +1169,9 @@ def store_upload(
             if held_sha == sha:
                 _check_same_maps(project, run_id, held_id, extras)
                 return {"photo_id": held_id, "sha256": sha}, False
+        # An import leaves out what was deleted before it gets here, unless it is asked back.
+        if scope == "run" and (gone := library.culled_photo(project, run_id, sha)):
+            return {"photo_id": gone, "sha256": sha}, False
         idx = record.get("index")
         if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0:
             used = max((k[0] for k in keys), default=0)
@@ -1735,10 +1741,19 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return rows
         return rows + [_damaged_row(fault) for fault in damaged]
 
+    def receiving(project: Project) -> set[str]:
+        """The runs a photograph arrived for lately. Held in memory: after a restart no open run
+        is said to receive until one does."""
+        return {run for pid, run in traffic.captured(activity.CAPTURE_S) if pid == project.id}
+
     @protected.get("/projects/{project_id}")
     def project_detail(project_id: str) -> dict:
         project = project_of(project_id)
         detail = project.detail()
+        lately = receiving(project)
+        for row in detail["runs"]:
+            if row["ended_at"] is None:
+                row["receiving"] = row["run_id"] in lately
         if lost := forgotten.lost_of(project):
             detail["lost"] = lost
         if (rt := runtimes.get(str(project.path))) is not None:
@@ -2206,6 +2221,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         _may_end(run, phone_of(request))
         if run["ended_at"]:
             return {"ok": True, "inventory": integrity.ended_inventory(project, run_id)}
+        # What the Studio's page knows of a run is seconds old: a phone's run that is receiving
+        # is not ended under it. The phone itself is never refused this way.
+        by_a_phone = str(run["notes"] or "").startswith(empty_runs.made_by(""))
+        if phone_of(request) is None and by_a_phone and run_id in receiving(project):
+            raise HTTPException(409, "Photographs are still arriving for this run.")
         body = body or EndBody()
         try:
             manifest = client_json.end_manifest(body.manifest)
@@ -3953,6 +3973,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         scales = measure_api.Scales(rt.project, rt.snapshot)
         rec = reconstruction or scales.current()[kind] or measure.PREVIEW
         shown = measure_api.presented(sheet, scales.effective(rec))
+        judged_on = None
+        if kind == "full":
+            judged_on = folder or rt.project.latest_reconstruction("full", status="done")
+        shown = check_points.in_sheet(rt.project, judged_on, shown)
         if kind == "full" and (found := placement.stated(sheet)):
             shown["outcome"] = found
         if kind == "full" and phone_of(request) is None:
@@ -4284,10 +4308,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         off: tuple[str, ...] = (),
         recorded: str | None = None,
         here: bool = False,
+        ref: dict | None = None,
+        snapshot: dict | None = None,
     ) -> dict:
         """`off`: product steps of the project's workflow this job goes without; an addition
         sets its own. `recorded`: the shipped workflow the job is of, where that is not the
-        project's."""
+        project's. `ref` and `snapshot`: a job tried again keeps its workflow version and its
+        description of the capture."""
         project = project_of(project_id)
         if project.photo_count() == 0:
             raise HTTPException(409, "the project has no photographs")
@@ -4298,7 +4325,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project.layout.require("originals")
         project.layout.require("results", write=True)
         _refuse_forgotten(project)
-        ref = dict(project.workflow)
+        ref = dict(ref or project.workflow)
         add = _added(body)
         # An addition makes what was named and what the pass holds, not all the workflow has on.
         has_depth = any(p["depth_file"] for p in project.photos())
@@ -4313,6 +4340,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             products, params, resolved = _from_workflow(workflows, ref, steps, project, off)
         # Read now: the workflow may be saved again or deleted while the pass runs.
         used_workflow = workflows.get(ref["id"], ref["version"])
+        asked = {"workflow": {"id": ref["id"], "version": ref["version"]}, "recorded": recorded}
+        asked |= {"off": list(off), **body.model_dump()}
+        # The pass an addition is for: tried again, it is for that one or none.
+        asked["onto"] = adding.get("onto")
         ref, params = _recorded_as(workflows, recorded, ref, params)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
@@ -4327,6 +4358,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "full_pass", link["server"], ref | ({"develop": used} if used else {})
         )
         _record_from_scratch(project, job_id, body)
+        retry.keep(project, job_id, **asked)
         products_mod.remember(project, job_id, server={"id": link["id"]})
         chosen = pass_record.begin(project, ref, used_workflow, resolved)
         products_mod.remember(project, job_id, chosen=chosen)
@@ -4347,7 +4379,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             products=wanted,
             params=params,
             leave_out=body.products is None,
-            snapshot=adding.get("snapshot"),
+            snapshot=adding.get("snapshot") or snapshot,
             from_scratch=body.from_scratch,
             keep_cameras="previous" in adding,
         )
@@ -4409,7 +4441,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         steps = [*add, *held]
         if previous is None:
             return {"steps": steps, "redo": False}
-        had = {"had_pass": True}
+        had = {"had_pass": True, "onto": previous.name}
         if why:
             dropped = products_mod.not_kept(sheet, steps, why, resolved, view or {}, **of)
             return had | {"steps": steps, "redo": True, "dropped": dropped}
@@ -4454,8 +4486,24 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             with_label(j)
             | {"on_server": bool(project.server_job(j["job_id"]))}
             | job_outcome(project, j)
+            | retry.offer(project, j)
             for j in project.jobs()
         ]
+
+    @protected.post("/projects/{project_id}/jobs/{job_id}/retry", dependencies=owner)
+    def retry_job(project_id: str, job_id: str, request: Request) -> dict:
+        with switch_lock:
+            asked, snapshot = retry.asked_of(project_of(project_id), workflows, job_id)
+            body = FullPassBody(**{k: asked[k] for k in FullPassBody.model_fields if k in asked})
+            return start_full_pass(
+                project_id,
+                body,
+                off=tuple(asked.get("off") or ()),
+                recorded=asked.get("recorded"),
+                here=import_api.is_local(request),
+                ref=asked["workflow"],
+                snapshot=snapshot,
+            )
 
     @protected.delete("/projects/{project_id}/jobs/{job_id}/server", dependencies=owner)
     def delete_server_job(project_id: str, job_id: str) -> dict:
@@ -4624,6 +4672,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             sheet = {**sheet, "scale": {"statement": said}}
             if found["state"] == "from-reference":
                 sheet["limits"] = measure_api.sized_limits(sheet.get("limits"))
+        sheet = check_points.in_sheet(project, rec, sheet)
         try:
             glb = share_mod.to_glb(mesh.read_bytes(), mesh.suffix)
         except share_mod.MeshError as exc:
@@ -5012,6 +5061,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner, named_pass)
+    check_points.add_routes(protected, project_of, runtime, owner, named_pass)
     passes_of_phones = phone_passes.Studio(
         home=catalogs.home,
         project_of=project_of,

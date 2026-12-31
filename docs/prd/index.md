@@ -11,6 +11,7 @@ audiences, promises and principles. A PRD is a short argument for one experience
 | [PRD-0001 Large sets](PRD-0001-large-sets.md) | Draft |
 | [PRD-0002 The phone in the field](PRD-0002-the-phone-in-the-field.md) | Draft |
 | [PRD-0003 From photographs to a finished result](PRD-0003-from-photographs-to-a-finished-result.md) | Draft, nothing built |
+| [PRD-0004 True measures](PRD-0004-true-measures.md) | Draft |
 
 The surfaces below need one each; the order follows the first build's path.
 

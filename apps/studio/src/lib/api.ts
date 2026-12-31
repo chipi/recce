@@ -1,6 +1,7 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
+import type { CheckPoints, Unit } from './checkPoints.ts';
 import type { BackupChoice, BackupContents, BackupStatus, Brought } from './backup.ts';
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
@@ -123,6 +124,8 @@ export type About = {
   version: string;
   build: string | null;
   packaged: boolean;
+  /** A node's or a server's installation, which carries its build's list. */
+  installed: boolean;
   python: string;
   system: string;
   release: string;
@@ -137,7 +140,7 @@ export type About = {
 export type LicencePart = { name: string; version: string; kind: string; licence: string; family: string; permissive: boolean | null; in: string[] };
 export type LicenceFamily = { name: string; licences: string; asks: string; parts: number };
 /** `package` is null for a run from source, which passes nothing on. */
-export type Licences = { from: 'package' | 'environment'; package: string | null; source: string; families: LicenceFamily[]; components: LicencePart[] };
+export type Licences = { from: 'package' | 'installation' | 'environment'; package: string | null; source: string; families: LicenceFamily[]; components: LicencePart[] };
 
 /** The server and node the Studio runs on its own computer (ADR-0043). */
 export type ThisComputer = {
@@ -606,6 +609,8 @@ export interface Job {
   stages?: JobStage[];
   warnings?: string[];
   result?: Record<string, unknown> | null;
+  /** In the list, on a failed or cancelled job that can be tried again as it was asked. */
+  retry?: { from_scratch: boolean };
 }
 
 export interface PhotoRef {
@@ -644,6 +649,8 @@ export interface RunRow {
   started_at: string;
   ended_at: string | null;
   photos: number;
+  /** Of an open run: a photograph arrived in the last minute. */
+  receiving?: boolean;
   /** What an import found in its folder; only on a run an import made. */
   import?: ImportCounts;
   /** The capture times an import split its runs by, or `undated`; only on a run an import made. */
@@ -1014,6 +1021,10 @@ export const api = {
     }
   ) => request<{ id: string }>(`/projects/${id}/scale-reference`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteReference: (id: string, rid: string) => send(`/projects/${id}/scale-references/${enc(rid)}`, { method: 'DELETE' }),
+  checkPoints: (id: string, signal?: AbortSignal, pass: string | null = null) => request<CheckPoints>(`/projects/${id}/check-points${ofPass(pass)}`, { signal }),
+  giveCheckPoints: (id: string, body: { points?: string; observations?: string; unit: Unit }) =>
+    request<CheckPoints>(`/projects/${id}/check-points`, { method: 'PUT', body: JSON.stringify(body) }),
+  removeCheckPoints: (id: string) => send(`/projects/${id}/check-points`, { method: 'DELETE' }),
   passCameras: (id: string, signal?: AbortSignal, pass: string | null = null) => request<PassView>(`/projects/${id}/full-pass/cameras${ofPass(pass)}`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),
@@ -1074,6 +1085,10 @@ export const api = {
   /** The last pass again with these catalogue steps switched on; `redo`: it was out of date. */
   addProducts: (id: string, add: string[]) =>
     request<{ job_id: string; redo: boolean }>(`/projects/${id}/full-pass`, json({ add })),
+  /** A new pass that asks for what this failed or cancelled one did. */
+  retryJob: (id: string, jobId: string) =>
+    request<{ job_id: string }>(`/projects/${id}/jobs/${jobId}/retry`, { method: 'POST' }),
+  endRun: (id: string, runId: string) => request<{ ok: boolean }>(`/projects/${id}/runs/${runId}/end`, { method: 'POST' }),
   cancelJob: (id: string, jobId: string) =>
     request<{ job_id: string; state: JobState }>(`/projects/${id}/jobs/${jobId}/cancel`, { method: 'POST' }),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),

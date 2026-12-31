@@ -132,9 +132,14 @@ put(ui, 'studio-ui');
 put(licences, 'licenses');
 put(path.join(desktop, 'python', 'supervised.py'), path.join('launcher', 'supervised.py'));
 // The package is passed on under the GPL (ADR-0047); Recce's own source stays MIT.
-put(path.join(desktop, 'assets', 'GPL-3.0.txt'), 'COPYING');
+put(path.join(licences, 'COPYING'), 'COPYING');
 put(path.join(repo, 'LICENSE'), 'LICENSE-MIT-recce-source.txt');
-for (const file of ['LICENSE', 'LICENSES.chromium.html']) put(path.join(packed, file), path.join('electron-licenses', file));
+for (const file of ['LICENSE', 'LICENSES.chromium.html']) {
+  put(path.join(packed, file), path.join('electron-licenses', file));
+  // On Linux these lie at the top of what a person unpacks, where they read as the package's terms.
+  if (!mac) rmSync(path.join(packed, file));
+}
+if (!mac) cpSync(path.join(licences, 'COPYING'), path.join(packed, 'COPYING'));
 
 // What a stock Electron lets another program do with the app's own permissions is switched off, and
 // the app's code is read only from the archive whose digest the packager recorded.

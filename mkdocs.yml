@@ -90,6 +90,7 @@ nav:
       - PRD-0001 Large sets: prd/PRD-0001-large-sets.md
       - PRD-0002 The phone in the field: prd/PRD-0002-the-phone-in-the-field.md
       - PRD-0003 From photographs to a finished result: prd/PRD-0003-from-photographs-to-a-finished-result.md
+      - PRD-0004 True measures: prd/PRD-0004-true-measures.md
   - UX:
       - uxs/index.md
       - RC-IA Information architecture: uxs/RC-IA.md
@@ -144,6 +145,7 @@ nav:
       - ADR-0045 The only computer works on battery: adr/ADR-0045-the-only-computer-works-on-battery.md
       - ADR-0046 Native programs, the point distance and the program's name: adr/ADR-0046-native-programs-are-run-as-they-are-and-named.md
       - ADR-0047 The app is passed on under the GPL: adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md
+      - ADR-0048 Check points are given to a project: adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
@@ -211,7 +213,9 @@ nav:
       - Visual ideas: wip/visual-ideas.md
       - "Underwater flows: dive to print": wip/underwater-flows-2026-12-24.md
       - "Plan: cameras, scale, print": wip/plan-cameras-scale-print-2026-12-24.md
-      - "Open items": wip/open-items-2026-12-24.md
+      - "Open work, 2026-12-31": wip/open-2026-12-31.md
+      - Open rows checked against the code: wip/open-rows-checked-2026-12-31.md
+      - "Open items, 2026-12-24": wip/open-items-2026-12-24.md
       - "Plan: workflows and develop": wip/plan-workflows-develop-2026-12-24.md
       - "Plan: catalogs and storage": wip/plan-catalogs-2026-12-24.md
       - "Plan: a learned matcher (version 2)": wip/plan-learned-matcher-2026-12-25.md

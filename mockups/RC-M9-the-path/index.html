@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>RC-M9 The path: six steps from photographs to a result</title>
+<style>
+/* Tokens copied from apps/studio/src/app.css. */
+:root, .scene {
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px;
+  --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 14px; --fs-xl: 16px; --fs-2xl: 20px;
+  --r-1: 4px; --r-2: 6px; --r-3: 8px; --r-pill: 999px;
+  --dur-fast: 120ms; --dur: 180ms; --ease: cubic-bezier(.2, 0, 0, 1);
+  --ui: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --serif: "IBM Plex Serif", Georgia, serif;
+
+  --bg-app: #0b0d10; --bg-panel: #111419; --bg-raised: #161a21; --bg-field: #1b2029; --bg-hover: #212734;
+  --border: #212733; --border-strong: #2c3442;
+  --text: #e6e9ef; --text-dim: #9aa3b2; --text-faint: #8a93a3;
+  --accent: #7cc4ff; --accent-soft: rgba(124, 196, 255, .14);
+  --new: #ffb36b; --new-soft: rgba(255, 179, 107, .14); --truth: #5ee0a0; --warn: #ffcf5c; --error: #ff7a7a;
+  --accent-ink: var(--accent); --new-ink: var(--new); --truth-ink: var(--truth);
+  --warn-ink: var(--warn); --error-ink: var(--error);
+  --on-fill: #1a1206; --on-photo: #fff;
+  /* Words on the solid blue: the scene's blue is too light for white and too dark for ink. */
+  --button: var(--accent); --on-button: #1a1206;
+  --view-glow: #141a24; --view-edge: var(--bg-app); --bg-label: rgba(12, 15, 20, .86); --scrim: rgba(5, 7, 10, .55);
+  --shadow-pop: 0 20px 60px rgba(0, 0, 0, .5); --seg-shadow: 0 1px 2px rgba(0, 0, 0, .3);
+  --grid-major: #2c3442; --grid-minor: #1b2029; --surface-tint: #9aa3b2;
+  /* The scene's own colours: one per run, one per gap kind (each asks for a different thing on
+     site), the camera placed by the phone only, and the pins' outline and number. */
+  --unconfirmed: #8a93a3; --pin-stroke: #0c0f14; --pin-text: #0c0f14;
+  /* The plan before the next pass (UXS-0002): amber is measured, green suggested. */
+  --plan-weak: #ffb000; --plan-stand: #5ee0a0; --plan-photo: #7cc4ff; --plan-seen: #ffffff; --plan-ink: #171002;
+  /* The workflow's six phases; each is also text, so it holds 4.5:1 on its own tint. */
+  /* Develop: the eight HSL bands, and what the two white balance scales run between. */
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg-app: #eef0f3; --bg-panel: #f8f9fb; --bg-raised: #ffffff; --bg-field: #eceff3; --bg-hover: #e3e7ed;
+  --border: #dde1e7; --border-strong: #c9cfd8;
+  --text: #161a21; --text-dim: #4f5868; --text-faint: #5d6677;
+  --accent: #1f7ad6; --accent-soft: rgba(31, 122, 214, .12);
+  --new: #d9711c; --new-soft: rgba(217, 113, 28, .12); --truth: #18a865; --warn: #8a5a00; --error: #d23b3b;
+  --accent-ink: #175fb0; --new-ink: #9a4a00; --truth-ink: #0a7142; --warn-ink: #7a5000; --error-ink: #b42323;
+  --on-fill: #1a1206; --button: #175fb0; --on-button: #ffffff;
+  --view-glow: #f4f6f8; --view-edge: #d5dae1; --bg-label: rgba(255, 255, 255, .92); --scrim: rgba(20, 24, 32, .35);
+  --shadow-pop: 0 20px 60px rgba(20, 24, 32, .2); --seg-shadow: 0 1px 2px rgba(20, 24, 32, .12);
+  --grid-major: #c9cfd8; --grid-minor: #e3e7ed; --surface-tint: #7c8594;
+  --unconfirmed: #7c8594; --pin-stroke: #ffffff; --pin-text: #10141a;
+  --plan-weak: #f0a000; --plan-stand: #0f9d5a; --plan-photo: #1f7ad6; --plan-seen: #161a21;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg-app); color: var(--text); font: var(--fs-lg)/1.45 var(--ui); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+button, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .45; }
+:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 2px; }
+h1, h2, h3, p { margin: 0; font-weight: 600; text-wrap: balance; }
+p { font-weight: 400; text-wrap: pretty; }
+h2 { font-size: var(--fs-2xl); line-height: 1.25; }
+h3 { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); }
+.dim { color: var(--text-dim); }
+.faint { color: var(--text-faint); font-size: var(--fs-sm); }
+.mono { font-family: var(--mono); font-size: var(--fs-sm); }
+.shell { display: flex; flex-direction: column; min-height: 100%; }
+.app { height: calc(100vh - 86px); min-height: 640px; display: flex; flex-direction: column; min-width: 0; }
+
+.btn { min-height: 32px; padding: var(--sp-1) var(--sp-4); border-radius: var(--r-2); border: 1px solid var(--border-strong); background: var(--bg-field); display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); text-align: center; }
+.btn:hover:not(:disabled) { background: var(--bg-hover); }
+.btn.go { background: var(--button); border-color: var(--button); color: var(--on-button); font-weight: 600; }
+.btn.go:hover:not(:disabled) { background: var(--button); filter: brightness(1.08); }
+.btn.on, .btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+.btn.wide { width: 100%; }
+.row { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
+.col { display: flex; flex-direction: column; gap: var(--sp-3); }
+.card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); }
+.chip { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 24px; padding: 0 var(--sp-3); border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--bg-field); color: var(--text-dim); font-size: var(--fs-sm); }
+.chip.warn { color: var(--warn-ink); }
+.chip.ok { color: var(--truth-ink); }
+.chip.err { color: var(--error-ink); }
+.chip.new { color: var(--new-ink); background: var(--new-soft); }
+.example { font-size: var(--fs-xs); color: var(--text-faint); border: 1px dashed var(--border-strong); border-radius: var(--r-1); padding: 0 var(--sp-1); white-space: nowrap; }
+
+/* top bar and the six steps */
+.top { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-5); border-bottom: 1px solid var(--border); background: var(--bg-panel); }
+.top b { font-size: var(--fs-xl); }
+.top .grow { flex: 1; min-width: 0; }
+.steps { display: flex; gap: var(--sp-1); padding: var(--sp-2) var(--sp-4); background: var(--bg-panel); border-bottom: 1px solid var(--border); margin: 0; list-style: none; }
+.steps li { flex: 1; min-width: 0; }
+.step { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: var(--r-3); padding: var(--sp-2) var(--sp-3); display: flex; gap: var(--sp-3); align-items: center; }
+.step:hover { background: var(--bg-hover); }
+.step[aria-current="step"] { background: var(--bg-raised); border-color: var(--border-strong); }
+.step .name { display: block; font-weight: 600; }
+.step .st { display: block; font-size: var(--fs-xs); color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.num { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border-strong); display: grid; place-items: center; font: var(--fs-sm) var(--mono); color: var(--text-dim); }
+.s-done .num { border-color: var(--truth); color: var(--truth-ink); }
+.s-running .num { border-color: var(--accent); color: var(--accent-ink); border-style: dashed; }
+.s-waiting .num { background: var(--new); border-color: var(--new); color: var(--on-fill); font-weight: 600; }
+.s-stale .num { border-color: var(--warn); color: var(--warn-ink); border-style: dashed; }
+.s-failed .num { border-color: var(--error); color: var(--error-ink); }
+.s-waiting .st { color: var(--new-ink); }
+.s-stale .st { color: var(--warn-ink); }
+.s-failed .st { color: var(--error-ink); }
+
+/* desktop body */
+.body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 372px; }
+.stage { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--sp-4); gap: var(--sp-3); }
+.side { border-left: 1px solid var(--border); background: var(--bg-panel); display: flex; flex-direction: column; min-height: 0; }
+.side .scroll { flex: 1; overflow-y: auto; padding: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); }
+.side .foot { border-top: 1px solid var(--border); padding: var(--sp-4) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
+.foot .nav { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.foot .nav .go { flex: 1 1 140px; min-height: 40px; white-space: nowrap; }
+.foot .nav .btn { min-height: 40px; }
+
+/* the picture */
+.scene { position: relative; flex: 1; min-height: 0; background: var(--bg-app); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-3); overflow: hidden; }
+.pic { position: absolute; inset: 0; }
+.pic img, .pic svg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.pic { background: var(--bg-app); }
+.pic .ph:has(+ img:not([hidden])) { visibility: hidden; }
+.ph { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-faint); background: var(--bg-raised); text-align: center; padding: var(--sp-5); }
+.pic img.grey { filter: grayscale(1) contrast(1.05) brightness(1.1); }
+.pic img.splat { filter: saturate(1.15) blur(1px); }
+.pic img.quick { filter: grayscale(1) contrast(.95) blur(1px); }
+.pic img.even { filter: saturate(.85) contrast(.92) brightness(1.08); }
+.pic img.bright { filter: brightness(1.3) contrast(.9); }
+.tag { position: absolute; left: var(--sp-3); top: var(--sp-3); background: var(--bg-label); border-radius: var(--r-pill); padding: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); max-width: calc(100% - 24px); }
+.axes { position: absolute; left: var(--sp-3); bottom: var(--sp-3); width: 56px; height: 56px; }
+.layers { display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
+.layers .why { width: 100%; }
+.mark { fill: var(--plan-weak); stroke: var(--plan-ink); stroke-width: 2; }
+.marktext { fill: var(--plan-ink); font: 600 17px var(--mono); }
+.markline { stroke: var(--plan-weak); stroke-width: 2; }
+.markg { cursor: pointer; }
+.markg.sel .mark { stroke: var(--on-photo); stroke-width: 4; }
+.box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; }
+.box.edge { fill: none; }
+.handle { fill: var(--accent); stroke: var(--pin-stroke); stroke-width: 2; cursor: move; touch-action: none; }
+.lasso { fill: var(--new-soft); stroke: var(--new); stroke-width: 2.5; stroke-dasharray: 8 6; }
+.finger { fill: none; stroke: var(--on-photo); stroke-width: 2.5; opacity: .9; }
+
+/* photographs */
+.grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-2); align-content: start; }
+.thumb { padding: 0; border: 2px solid transparent; border-radius: var(--r-2); background: var(--bg-raised); position: relative; aspect-ratio: 96 / 71; overflow: hidden; container-type: inline-size; }
+.thumb span.ph { font-size: var(--fs-xs); padding: 0; }
+.thumb img { position: absolute; max-width: none; width: 1562.5%; top: -108.45%; }
+.thumb[aria-pressed="false"] { border-color: var(--warn); }
+.thumb[aria-pressed="false"] img { opacity: .3; }
+.thumb em { position: absolute; left: 2%; bottom: 3%; min-width: 24cqw; min-height: 22cqw; display: grid; place-items: center; background: var(--bg-app); color: var(--text); border-radius: var(--r-1); padding: 0 var(--sp-1); font-style: normal; font-size: var(--fs-xs); }
+/* state blocks, advice, passes */
+.state { border: 1px solid var(--border-strong); border-left-width: 4px; border-radius: var(--r-3); padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); background: var(--bg-raised); }
+.state.waiting { border-left-color: var(--new); }
+.state.running { border-left-color: var(--accent); }
+.state.done { border-left-color: var(--truth); }
+.state.stale { border-left-color: var(--warn); }
+.state.failed { border-left-color: var(--error); }
+.bar { height: 4px; background: var(--bg-field); border-radius: var(--r-pill); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.task { display: grid; grid-template-columns: 28px 1fr; gap: var(--sp-3); text-align: left; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-3); }
+.task.sel { border-color: var(--plan-weak); border-left-width: 4px; }
+.disc { width: 26px; height: 26px; border-radius: 50%; background: var(--plan-weak); color: var(--plan-ink); display: grid; place-items: center; font: 600 var(--fs-md) var(--mono); }
+.task b { display: block; font-weight: 600; }
+.enough { display: flex; gap: var(--sp-3); align-items: center; border: 1px solid var(--truth); border-radius: var(--r-3); padding: var(--sp-4); }
+.tick { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--truth); color: var(--on-fill); display: grid; place-items: center; font-size: var(--fs-2xl); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); font-size: var(--fs-xs); color: var(--text-dim); }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: var(--sp-1); }
+.passes { display: flex; flex-direction: column; gap: var(--sp-2); }
+.pass { display: flex; justify-content: space-between; gap: var(--sp-3); border-bottom: 1px solid var(--border); padding-bottom: var(--sp-2); font-size: var(--fs-md); }
+.opt { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-3); text-align: left; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-3); }
+.opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.opt small { grid-column: 1 / -1; color: var(--text-dim); font-size: var(--fs-sm); }
+
+/* report, list, sheets */
+.report { flex: 1; overflow-y: auto; min-height: 0; padding: var(--sp-5); display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--sp-5); align-content: start; }
+.report ul { margin: 0; padding-left: var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-2); }
+.list { flex: 1; overflow-y: auto; padding: var(--sp-6); max-width: 760px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-3); }
+.proj { display: flex; gap: var(--sp-4); align-items: center; text-align: left; background: var(--bg-raised); border: 1px solid var(--border); border-radius: var(--r-3); padding: var(--sp-4); }
+.proj > span:first-child { flex: 1; min-width: 0; }
+.veil { position: absolute; inset: 0; background: var(--scrim); display: grid; place-items: center; padding: var(--sp-5); z-index: 5; }
+.sheet { background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop); padding: var(--sp-6); max-width: 440px; width: 100%; display: flex; flex-direction: column; gap: var(--sp-3); max-height: 100%; overflow-y: auto; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-1) var(--sp-4); margin: 0; }
+.kv dt { color: var(--text-dim); }
+.kv dd { margin: 0; }
+.host { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+/* phone */
+.phonewrap { flex: 1; display: grid; place-items: center; padding: var(--sp-3); }
+.phone { width: 390px; height: 844px; border: 8px solid var(--border-strong); border-radius: 40px; background: var(--bg-app); overflow: hidden; display: flex; flex-direction: column; position: relative; box-sizing: content-box; }
+.phone .top { padding: var(--sp-4) var(--sp-4) var(--sp-2); gap: var(--sp-2); border: 0; }
+.phone .steps { gap: 0; padding: 0 var(--sp-1) var(--sp-1); justify-content: space-between; }
+.phone .steps li { flex: 1 1 auto; }
+.phone .step { flex-direction: column; gap: var(--sp-1); padding: var(--sp-1) 0; align-items: center; min-height: 48px; }
+.phone .step .name { font-size: var(--fs-xs); }
+.phone .step .st { display: none; }
+.phone .scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-3) var(--sp-4) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
+.phone .scroll > * { flex: none; }
+.phone .scene { flex: none; height: 260px; }
+.phone .scene.rich { height: 264px; }
+.phone .foot { border-top: 1px solid var(--border); padding: var(--sp-3) var(--sp-4) var(--sp-5); background: var(--bg-panel); }
+.phone .foot .nav { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.phone .foot .btn { min-height: 48px; }
+.phone .foot .go { flex: 1; font-size: var(--fs-xl); }
+.phone .btn { min-height: 44px; }
+.phone .layers { gap: var(--sp-1); }
+.phone .layers .btn { min-height: 36px; padding: 0 var(--sp-2); font-size: var(--fs-sm); }
+.phone h2 { font-size: var(--fs-2xl); }
+.phone .grid { flex: none; overflow: visible; grid-template-columns: repeat(3, 1fr); }
+.phone .list, .phone .report { padding: var(--sp-4); }
+.marknums { display: flex; gap: var(--sp-2); align-items: center; }
+.marknums button { width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--plan-weak); background: none; font: 600 var(--fs-lg) var(--mono); }
+.marknums button[aria-pressed="true"] { background: var(--plan-weak); color: var(--plan-ink); }
+
+/* mock-up controls: not part of the design */
+.mock { position: sticky; bottom: 0; z-index: 10; border-top: 2px solid var(--warn); background: repeating-linear-gradient(45deg, var(--bg-raised) 0 14px, var(--bg-field) 14px 28px); padding: var(--sp-2) var(--sp-4); display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-5); align-items: center; font-size: var(--fs-sm); min-height: 86px; }
+.mock .btn { min-height: 26px; padding: 0 var(--sp-2); font-size: var(--fs-sm); background: var(--bg-panel); }
+.mock .btn[aria-pressed="true"] { border-color: var(--warn); color: var(--warn-ink); }
+.mock strong { color: var(--warn-ink); font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div class="shell">
+<main id="app"></main>
+<aside id="bar" class="mock" aria-label="Mock-up controls, not part of the design"></aside>
+</div>
+<script>
+'use strict';
+const STEPS = ['Photographs', 'Align', 'Scope', 'Shape', 'Colour', 'Finish'];
+const QUESTIONS = ['Which photographs belong?', 'Take more, or go on?', 'What is the subject?', 'Is the shape good?', 'Does it look right?', 'What is it for?'];
+const STATES = { notyet: 'Not yet', running: 'Running', waiting: 'Waiting for you', done: 'Done', stale: 'To be made again', failed: 'Failed' };
+const LAYERS = [['photos', 'Photographs', 1], ['points', 'Points', 1], ['shape', 'Shape', 3], ['colour', 'Colour', 4], ['splat', 'Splat', 4]];
+
+/* Counts, errors and advice are the real ones of each pass. Pass history, times and recipe names are made up. */
+const P = {
+  courtyard: {
+    name: 'Courtyard', what: 'A building\u2019s courtyard', n: 38, points: '13,381', err: '0.5', px: '3200', tris: '8.9 million', file: '870 MB', small: '42 MB', orig: '1.9 GB',
+    recipe: 'Stone building, daylight', init: ['done', 'waiting', 'notyet', 'notyet', 'notyet', 'notyet'],
+    size: 'The size is not known. Nothing in the photographs says how large the building is.',
+    check: 'Measure one distance with a tape: it gives the model its size.',
+    tasks: [
+      { do: 'Take 6 to 8 photographs of each circled part, from two heights.', why: 'Few photographs see them.', at: [[372, 350], [531, 490]] },
+      { do: 'Tilt up or step back so each circled part is well inside the picture, and take 6 to 8 photographs of it.', why: 'Few photographs see them. It is high up, above where you photographed from.', at: [[540, 175], [300, 320]] }
+    ],
+    foot: 'A pass cannot tell what you never photographed.',
+    passes: [['Pass 1', '26 photographs', '4 things to do'], ['Pass 2', '12 more, 38 in all', 'Fixed 2: the ground floor and the left corner. 2 left']],
+    box: [[430, 610], [690, 405], [500, 285], [225, 420], [425, 450], [705, 240], [485, 145], [215, 275]],
+    stray: [610, 560, 90, 50]
+  },
+  park: {
+    name: 'Park', what: 'A park from a drone', n: 78, points: '15,161', err: '1.1', px: '3174', tris: '14.2 million', file: '1.5 GB', small: '86 MB', orig: '3.9 GB',
+    recipe: 'Drone, open ground', init: ['done', 'done', 'done', 'done', 'done', 'done'],
+    size: 'In metres, from the GPS in the photographs\u2019 files. The GPS positions and the model typically differ by 0.8 m sideways and 0.6 m in height, over 293 m.',
+    check: 'Measure one distance with a tape: it checks the model\u2019s size.',
+    tasks: [],
+    foot: 'This pass kept no rough surface, so it cannot mark every part few photographs see. A full pass with new photographs makes one. A pass cannot tell what you never photographed.',
+    passes: [['Pass 1', '61 photographs', '1 thing to do'], ['Pass 2', '17 more, 78 in all', 'Fixed 1: the north edge. Nothing left']],
+    box: [[540, 545], [800, 420], [430, 230], [165, 345], [540, 505], [800, 380], [430, 190], [165, 305]],
+    stray: [770, 440, 70, 45]
+  },
+  table: {
+    name: 'Kitchen table', what: 'A small subject indoors', n: 143, points: '17,672', err: '1.2', px: '3143', tris: '4.5 million', file: '620 MB', small: '157 MB', orig: '7.2 GB',
+    recipe: 'Small object indoors', init: ['done', 'done', 'done', 'running', 'notyet', 'notyet'],
+    size: 'The size is not known. Nothing in the photographs says how large the table is.',
+    check: 'Measure one distance with a tape: it gives the model its size.',
+    tasks: [{ do: 'Take 4 to 6 photographs of each circled part, close up.', why: 'They show in the photographs and may be holes in the model.', at: [[462, 220], [512, 218]] }],
+    foot: 'This pass kept no rough surface, so it cannot mark every part few photographs see. A full pass with new photographs makes one. A pass cannot tell what you never photographed.',
+    passes: [['Pass 1', '143 photographs', '1 thing to do']],
+    box: [[345, 505], [650, 420], [500, 370], [225, 440], [340, 320], [645, 240], [500, 180], [225, 275]],
+    stray: [640, 560, 110, 60]
+  }
+};
+
+const S = { proj: 'courtyard', device: 'desktop', theme: 'dark', screen: 'step', step: 1, sheet: null };
+const D = {};
+for (const k in P) D[k] = {
+  st: [...P[k].init], mode: k === 'courtyard' ? 'recipe' : 'hand', out: {}, task: 0, add: 0,
+  layers: { photos: false, base: 'auto', top: false }, box: P[k].box.map(p => [...p]), boxEdited: false,
+  cut: false, cutDone: false, fine: 'normal', holes: 'small', look: 'photo', kind: 'textured', finish: 'files', fmt: 'glb',
+  send: 'copies', mobile: true, keep: false, offer: false, note: ''
+};
+STEPS.forEach((_, i) => { if (P.courtyard.init[i]) D.courtyard.step = 1; });
+
+const cur = () => D[S.proj];
+const pr = () => P[S.proj];
+const phone = () => S.device === 'phone';
+const esc = t => String(t).replace(/"/g, '&quot;');
+const btn = (a, v, text, cls = '', extra = '') => `<button type="button" class="btn ${cls}" data-a="${a}" data-v="${v}" ${extra}>${text}</button>`;
+const tog = (a, v, text, on, cls = '') => btn(a, v, text, cls, `aria-pressed="${on}"`);
+const example = '<span class="example">example time</span>';
+const count = () => pr().n - Object.values(cur().out).filter(Boolean).length + cur().add;
+
+/* ---------- picture ---------- */
+function img(view, alt, cls = '') {
+  return `<div class="ph">Picture not here: ${S.proj}, ${view}.<br>See the README for how to get it.</div><img src="shots/${S.proj}-${view}.png" alt="${esc(alt)}" class="${cls}" data-pic>`;
+}
+function made(layer, from) {
+  const st = cur().st;
+  if (layer === 'shape') return ['done', 'stale', 'waiting', 'running', 'failed'].includes(st[3]);
+  if (layer === 'colour' || layer === 'splat') return ['done', 'stale', 'waiting'].includes(st[4]);
+  return st[1] !== 'notyet' && from === 1;
+}
+function baseLayer(step) {
+  let b = cur().layers.base;
+  if (b === 'auto') b = step >= 4 ? (cur().kind === 'splat' ? 'splat' : 'colour') : step === 3 ? 'shape' : 'points';
+  if (b === 'shape' && !made('shape', 3)) b = 'points';
+  if ((b === 'colour' || b === 'splat') && !made(b, 4)) b = made('shape', 3) ? 'shape' : 'points';
+  return b;
+}
+function axes() {
+  return '<svg class="axes" viewBox="0 0 56 56" aria-hidden="true"><path d="M22 36V8" stroke="var(--ch-green)" stroke-width="2"/><path d="M22 36l26 8" stroke="var(--ch-red)" stroke-width="2"/><path d="M22 36L6 50" stroke="var(--ch-blue)" stroke-width="2"/></svg>';
+}
+const overlay = inner => `<svg viewBox="0 0 936 708" preserveAspectRatio="xMidYMid meet" data-overlay>${inner}</svg>`;
+function marks() {
+  let out = '';
+  pr().tasks.forEach((t, i) => t.at.forEach(([x, y], j) => {
+    const mx = S.proj === 'table' ? x + (j ? 34 : -34) : x, my = S.proj === 'table' ? y - 40 : y;
+    out += `<g class="markg ${cur().task === i ? 'sel' : ''}" data-a="task" data-v="${i}">${mx !== x || my !== y ? `<line class="markline" x1="${x}" y1="${y}" x2="${mx}" y2="${my}"/>` : ''}<circle class="mark" cx="${mx}" cy="${my}" r="${phone() ? 30 : 18}"/><text class="marktext" x="${mx}" y="${my + 6}" text-anchor="middle" ${phone() ? 'style="font-size:30px" dy="5"' : ''}>${i + 1}</text></g>`;
+  }));
+  return overlay(out);
+}
+function boxShape(editable) {
+  const b = cur().box, pt = i => b[i].join(' ');
+  const face = ids => `<path class="box edge" d="M${ids.map(pt).join('L')}Z"/>`;
+  let out = `<path class="box" d="M${[0, 1, 2, 3].map(pt).join('L')}Z"/>${face([4, 5, 6, 7])}`;
+  for (let i = 0; i < 4; i++) out += `<path class="box edge" d="M${pt(i)}L${pt(i + 4)}"/>`;
+  if (editable && !phone() && !cur().cut) b.forEach(([x, y], i) => { out += `<circle class="handle" data-h="${i}" cx="${x}" cy="${y}" r="11"/>`; });
+  if (editable && phone()) {
+    const a = b[7], c = b[1];
+    out += `<circle class="finger" cx="${a[0]}" cy="${a[1]}" r="38"/><circle class="finger" cx="${c[0]}" cy="${c[1]}" r="38"/><path class="finger" d="M${a[0] - 45} ${a[1] - 28}l-40 -25m0 0l6 20m-6 -20l20 -2M${c[0] + 45} ${c[1] + 28}l40 25m0 0l-6 -20m6 20l-20 2"/>`;
+  }
+  if (cur().cut || cur().cutDone) {
+    const [cx, cy, rx, ry] = pr().stray;
+    out += `<ellipse class="lasso" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"/>${cur().cutDone ? `<text class="marktext" style="fill:var(--new)" x="${cx}" y="${cy + 6}" text-anchor="middle">taken out</text>` : ''}`;
+  }
+  return overlay(out);
+}
+function scene(step, rich) {
+  const d = cur(), L = d.layers;
+  let base = baseLayer(step), view, cls = '', extra = '', tag = '', alt;
+  const running = d.st[step] === 'running';
+  if (step === 1 && d.st[1] !== 'notyet' && d.layers.base === 'auto') {
+    if (d.st[1] === 'running') { view = 'points'; tag = 'Points appear as cameras are found'; }
+    else if (d.st[1] === 'failed') { view = 'points-cameras'; tag = 'What did join'; }
+    else { view = 'plan'; extra = marks(); tag = S.proj === 'park' ? 'The model. This pass kept no rough surface' : 'Rough surface. Amber: too few photographs. Green: stand here'; }
+  } else if (base === 'points') {
+    view = L.top ? 'points-top' : L.photos ? 'points-cameras' : 'points';
+  } else {
+    view = L.photos ? 'cameras' : L.top ? 'colour-top' : 'colour';
+    if (base === 'shape') cls = 'grey';
+    if (base === 'splat') { cls = 'splat'; tag = 'Splat: stand-in, no splat picture yet'; }
+    if (base === 'colour') cls = d.look === 'even' ? 'even' : d.look === 'bright' ? 'bright' : '';
+  }
+  if (step === 2) {
+    if (d.st[2] === 'running') tag = 'Making the first rough shape';
+    else if (d.st[2] === 'failed') tag = 'No box proposed';
+    else if (d.st[2] !== 'notyet') { extra = boxShape(true); tag = d.boxEdited ? 'Your box' : d.st[2] === 'done' ? 'The box' : 'Recce proposes this box'; }
+  }
+  if (step === 3 && d.st[3] === 'running') { view = 'colour'; cls = 'quick'; extra = ''; tag = 'Quick shape. The fine one replaces it here'; }
+  if (step === 3 && d.st[3] === 'failed') { view = 'colour'; cls = 'quick'; tag = 'The quick shape is kept'; }
+  if (step === 4 && running) { view = 'colour'; cls = 'grey'; tag = 'The shape, while it is coloured'; }
+  const none = d.st[step] === 'notyet';
+  alt = `${pr().what}: ${view.replace(/-/g, ', ')}${cls === 'grey' ? ', shown as a grey model' : ''}`;
+  return `<div class="scene ${rich ? 'rich' : ''}">${none ? `<div class="ph">Nothing to show yet.<br>This step needs ${STEPS[Math.max(0, step - 1)].toLowerCase()} first.</div>` : `<div class="pic">${img(view, alt, cls)}${extra}</div>${tag ? `<span class="tag">${tag}</span>` : ''}${axes()}`}</div>`;
+}
+function layers(step) {
+  const d = cur(), base = baseLayer(step), why = [];
+  const planned = ['waiting', 'done', 'stale'].includes(d.st[1]);
+  let out = '';
+  for (const [k, label, from] of LAYERS) {
+    const ok = made(k, from);
+    if (!ok) why.push(`${label} is made in step ${from + 1}, ${STEPS[from]}`);
+    const on = k === 'photos' ? d.layers.photos : d.layers.base === 'auto' && step === 1 && planned ? false : base === k;
+    out += tog('layer', k, label, ok && on, '') .replace('<button', ok ? '<button' : `<button disabled title="Made in step ${from + 1}, ${STEPS[from]}"`);
+  }
+  if (step === 1) out += planned ? tog('layer', 'auto', 'Where to stand', d.layers.base === 'auto') : '';
+  else out += tog('layer', 'top', 'From above', d.layers.top);
+  return `<div class="layers" role="group" aria-label="Layers: what is drawn">${out}${why.length ? `<span class="why faint">Not made yet: ${why.join('; ')}.</span>` : ''}</div>`;
+}
+
+/* ---------- state of a step ---------- */
+const RUN = [
+  ['Reading the photographs', 'this computer', 'about 2 minutes', 35],
+  ['Finding where each photograph was taken, then a rough surface', 'the Studio at home', 'about 3 minutes', 55],
+  ['Making the first rough shape, to put the box round', 'the Studio at home', 'under a minute', 70],
+  ['Making the fine shape', 'the Studio at home', 'about 14 minutes', 40],
+  ['Colouring the shape from the photographs', 'the Studio at home', 'about 6 minutes', 25],
+  ['Writing the files', 'the Studio at home', 'about 1 minute', 60]
+];
+const NEEDS = ['', 'Align needs a set of photographs.', 'Scope needs the cameras from Align.', 'Shape needs the box from Scope.', 'Colour needs the fine shape.', 'Finish needs the finished model from Colour.'];
+function failure(i) {
+  const p = pr();
+  return [
+    ['9 files could not be read. The card may have been taken out while copying.', [['retry', 'Add them again from the card'], ['skip', 'Go on without them']]],
+    ['11 photographs did not join the others: too little of what they show is in another photograph. Take 4 to 6 photographs that overlap both sides.', [['retry', 'Align again'], ['skip', 'Go on without those 11']]],
+    ['No box could be proposed: the rough shape has no clear middle.', [['retry', 'Draw the box yourself'], ['skip', 'Keep everything']]],
+    ['The computer ran out of memory while making the fine shape.', [['retry', 'Make it less fine'], ['skip', 'Go on with the quick shape']]],
+    ['Some photographs were moved since the shape was made, so it cannot be coloured. Put them back, or add them again.', [['retry', 'Try again'], ['skip', 'Go on in grey']]],
+    [`The files could not be written: the disk is full. They need about ${p.file}.`, [['retry', 'Try again'], ['skip', 'Share a link instead']]]
+  ][i];
+}
+function stateBlock(i) {
+  const d = cur(), p = pr(), s = d.st[i];
+  const head = (chip, title) => `<div class="row"><span class="chip ${chip}">${STATES[s]}</span><b>${title}</b></div>`;
+  let body = '';
+  if (s === 'notyet') body = head('', NEEDS[i] || 'No photographs yet.') + (i ? `<div class="row">${btn('step', firstOpen(i), `Go to ${STEPS[firstOpen(i)]}`)}</div>` : `<p class="dim">Add photographs to begin.</p>`);
+  if (s === 'running') {
+    const [what, where, left, pc] = RUN[i];
+    body = head('', what) + `<p>On ${where}. ${left[0].toUpperCase() + left.slice(1)} left ${example}</p><div class="bar" role="progressbar" aria-valuenow="${pc}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pc}%"></i></div>`
+      + `<p class="dim">${i === 3 ? 'The quick shape stays on screen. Look at it and turn it, go on, or leave: the work goes on without this window, and your phone says when it is done.' : 'You may leave. The work goes on without this window, and your phone says when it is done.'}</p>`
+      + `<div class="row">${btn('screen', 'list', 'Other projects')}${btn('stop', i, 'Stop it')}</div>`;
+  }
+  if (s === 'waiting') {
+    const why = d.mode === 'recipe' && i === 1 ? `The recipe \u201c${p.recipe}\u201d stops here on purpose. Answer now, or after the next round of photographs.` :
+      ['Look through the set and leave out what does not belong.', 'Look at what is missing while you can still go back for it.', 'Accept the box, or make it fit the subject.', 'Turn the model. Choose finer if detail is lost.', 'Choose the look you want to keep.', 'Choose what to make. The model is finished.'][i];
+    body = head('new', 'Your turn') + `<p class="dim">${why}</p>`;
+  }
+  if (s === 'done') body = head('ok', 'This result stands') + `<p class="dim">${[`${count()} photographs in the set.`, `${p.n} of ${p.n} photographs placed. ${p.points} matched points.`, d.boxEdited ? 'Your box.' : 'The proposed box, accepted.', `${d.fine[0].toUpperCase() + d.fine.slice(1)} shape, ${p.tris} triangles.`, d.kind === 'splat' ? 'Shown as a splat.' : 'Textured model.', `Files written, ${p.file}.`][i]} Look, change, or go on.</p>`;
+  if (s === 'stale') body = head('warn', 'Something before it changed') + `<p class="dim">${d.note || 'An earlier step was changed after this was made.'} The old result is kept and shown.</p><div class="row">${btn('again', i, 'Make it again', 'on')}${btn('keep', i, 'Keep the old one and look')}</div>`;
+  if (s === 'failed') {
+    const [why, fixes] = failure(i);
+    body = head('err', 'It did not work') + `<p>${why}</p><div class="row">${fixes.map(([a, t]) => btn(a, i, t)).join('')}</div>`;
+  }
+  return `<section class="state ${s}" aria-live="polite">${body}</section>`;
+}
+function firstOpen(i) { for (let j = 0; j < i; j++) if (cur().st[j] !== 'done') return j; return Math.max(0, i - 1); }
+
+/* ---------- step contents ---------- */
+function thumbs(n) {
+  let out = '';
+  const first = Math.max(1, pr().n - 13);
+  for (let i = 0; i < n; i++) {
+    const k = S.proj + i, num = first + i, on = !cur().out[i];
+    out += `<button type="button" class="thumb" data-a="thumb" data-v="${i}" aria-pressed="${on}" aria-label="Photograph ${num}, ${on ? 'in the set' : 'left out'}" data-k="${k}"><span class="ph">photo</span><img src="shots/${S.proj}-strip.png" alt="" data-pic style="left:-${((86 + 100 * i) / 96 * 100).toFixed(1)}%"><em>${on ? num : 'left out'}</em></button>`;
+  }
+  return out;
+}
+function sending() {
+  const d = cur(), p = pr();
+  const opts = [['copies', 'Small copies first, originals later', `Now ${p.small}. Later, over Wi-Fi, ${p.orig}`], ['all', 'Originals at once', `Now ${p.orig}. Nothing later`], ['only', 'Only copies, originals from the card at home', `Now ${p.small}. At home, ${p.orig} from the card`]];
+  return `<h3>Sending</h3>${opts.map(([v, t, s]) => `<button type="button" class="opt" data-a="send" data-v="${v}" aria-pressed="${d.send === v}"><span>${t}</span><small>${s}</small></button>`).join('')}
+    <div class="row">${tog('mobile', '', d.mobile ? 'Copies may use mobile data' : 'Wi-Fi only', d.mobile)}<span class="faint">Originals wait for Wi-Fi. ${d.mobile && d.send !== 'all' ? p.small + ' over mobile data at most.' : ''}</span></div>
+    <div class="state stale"><b>Only on the card: ${p.n} originals</b><p class="dim">Do not clear the card. A small copy is not the photograph.</p></div>
+    <p class="faint">Sizes are estimates.</p>`;
+}
+function advice() {
+  const d = cur(), p = pr(), s = d.st[1];
+  if (!['waiting', 'done', 'stale'].includes(s)) return '';
+  if (!p.tasks.length) return `<div class="enough" role="status"><span class="tick" aria-hidden="true">&#10003;</span><div><b>Nothing more is needed</b><p class="dim">For this result, as far as this pass can tell. The way on is open.</p></div></div>`;
+  const cards = p.tasks.map((t, i) => `<button type="button" class="task ${d.task === i ? 'sel' : ''}" data-a="task" data-v="${i}" aria-pressed="${d.task === i}"><span class="disc">${i + 1}</span><span><b>${t.do}</b><span class="dim">${t.why}</span></span></button>`);
+  if (!phone()) return `<h3>Before the next pass: ${p.tasks.length} to do</h3>${cards.join('')}`;
+  const t = p.tasks[d.task] || p.tasks[0];
+  return `<div class="marknums" role="group" aria-label="Things to do">${p.tasks.map((_, i) => `<button type="button" data-a="task" data-v="${i}" aria-pressed="${d.task === i}" aria-label="Thing ${i + 1}">${i + 1}</button>`).join('')}<span class="faint">${p.tasks.length} to do before the next pass</span></div>
+    ${cards[d.task] || cards[0]}
+    <div class="card"><b>Where to stand</b><p class="dim">At the green dots, facing the way their arrows point. ${t.at.length} parts are circled.</p>${btn('sheet', 'camera', 'Take these photographs', 'wide on')}</div>`;
+}
+function legend() {
+  const item = (c, t) => `<span><i style="background:var(${c})"></i>${t}</span>`;
+  return `<div class="legend">${item('--plan-photo', 'Your photographs')}${item('--plan-weak', 'Measured: few photographs see it, or from one direction')}${item('--plan-stand', 'Suggested: stand here')}</div>`;
+}
+function passes() {
+  return `<h3>Passes of this project</h3><div class="passes">${pr().passes.map(([a, b, c]) => `<div class="pass"><span><b>${a}</b><br><span class="faint">${b}</span></span><span class="dim">${c}</span></div>`).join('')}</div><span class="faint">Earlier passes are kept and can be looked at. <span class="example">example history</span></span>`;
+}
+function content(i) {
+  const d = cur(), p = pr(), s = d.st[i], has = !['notyet', 'running'].includes(s);
+  if (i === 0) return `<p class="dim">${count()} of ${p.n + d.add} photographs are in the set. All from one visit to ${p.what.toLowerCase()}. Press a photograph to leave it out.</p>
+    <div class="row">${phone() ? btn('sheet', 'camera', 'Take photographs', 'on') + btn('add', '', 'Choose from the phone') : btn('add', '', 'Add a folder or card', 'on') + btn('add', '', 'Add files')}</div>
+    ${d.add ? `<span class="chip new">${d.add} added, not yet aligned</span>` : ''}${phone() ? sending() : ''}`;
+  if (i === 1) return (phone() ? '' : advice()) + (has ? `<p class="dim">${p.check}</p><p class="faint">${p.foot}</p>${phone() ? legend() : ''}${passes()}` : '');
+  if (i === 2) {
+    if (!has || s === 'failed') return '';
+    const adjust = `<div class="row">${btn('boxsize', '0.92', 'Tighter')}${btn('boxsize', '1.08', 'Wider')}${btn('boxreset', '', 'As proposed')}</div>`;
+    return phone() ? `<p>Only what is inside the box is made. Accept it, or pinch and turn it with two fingers.</p>${adjust}`
+      : `<p>Only what is inside the box is made. Drag a corner to make it fit.</p>${adjust}
+        <h3>Stray parts</h3><div class="row">${tog('cut', '', 'Select', d.cut)}${btn('cutdo', '', 'Delete selected', '', d.cut ? '' : 'disabled')}${d.cutDone ? btn('cutundo', '', 'Put it back') : ''}</div>
+        <p class="faint">${d.cutDone ? 'One part taken out. It is kept, and can be put back.' : d.cut ? 'The dashed ring is what is selected.' : 'Select something that does not belong, then delete it.'}</p>`;
+  }
+  if (i === 3) {
+    if (s === 'notyet') return '';
+    const hole = `<p class="dim">Where there is a hole, the photographs did not see it. ${btn('step', 1, 'See what to photograph')}</p>`;
+    if (phone()) return `<p>Turn the model and look at it in light and shadow.</p>${hole}`;
+    const fine = [['light', 'Light', 'about 4 minutes', 'Enough to look at and share'], ['normal', 'Normal', 'about 14 minutes', 'For most uses'], ['fine', 'Fine', 'about 50 minutes', 'Small detail, large files']];
+    return `<h3>How fine</h3>${fine.map(([v, t, time, w]) => `<button type="button" class="opt" data-a="fine" data-v="${v}" aria-pressed="${d.fine === v}"><span>${t}</span><span class="faint">${time}</span><small>${w}</small></button>`).join('')}<span class="faint">${example}</span>
+      <h3>Close holes</h3><div class="row">${[['none', 'Leave them'], ['small', 'Small ones'], ['all', 'All']].map(([v, t]) => tog('holes', v, t, d.holes === v)).join('')}</div><p class="faint">A closed hole is guessed, not measured. The report says so.</p>${hole}`;
+  }
+  if (i === 4) {
+    if (!has) return '';
+    const kinds = `<div class="row" role="group" aria-label="Kind of result">${tog('kind', 'textured', 'Textured model', d.kind === 'textured')}${tog('kind', 'splat', 'Splat', d.kind === 'splat')}</div><p class="faint">${d.kind === 'splat' ? 'A splat looks like the place from near the photographs. It is for looking, not for measuring.' : 'A surface with its colours. It can be measured, printed and opened elsewhere.'}</p>`;
+    if (phone()) return `<p>Turn the model and see whether it looks right.</p>${kinds}`;
+    return `${kinds}<h3>Look</h3>${[['photo', 'As photographed', 'The light of the day stays'], ['even', 'Evened out', 'Less difference between sun and shade'], ['bright', 'Lighter', 'For dark places']].map(([v, t, w]) => `<button type="button" class="opt" data-a="look" data-v="${v}" aria-pressed="${d.look === v}"><span>${t}</span><span></span><small>${w}</small></button>`).join('')}`;
+  }
+  const what = phone() ? [['link', 'A link', 'Others open it in a browser'], ['picture', 'A picture', 'What you see now'], ['film', 'A film', 'A slow turn round the subject']]
+    : [['files', 'Files', 'For other programs'], ['link', 'A link', 'Others open it in a browser'], ['picture', 'A picture', 'What you see now'], ['film', 'A film', 'A slow turn round the subject'], ['print', 'A print', 'A closed model for a 3D printer']];
+  const chosen = phone() && (d.finish === 'files' || d.finish === 'print') ? 'link' : d.finish;
+  const detail = {
+    files: `<div class="row">${[['glb', 'GLB'], ['obj', 'OBJ'], ['ply', 'Points, PLY']].map(([v, t]) => tog('fmt', v, t, d.fmt === v)).join('')}</div><p class="faint">About ${p.file}.</p>`,
+    link: '<p class="faint">Anyone with the link can look. It can be switched off later.</p>',
+    picture: '<p class="faint">The view as it stands, at full size.</p>',
+    film: '<p class="faint">20 seconds, one turn.</p>',
+    print: `<p class="faint">Holes are closed for the print. ${S.proj === 'park' ? '' : 'Set the size first: the model does not know it.'}</p>`
+  }[chosen];
+  const action = has ? btn('sheet', 'made', chosen === 'link' ? 'Make the link' : chosen === 'files' ? 'Save the files' : 'Make it', 'on') : '';
+  return `${what.map(([v, t, w]) => `<button type="button" class="opt" data-a="finish" data-v="${v}" aria-pressed="${chosen === v}"><span>${t}</span><span></span><small>${w}</small></button>${chosen === v ? detail + action : ''}`).join('')}
+    ${btn('screen', 'report', 'Report: what is known and what is not')}`;
+}
+function report() {
+  const p = pr(), d = cur();
+  return `<div class="report"><div class="card"><h2>Report</h2><p class="dim">${p.name}. ${p.what}.</p>${btn('screen', 'step', 'Back to Finish')}</div>
+    <div class="card"><h3>What is known</h3><ul><li>All ${p.n} photographs were placed.</li><li>${p.points} points were matched between photographs.</li><li>A point lands within ${p.err} pixels of where the photographs show it, on average (in pictures ${p.px} pixels wide).</li><li>The shape has ${p.tris} triangles.</li>${S.proj === 'park' ? `<li>${p.size}</li>` : ''}</ul></div>
+    <div class="card"><h3>What is not known</h3><ul>${S.proj === 'park' ? '<li>How far off the size is. Measure one distance to check it.</li>' : `<li>${p.size}</li>`}<li>Accuracy was not checked: no reference or check points were given.</li><li>What you never photographed is not in the model.</li>${p.tasks.length ? `<li>${p.tasks.length === 1 ? 'One thing' : p.tasks.length + ' things'} in Align would have made it better. ${btn('step', 1, 'See them')}</li>` : ''}${d.holes !== 'none' ? '<li>Where holes were closed, the surface is a guess.</li>' : ''}</ul></div></div>`;
+}
+
+/* ---------- frame ---------- */
+function stepsNav() {
+  const st = cur().st;
+  return `<ol class="steps" aria-label="The six steps">${STEPS.map((n, i) => `<li class="s-${st[i]}"><button type="button" class="step" data-a="step" data-v="${i}" data-k="step${i}" ${S.screen !== 'list' && S.step === i ? 'aria-current="step"' : ''} aria-label="Step ${i + 1}, ${n}: ${STATES[st[i]]}"><span class="num" aria-hidden="true">${st[i] === 'done' ? '&#10003;' : i + 1}</span><span><span class="name">${n}</span><span class="st">${STATES[st[i]]}</span></span></button></li>`).join('')}</ol>`;
+}
+function footer(i) {
+  const d = cur(), s = d.st[i];
+  let ok = s === 'done' || s === 'waiting' || (s === 'running' && i === 3) || (s === 'stale');
+  let label = ['Go on to Align', pr().tasks.length ? 'Go on to Scope' : 'Go on to Scope', 'Accept the box', 'Go on to Colour', 'Go on to Finish', 'Done'][i];
+  if (i === 3 && s === 'running') label = 'Go on with the quick shape';
+  if (i === 2 && d.boxEdited) label = 'Use this box';
+  if (i === 5) label = 'Done, to my projects';
+  const cost = ['', 'Adding photographs later: align and what follows are made again.', 'Changing the box later: shape and colour are made again. Cameras are kept.', 'Changing how fine: shape and colour are made again.', 'Changing the look: only colour is made again.', 'Every step can be opened again. Nothing is lost.'][i];
+  const more = i === 1 && pr().tasks.length && ['waiting', 'done'].includes(s) ? btn('step', 0, 'Take more', '') : '';
+  return `<div class="foot"><div class="nav">${i ? btn('step', i - 1, phone() ? 'Back' : `Back to ${STEPS[i - 1]}`, '', 'data-k="back"') : ''}${more}${btn('go', i, label, 'go', `data-k="go" ${ok ? '' : 'disabled'}`)}</div>${cost ? `<span class="faint">${cost}</span>` : ''}</div>`;
+}
+function projectList() {
+  const order = { waiting: 0, failed: 1, stale: 2, running: 3, notyet: 4, done: 5 };
+  const rows = Object.keys(P).map(k => {
+    const st = D[k].st;
+    let i = st.findIndex(s => s !== 'done');
+    const all = i < 0; if (all) i = 5;
+    return { k, i, s: all ? 'done' : st[i] };
+  }).sort((a, b) => order[a.s] - order[b.s]);
+  return `<div class="list"><div class="row"><h2 style="flex:1">Projects</h2>${btn('sheet', 'new', 'New project', 'on')}</div><p class="faint">Those that wait for you come first.</p>
+    ${rows.map(({ k, i, s }) => `<button type="button" class="proj" data-a="open" data-v="${k}"><span><b>${P[k].name}</b><br><span class="faint">${D[k].mode === 'recipe' ? `Recipe \u201c${P[k].recipe}\u201d` : 'Step by step'} \u00b7 ${P[k].n} photographs</span><br><span class="dim">Step ${i + 1}, ${STEPS[i]}${s === 'waiting' && i === 1 ? ': take more, or go on?' : ''}</span></span><span class="chip ${{ waiting: 'new', failed: 'err', stale: 'warn', done: 'ok' }[s] || ''}">${STATES[s]}</span></button>`).join('')}</div>`;
+}
+function sheet() {
+  if (!S.sheet) return '';
+  const p = pr(), d = cur(), k = S.sheet.kind;
+  let body = '';
+  if (k === 'new') body = `<h2>A recipe, or step by step?</h2>
+    <button type="button" class="opt" data-a="new" data-v="recipe"><span><b>A recipe</b></span><span></span><small>Give it the photographs. It runs the same six steps by itself and stops once, after Align: take more, or go on?</small></button>
+    <button type="button" class="opt" data-a="new" data-v="hand"><span><b>Step by step</b></span><span></span><small>You look at each step and choose. You can save your choices as a recipe afterwards.</small></button>${btn('close', '', 'Cancel')}`;
+  if (k === 'cost') body = `<h2>${S.sheet.title}</h2><dl class="kv"><dt>Made again</dt><dd>${S.sheet.again}</dd><dt>Kept</dt><dd>${S.sheet.kept}</dd><dt>Lost</dt><dd>Nothing. The earlier result stays.</dd></dl><p class="dim">${d.mode === 'recipe' ? 'A project moved by a recipe makes them again at once.' : 'They are made again when you go on.'}</p><div class="row">${btn('apply', '', 'Change it', 'go')}${btn('close', '', 'Leave it as it was')}</div>`;
+  if (k === 'offer') body = `<h2>Use this for the next ones too?</h2><p>You changed this project. The recipe \u201c${p.recipe}\u201d is as it was.</p><p class="faint">How fine and which look can go into the recipe. The box and the photographs belong to this place.</p><div class="row">${btn('close', '', 'Only this project', 'go')}${btn('close', '', 'Save in the recipe too')}</div>`;
+  if (k === 'camera') body = `<h2>Camera</h2><p class="dim">The phone\u2019s camera opens here, with the circled parts marked. Not drawn in this mock-up.</p>${btn('took', '', 'I took them', 'go')}${btn('close', '', 'Not now')}`;
+  if (k === 'made') body = `<h2>${d.finish === 'link' || phone() ? 'The link is ready' : 'It is ready'}</h2><p class="dim">Nothing is really made in this mock-up.</p>${btn('close', '', 'Close', 'go')}`;
+  return `<div class="veil"><div class="sheet" role="dialog" aria-modal="true" aria-label="Question">${body}</div></div>`;
+}
+function view() {
+  const p = pr(), d = cur(), i = S.step;
+  const chip = d.mode === 'recipe' ? `<span class="chip new">${phone() ? 'Recipe' : `Moved by the recipe \u201c${p.recipe}\u201d`}</span>` : `<span class="chip">Step by step</span>`;
+  const top = `<header class="top">${phone() ? '' : '<b>Recce</b>'}${btn('screen', 'list', 'Projects', '', 'data-k="projects"')}<span class="grow">${S.screen === 'list' ? '' : `<b>${p.name}</b> ${phone() ? '' : `<span class="faint">${p.what}</span>`}`}</span>${S.screen === 'list' ? '' : chip}</header>`;
+  let main;
+  if (S.screen === 'list') main = projectList();
+  else if (S.screen === 'report') main = stepsNav() + report();
+  else {
+    const title = `<div><h3>Step ${i + 1} of 6: ${STEPS[i]}</h3><h2>${i === 1 && !p.tasks.length && d.st[1] !== 'failed' ? 'Is there enough? Yes.' : QUESTIONS[i]}</h2></div>`;
+    if (phone()) {
+      const pic = i === 0 ? `<div class="grid">${thumbs(9)}</div><p class="faint">and ${p.n - 9 + d.add} more</p>` : scene(i, i === 1);
+      const sw = i && d.st[i] !== 'notyet' ? layers(i) : '';
+      const body = i === 1 ? pic + advice() + stateBlock(i) + sw + content(i) : stateBlock(i) + pic + sw + content(i);
+      main = stepsNav() + `<div class="scroll" data-scroll>${title}${body}</div>` + footer(i);
+    } else {
+      const stage = i === 0 ? `<div class="row"><h2>${count()} photographs</h2><span class="dim">${count() === p.n + d.add ? 'All belong to the set' : `${p.n + d.add - count()} left out`}. The newest are shown.</span></div><div class="grid">${thumbs(14)}</div><p class="faint">14 of ${p.n + d.add} shown.</p>`
+        : `${layers(i)}${scene(i)}${i === 1 ? legend() : ''}`;
+      main = stepsNav() + `<div class="body"><div class="stage">${stage}</div><div class="side"><div class="scroll" data-scroll>${title}${stateBlock(i)}${content(i)}</div>${footer(i)}</div></div>`;
+    }
+  }
+  const inner = `<div class="host">${top}${main}${sheet()}</div>`;
+  return phone() ? `<div class="phonewrap"><div class="phone">${inner}</div></div>` : `<div class="app">${inner}</div>`;
+}
+function bar() {
+  const st = cur().st[S.step];
+  const group = (name, a, items, on) => `<span class="row"><span class="dim">${name}</span>${items.map(([v, t]) => tog(a, v, t, on === v).replace('<button', `<button data-k="m-${a}-${v}"`)).join('')}</span>`;
+  return `<strong>Mock-up controls, not part of the design</strong>
+    ${group('Project', 'mproj', Object.keys(P).map(k => [k, P[k].name]), S.proj)}
+    ${group('Device', 'mdevice', [['desktop', 'Desktop'], ['phone', 'Phone']], S.device)}
+    ${group('Theme', 'mtheme', [['dark', 'Dark'], ['light', 'Light']], S.theme)}
+    ${group(`State of ${STEPS[S.step]}`, 'mstate', Object.entries(STATES), st)}
+    ${group('Screen', 'screen', [['step', 'Step'], ['list', 'Projects'], ['report', 'Report']], S.screen)}
+    ${btn('sheet', 'new', 'New project')}${btn('mreset', '', 'Start over')}`;
+}
+function render() {
+  const active = document.activeElement, key = active && active.getAttribute && active.getAttribute('data-k');
+  const a = active && active.getAttribute && active.getAttribute('data-a'), v = a && active.getAttribute('data-v');
+  const old = document.querySelector('[data-scroll]'), top = old ? old.scrollTop : 0;
+  document.documentElement.setAttribute('data-theme', S.theme);
+  document.getElementById('app').innerHTML = view();
+  document.getElementById('bar').innerHTML = bar();
+  const now = document.querySelector('[data-scroll]');
+  if (now) now.scrollTop = top;
+  const again = key ? document.querySelector(`[data-k="${key}"]`) : a ? document.querySelector(`[data-a="${a}"][data-v="${v}"]`) : null;
+  if (again) again.focus({ preventScroll: true });
+}
+
+/* ---------- actions ---------- */
+function markAfter(i, note) {
+  const d = cur();
+  for (let j = i + 1; j < 6; j++) if (d.st[j] !== 'notyet') d.st[j] = d.mode === 'recipe' && j === i + 1 ? 'running' : 'stale';
+  d.note = note;
+}
+/* A change to something later steps were made from asks first and shows the cost. */
+function change(from, title, again, kept, fn) {
+  const later = cur().st.slice(from + 1).some(s => s !== 'notyet');
+  if (!later) return fn();
+  S.sheet = { kind: 'cost', title, again, kept, run() { fn(); markAfter(from, `${title.replace('?', '')} was done after this was made.`); if (cur().mode === 'recipe' && /how fine|look/.test(title)) S.offer = true; } };
+}
+function scaleBox(f) {
+  const b = cur().box, cx = b.reduce((a, p) => a + p[0], 0) / 8, cy = b.reduce((a, p) => a + p[1], 0) / 8;
+  b.forEach(p => { p[0] = Math.round(cx + (p[0] - cx) * f); p[1] = Math.round(cy + (p[1] - cy) * f); });
+  cur().boxEdited = true;
+}
+function boxChange(fn) {
+  const before = cur().box.map(p => [...p]), edited = cur().boxEdited;
+  fn();
+  const after = cur().box.map(p => [...p]);
+  cur().box = before; cur().boxEdited = edited;
+  change(2, 'Change the box?', 'Shape, colour, files', 'Photographs, cameras', () => { cur().box = after; cur().boxEdited = true; });
+}
+function go(i) {
+  const d = cur();
+  if (i === 5) { d.st[5] = 'done'; S.screen = 'list'; return; }
+  if (d.st[i] !== 'running') d.st[i] = 'done';
+  const j = i + 1;
+  /* Only the fine shape takes long enough to be shown running; a walk must not stick elsewhere. */
+  if (d.st[j] === 'notyet' || d.st[j] === 'stale') d.st[j] = j === 3 ? 'running' : 'waiting';
+  S.step = j;
+}
+function act(a, v) {
+  const d = cur(), i = S.step;
+  switch (a) {
+    case 'step': S.step = +v; S.screen = 'step'; S.sheet = null; d.layers.base = 'auto'; break;
+    case 'screen': S.screen = v; S.sheet = null; if (v === 'report') S.step = 5; break;
+    case 'go': go(+v); d.layers.base = 'auto'; break;
+    case 'open': S.proj = v; S.screen = 'step'; { const k = D[v].st.findIndex(s => s !== 'done'); S.step = k < 0 ? 5 : k; } break;
+    case 'sheet': S.sheet = { kind: v }; break;
+    case 'close': S.sheet = null; break;
+    case 'apply': { const s = S.sheet; S.sheet = null; s.run(); if (S.offer) { S.offer = false; S.sheet = { kind: 'offer' }; } break; }
+    case 'new':
+      Object.assign(d, { st: v === 'recipe' ? ['running', 'notyet', 'notyet', 'notyet', 'notyet', 'notyet'] : ['waiting', 'notyet', 'notyet', 'notyet', 'notyet', 'notyet'], mode: v, out: {}, add: 0, box: pr().box.map(p => [...p]), boxEdited: false, cutDone: false, note: '' });
+      S.step = 0; S.screen = 'step'; S.sheet = null; break;
+    case 'thumb': change(0, `${d.out[v] ? 'Put the photograph back' : 'Leave the photograph out'}?`, 'Align and everything after it', 'The box, earlier results', () => { d.out[v] = !d.out[v]; }); break;
+    case 'add': change(0, 'Add 12 photographs?', 'Align and everything after it', 'The box, earlier results', () => { d.add += 12; }); break;
+    case 'took': S.sheet = null; d.add += 12; d.st[1] = 'running'; markAfter(1, 'Photographs were added after this was made.'); S.step = 1; break;
+    case 'task': d.task = +v; d.layers.base = 'auto'; break;
+    case 'layer':
+      if (v === 'photos') d.layers.photos = !d.layers.photos;
+      else if (v === 'top') d.layers.top = !d.layers.top;
+      else d.layers.base = v;
+      break;
+    case 'boxsize': boxChange(() => scaleBox(+v)); break;
+    case 'boxreset': boxChange(() => { d.box = pr().box.map(p => [...p]); }); break;
+    case 'cut': d.cut = !d.cut; break;
+    case 'cutdo': change(2, 'Take this part out?', 'Shape, colour, files', 'Photographs, cameras, the box', () => { d.cutDone = true; d.cut = false; }); break;
+    case 'cutundo': change(2, 'Put the part back?', 'Shape, colour, files', 'Photographs, cameras, the box', () => { d.cutDone = false; }); break;
+    case 'fine': if (d.fine !== v) change(2, 'Change how fine?', 'Shape, colour, files', 'Photographs, cameras, the box', () => { d.fine = v; }); break;
+    case 'holes': d.holes = v; break;
+    case 'look': if (d.look !== v) change(4, 'Change the look?', 'Files', 'Cameras, box, shape', () => { d.look = v; }); break;
+    case 'kind': d.kind = v; d.layers.base = 'auto'; break;
+    case 'finish': d.finish = v; break;
+    case 'fmt': d.fmt = v; break;
+    case 'send': d.send = v; break;
+    case 'mobile': d.mobile = !d.mobile; break;
+    case 'stop': d.st[+v] = 'waiting'; break;
+    case 'again': d.st[+v] = 'running'; break;
+    case 'keep': d.layers.base = 'auto'; d.note = 'You are looking at the old result.'; break;
+    case 'retry': d.st[+v] = +v === 2 ? 'waiting' : 'running'; break;
+    case 'skip': go(+v); break;
+    case 'mproj': S.proj = v; S.sheet = null; break;
+    case 'mdevice': S.device = v; S.sheet = null; break;
+    case 'mtheme': S.theme = v; break;
+    case 'mstate': d.st[i] = v; d.note = ''; S.screen = 'step'; S.sheet = null; d.layers.base = 'auto'; break;
+    case 'mreset': location.href = location.pathname; return;
+  }
+  render();
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-a]');
+  if (t && !t.disabled) act(t.getAttribute('data-a'), t.getAttribute('data-v'));
+});
+/* Arrow keys move along the six steps. */
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S.sheet) { S.sheet = null; render(); return; }
+  if (!e.target.classList || !e.target.classList.contains('step')) return;
+  const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+  if (!move) return;
+  e.preventDefault();
+  act('step', Math.min(5, Math.max(0, S.step + move)));
+  document.querySelector(`[data-k="step${S.step}"]`).focus();
+});
+/* A missing picture leaves its labelled grey placeholder. */
+document.addEventListener('error', e => { if (e.target.matches && e.target.matches('[data-pic]')) e.target.hidden = true; }, true);
+/* Corner handles of the box: a corner and the one above or below it move together. */
+let drag = null;
+const toPicture = e => {
+  const svg = document.querySelector('[data-overlay]'), p = svg.createSVGPoint();
+  p.x = e.clientX; p.y = e.clientY;
+  return p.matrixTransform(svg.getScreenCTM().inverse());
+};
+document.addEventListener('pointerdown', e => {
+  if (!e.target.matches || !e.target.matches('[data-h]')) return;
+  e.preventDefault();
+  drag = { i: +e.target.getAttribute('data-h'), at: toPicture(e), before: cur().box.map(p => [...p]) };
+});
+document.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const now = toPicture(e), dx = now.x - drag.at.x, dy = now.y - drag.at.y, box = drag.before.map(p => [...p]);
+  for (const i of [drag.i, (drag.i + 4) % 8]) box[i] = [Math.round(box[i][0] + dx), Math.round(box[i][1] + dy)];
+  cur().box = box;
+  document.querySelector('[data-overlay]').outerHTML = boxShape(true);
+});
+document.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const after = cur().box;
+  cur().box = drag.before; drag = null;
+  boxChange(() => { cur().box = after; });
+  render();
+});
+
+/* A view is a link: ?project=park&step=2&device=phone&theme=light&state=failed&screen=report&sheet=new */
+const Q = new URLSearchParams(location.search);
+if (P[Q.get('project')]) { S.proj = Q.get('project'); const k = D[S.proj].st.findIndex(s => s !== 'done'); S.step = k < 0 ? 5 : k; }
+if (Q.get('device') === 'phone') S.device = 'phone';
+if (Q.get('theme') === 'light') S.theme = 'light';
+if (+Q.get('step') >= 1 && +Q.get('step') <= 6) S.step = +Q.get('step') - 1;
+if (STATES[Q.get('state')]) cur().st[S.step] = Q.get('state');
+if (['list', 'report'].includes(Q.get('screen'))) { S.screen = Q.get('screen'); if (S.screen === 'report') S.step = 5; }
+if (Q.get('sheet') === 'new') S.sheet = { kind: 'new' };
+if (Q.get('sheet') === 'cost') boxChange(() => scaleBox(.92));
+render();
+</script>
+</body>
+</html>

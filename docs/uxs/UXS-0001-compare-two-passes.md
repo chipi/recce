@@ -131,7 +131,9 @@ Not lined up is not an error. It is a sentence under a view that works.
 - [x] Two passes with no fit open with a sentence and a view each.
 - [x] A pass that lacks the chosen kind says so, and the other is still shown.
 - [x] The view changes nothing in either pass.
-- [ ] Every control works from the keyboard in both themes.
+- [x] Every control works from the keyboard in both themes. (2026-12-31, one project, in a test
+      browser: the passes are picked with Enter and Space, the two dialogs keep the focus, the A/B
+      switch moves with the arrow keys, Escape closes; every focused control shows its ring.)
 - [ ] Memory and load time are recorded for the largest project at hand.
 
 Measured on generated models only: two meshes of 1.5 million faces each (30 MB a file), from a

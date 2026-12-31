@@ -66,9 +66,10 @@ def test_the_packaged_app_serves_the_file_its_build_wrote(tmp_path, monkeypatch,
     built = tmp_path / "resources"
     (built / "engine").mkdir(parents=True)
     part = {"name": "certifi", "family": "file copyleft", "licence": "MPL-2.0"}
+    shell = {"name": "Electron", "kind": "shell", "family": "permissive", "licence": "MIT"}
     (built / "licenses").mkdir()
     (built / "licenses" / "third-party.json").write_text(
-        json.dumps({"package": "GPL-3.0-or-later", "components": [part]})
+        json.dumps({"package": "GPL-3.0-or-later", "components": [part, shell]})
     )
     monkeypatch.setattr(licences.sys, "prefix", str(built / "engine"))
     with TestClient(make_app(tmp_path), headers=AUTH) as client:
@@ -76,10 +77,34 @@ def test_the_packaged_app_serves_the_file_its_build_wrote(tmp_path, monkeypatch,
         about = client.get(f"{API}/about").json()
     assert not looked
     assert said["from"] == "package" and said["package"] == "GPL-3.0-or-later"
-    assert said["components"] == [part]
-    assert [(f["name"], f["parts"]) for f in said["families"]] == [("file copyleft", 1)]
-    assert about["packaged"] is True
+    assert said["components"] == [part, shell]
+    assert [(f["name"], f["parts"]) for f in said["families"]] == [
+        ("permissive", 1),
+        ("file copyleft", 1),
+    ]
+    assert about["packaged"] is True and about["installed"] is False
     assert about["licence"] == {"package": "GPL-3.0-or-later", "source": "MIT"}
+
+
+@pytest.mark.parametrize("package", [None, "GPL-3.0-or-later"])
+def test_a_nodes_or_servers_installation_is_not_the_packaged_app(
+    tmp_path, monkeypatch, looked, package
+):
+    built = tmp_path / "installed"
+    (built / "venv").mkdir(parents=True)
+    (built / "licenses").mkdir()
+    part = {"name": "light", "kind": "python package", "family": "permissive", "licence": "MIT"}
+    (built / "licenses" / "third-party.json").write_text(
+        json.dumps({"package": package, "components": [part]})
+    )
+    monkeypatch.setattr(licences.sys, "prefix", str(built / "venv"))
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        said = client.get(f"{API}/licences").json()
+        about = client.get(f"{API}/about").json()
+    assert not looked
+    assert said["from"] == "installation" and said["package"] == package
+    assert about["packaged"] is False and about["installed"] is True
+    assert about["licence"] == {"package": package, "source": "MIT"}
 
 
 def test_about_says_what_a_bug_report_needs_and_names_no_one(tmp_path, monkeypatch):
