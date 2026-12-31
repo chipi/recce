@@ -1,10 +1,12 @@
 """The list of what the desktop app carries and on what terms, written beside it at packaging.
 
     <the app's python> -I -B scripts/bundle_licences.py OUT [--studio UI] [--electron VERSION]
+        [--version APP_VERSION]
 
 Run by the app's own Python, so it lists what is in the bundle and not what a lock file names.
-Writes `THIRD-PARTY.md` (what is not permissive, or not known, first) and `third-party.json`. The
-licence texts stay where their packages put them.
+Writes `THIRD-PARTY.md` (the package's own terms, what each kind of licence asks, what is not
+permissive or not known, then everything) and `third-party.json`. The licence texts stay where their
+packages put them.
 """
 
 from __future__ import annotations
@@ -92,15 +94,60 @@ LIBRARIES = {
     "lib3mf": "BSD-2-Clause",
 }
 # What is linked inside a package's own compiled code, where no file name shows it.
+_UNLISTED = "its names are in the compiled module; the wheel's licence file does not list it"
 INSIDE = {
-    "pycolmap": (
-        "SuiteSparse CHOLMOD, supernodal module",
-        "GPL-2.0-or-later",
-        "its names are in the compiled module; the wheel's licence file does not list it",
-    ),
+    "pycolmap": [
+        ("SuiteSparse CHOLMOD, supernodal module", "GPL-2.0-or-later", _UNLISTED),
+        ("SuiteSparseQR", "GPL-2.0-or-later", _UNLISTED),
+    ],
 }
 # Terms a project states in words of its own, or gives no field for.
 PACKAGES = {"pi-heif": "LGPL-3.0 (the wheel, by its libraries)"}
+
+# The kinds of terms, from the least asked to the most, and what each asks of whoever passes the
+# package on. `family` puts a component in one of them.
+FAMILIES = {
+    "permissive": (
+        "MIT, BSD, ISC, Apache-2.0, PSF, zlib and alike",
+        "Keep the copyright notice and the licence text with every copy. Apache-2.0 also asks for"
+        " its NOTICE file and a note of changes. Use, change and sale are free.",
+    ),
+    "font licence": (
+        "SIL Open Font License",
+        "The fonts travel with their licence and are not sold on their own.",
+    ),
+    "file copyleft": (
+        "MPL-2.0",
+        "A changed file of that component stays under MPL and its source is offered. The rest of"
+        " the package is not touched. Recce changes none.",
+    ),
+    "library copyleft": (
+        "LGPL",
+        "The library's source is offered, changed or not, and a person can put their own build of"
+        " it in place of the one carried: each is a separate file. The program that uses it keeps"
+        " its own terms.",
+    ),
+    "copyleft with a runtime exception": (
+        "GPL-3.0 with the GCC runtime exception",
+        "The compiler's support libraries. The exception lets any program use them, on any terms.",
+    ),
+    "program copyleft": (
+        "GPL",
+        "The whole program that holds it is passed on under the GPL: with this licence text, the"
+        " source of every part, and the right to change it and pass it on again. This is why the"
+        " package is GPL-3.0-or-later.",
+    ),
+    "network copyleft": (
+        "AGPL",
+        "As the GPL, and offering the program over a network counts as passing it on.",
+    ),
+    "other terms": (
+        "CDDL, EPL, EUPL, SSPL, non-commercial",
+        "Read before the package is published.",
+    ),
+    "not determined": ("no licence was found", "Find it before the package is published."),
+}
+_ORDER = list(FAMILIES)
 
 _SHARED = re.compile(r"\.(dylib|so(\.\d+)*)$")
 _EXTENSION = re.compile(r"\.(cpython-[\w-]+|abi3)\.so$")
@@ -117,6 +164,35 @@ def permissive(said: str) -> bool | None:
     if True in found:
         return True
     return False if False in found else None
+
+
+def family(said: str) -> str:
+    """The kind of terms. Of a choice (`A OR B`) the one that asks least is taken, as a person
+    who passes the package on may; of a sum (`A AND B`) the one that asks most."""
+    if not said.strip():
+        return "not determined"
+    choices = [
+        max((_family(part) for part in re.split(r"\s+AND\s+", choice)), key=_ORDER.index)
+        for choice in re.split(r"\s+OR\s+", said)
+    ]
+    return min(choices, key=_ORDER.index)
+
+
+def _family(said: str) -> str:
+    if re.search(r"\bAGPL|Affero", said, re.IGNORECASE):
+        return "network copyleft"
+    if re.search(r"\bLGPL|Lesser General|Library General", said, re.IGNORECASE):
+        return "library copyleft"
+    if re.search(r"\bGPL|GNU General Public", said, re.IGNORECASE):
+        exception = re.search(r"runtime exception", said, re.IGNORECASE)
+        return "copyleft with a runtime exception" if exception else "program copyleft"
+    if re.search(r"\bMPL|Mozilla Public", said, re.IGNORECASE):
+        return "file copyleft"
+    if re.search(r"\bOFL\b|Open Font", said, re.IGNORECASE):
+        return "font licence"
+    if _COPYLEFT.search(said):
+        return "other terms"
+    return "permissive" if _PERMISSIVE.search(said) else "not determined"
 
 
 def _all_permissive(said: str) -> bool | None:
@@ -167,6 +243,7 @@ def libraries(site: Path) -> list[dict]:
                 "version": "",
                 "kind": "library",
                 "licence": said,
+                "family": family(said),
                 "permissive": permissive(said),
                 "in": [],
             },
@@ -186,13 +263,16 @@ def components(site: Path, studio: Path | None, electron: str | None) -> list[di
                 "version": dist.version,
                 "kind": "python package",
                 "licence": said,
+                "family": family(said),
                 "permissive": permissive(said),
                 "in": [],
             }
         )
-    for name, (part, said, why) in INSIDE.items():
+    for name, parts in INSIDE.items():
         if any(e["name"] == name for e in found):
-            found.append(_other(part, "", said, "linked inside", [name, why]))
+            found += [
+                _other(part, "", said, "linked inside", [name, why]) for part, said, why in parts
+            ]
     found += libraries(site)
     found.append(_other("CPython", platform.python_version(), "PSF-2.0", "interpreter", []))
     if electron:
@@ -211,31 +291,67 @@ def _other(name: str, version: str, licence: str, kind: str, where: list[str]) -
         "version": version,
         "kind": kind,
         "licence": licence,
+        "family": family(licence),
         "permissive": permissive(licence),
         "in": where,
     }
 
 
 def _table(entries: list[dict]) -> str:
-    lines = ["| Name | Version | What | Licence | In |", "|---|---|---|---|---|"]
+    lines = [
+        "| Name | Version | What | Licence | Kind of terms | In |",
+        "|---|---|---|---|---|---|",
+    ]
     for e in entries:
         said = (e["licence"] or "not determined").replace("|", "/")
         lines.append(
-            f"| {e['name']} | {e['version']} | {e['kind']} | {said} | {', '.join(e['in'])} |"
+            f"| {e['name']} | {e['version']} | {e['kind']} | {said} | {e['family']} |"
+            f" {', '.join(e['in'])} |"
         )
     return "\n".join(lines)
 
 
-def write(out: Path, site: Path, studio: Path | None, electron: str | None) -> dict:
-    found = {"components": components(site, studio, electron)}
+def _asked(entries: list[dict]) -> str:
+    lines = ["| Kind of terms | Licences | Parts | What it asks |", "|---|---|---|---|"]
+    for name, (licences, asks) in FAMILIES.items():
+        count = sum(e["family"] == name for e in entries)
+        if count:
+            lines.append(f"| {name} | {licences} | {count} | {asks} |")
+    return "\n".join(lines)
+
+
+SOURCE = "https://github.com/chipi/recce"
+
+
+def _terms(version: str | None) -> str:
+    at = f", tag `v{version}`" if version else ""
+    return (
+        "This package is distributed under the GNU General Public License, version 3 or any later"
+        " version (`COPYING`). You may use it for any purpose, change it and pass it on, under the"
+        " same licence and with its source. It comes with no warranty.\n\n"
+        "The reason is one part: pycolmap's compiled module holds two parts of SuiteSparse that are"
+        " GPL-2.0-or-later, and a package that carries them is passed on under the GPL as a whole."
+        " Version 3 is the one that every other part's terms allow.\n\n"
+        f"Recce's own source is MIT (`LICENSE-MIT-recce-source.txt`) and stays so: {SOURCE}{at}."
+        " The source of every other part is its maker's, at the version this list names. Each"
+        " part's licence text is in its `.dist-info` folder or beside its code under `engine/`,"
+        " Electron's in `electron-licenses/`, the web UI's in `studio-ui/licenses/`.\n\n"
+        "What you make with the app, the models and the measurements, is yours: no licence here"
+        " reaches it."
+    )
+
+
+def write(
+    out: Path, site: Path, studio: Path | None, electron: str | None, version: str | None = None
+) -> dict:
+    found = {"package": "GPL-3.0-or-later", "components": components(site, studio, electron)}
     out.mkdir(parents=True, exist_ok=True)
     (out / "third-party.json").write_text(json.dumps(found, indent=1))
     exceptions = [e for e in found["components"] if e["permissive"] is not True]
     (out / "THIRD-PARTY.md").write_text(
         "# What Recce Studio carries, and on what terms\n\n"
-        "Recce itself is MIT (`LICENSE`). Each package's licence text is in its `.dist-info` folder"
-        " or beside its code under `engine/`, Electron's in `electron-licenses/`, the web UI's in"
-        " `studio-ui/licenses/`.\n\n"
+        f"{_terms(version)}\n\n"
+        f"## What each kind of licence asks\n\n{_asked(found['components'])}\n\n"
         f"## Not permissive, or not determined\n\n{_table(exceptions)}\n\n"
         f"## Everything\n\n{_table(found['components'])}\n"
     )
@@ -247,8 +363,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("out", type=Path)
     ap.add_argument("--studio", type=Path)
     ap.add_argument("--electron")
+    ap.add_argument("--version", help="the app's version, for the tag its source is at")
     args = ap.parse_args(argv)
-    found = write(args.out, Path(sysconfig.get_paths()["purelib"]), args.studio, args.electron)
+    site = Path(sysconfig.get_paths()["purelib"])
+    found = write(args.out, site, args.studio, args.electron, args.version)
     others = [e for e in found["components"] if e["permissive"] is not True]
     print(f"licences: {len(found['components'])} listed, {len(others)} not permissive or not known")
     for e in others:

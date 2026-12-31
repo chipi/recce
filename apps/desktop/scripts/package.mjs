@@ -84,7 +84,7 @@ if (compiled.error) fail(compiled.error.message);
 // What travels with the app to say what is in it and on what terms.
 const licences = path.join(stage, 'licenses');
 run(python, ['-I', '-B', path.join(repo, 'scripts', 'bundle_licences.py'), licences,
-  '--studio', ui, '--electron', about.devDependencies.electron]);
+  '--studio', ui, '--electron', about.devDependencies.electron, '--version', about.version]);
 
 const mac = process.platform === 'darwin';
 const { packager } = await import('@electron/packager');
@@ -126,7 +126,9 @@ put(engine, 'engine');
 put(ui, 'studio-ui');
 put(licences, 'licenses');
 put(path.join(desktop, 'python', 'supervised.py'), path.join('launcher', 'supervised.py'));
-put(path.join(repo, 'LICENSE'), 'LICENSE');
+// The package is passed on under the GPL (ADR-0047); Recce's own source stays MIT.
+put(path.join(desktop, 'assets', 'GPL-3.0.txt'), 'COPYING');
+put(path.join(repo, 'LICENSE'), 'LICENSE-MIT-recce-source.txt');
 for (const file of ['LICENSE', 'LICENSES.chromium.html']) put(path.join(packed, file), path.join('electron-licenses', file));
 
 // What a stock Electron lets another program do with the app's own permissions is switched off, and

@@ -87,3 +87,20 @@ def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
     for name in ("certs", "silent", "libavcodec", "libheif", "libmystery"):
         assert f"| {name} " in top
     assert "| plain " not in top
+    assert said["package"] == "GPL-3.0-or-later" and "`COPYING`" in top
+    assert names["plain"]["family"] == "permissive"
+    assert names["libheif"]["family"] == "library copyleft"
+    assert names["libgfortran"]["family"] == "copyleft with a runtime exception"
+    assert names["silent"]["family"] == "not determined"
+    assert "| library copyleft | LGPL |" in top and "| network copyleft |" not in top
+
+
+def test_the_kind_of_terms_takes_the_lighter_of_a_choice_and_the_heavier_of_a_sum(licences):
+    assert licences.family("LGPL-2.1 OR CDDL-1.0") == "library copyleft"
+    assert licences.family("FTL OR GPL-2.0") == "permissive"
+    assert licences.family("MIT AND GPL-2.0-or-later") == "program copyleft"
+    assert licences.family("Apache-2.0 with the LLVM exception") == "permissive"
+    assert licences.family("AGPL-3.0") == "network copyleft"
+    assert licences.family("Mozilla Public License 2.0 (MPL 2.0)") == "file copyleft"
+    assert licences.family("OFL-1.1") == "font licence"
+    assert licences.family("") == "not determined"

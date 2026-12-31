@@ -2902,6 +2902,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
 | [ADR-0045](ADR-0045-the-only-computer-works-on-battery.md) | The only computer that can do the work does it on battery | Accepted; built, not yet run on a laptop on battery |
 | [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md) | A program in a file runs natively, the point distance is passed, and a result names its program | Accepted; built, 2.4.0 run natively on Linux x86_64 only; amends ADR-0019 |
+| [ADR-0047](ADR-0047-the-app-is-passed-on-under-the-gpl.md) | The desktop app is passed on under GPL-3.0-or-later, and the source stays MIT | Accepted; the build states it, no package published yet |
 
 ### Decisions awaiting an ADR
 

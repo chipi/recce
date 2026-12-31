@@ -2,6 +2,10 @@
 
 *What is open, what is not, and how the project stays MIT while standing on tools that are not.*
 
+The source is MIT. The packaged desktop app is passed on under GPL-3.0-or-later, because of one
+part it carries ([ADR-0047](adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md)). Every part, its
+licence and what follows for a user or a redistributor: [Licence inventory](reference/licence-inventory.md).
+
 The project is open source from its first commit under the MIT licence (see `LICENSE`), like its
 sibling projects. MIT covers everything in this repository unless a file says otherwise: the
 engine, workers, faces (web UI, HTTP API, MCP server, CLI), the iPhone capture app, infrastructure
@@ -38,6 +42,8 @@ MIT stays honest only if nothing more restrictive is pulled into the MIT code. T
    versions, and fetches them from their makers' own release pages only when the person asks
    ([ADR-0044](adr/ADR-0044-two-programs-are-fetched-from-their-makers.md)). Recce ships and
    mirrors neither. Whether fetching an AGPL program this way carries a duty is not reviewed.
+   **One exception, named:** pycolmap is imported, and its ready-made build holds GPL parts of
+   SuiteSparse. The packages that carry it are GPL for that reason (ADR-0047).
 2. **Restricted model weights are never shipped.** Non-commercial or custom-licensed weights —
    VGGT-1B, Pi3/Pi3X, MASt3R/DUSt3R, MapAnything's CC-BY-NC checkpoint, SAM 3, SuperPoint — are
    optional plug-ins the user downloads under the weights' own terms. Each plug-in states its
@@ -79,11 +85,14 @@ the wheel, and the gateway serves it, licence included, to the share page.
 
 ## Bundled with the desktop app
 
-The packages of the desktop app are the first binaries the project distributes. Each carries
+The packages of the desktop app are the first binaries the project distributes, **under
+GPL-3.0-or-later** (owner, 2026-12-31; ADR-0047). Each carries
 CPython (python-build-standalone), every wheel `uv.lock` names for its system, Electron with
 Chromium and FFmpeg, and the Studio's assets above. The build writes the list, with what is not
 permissive first, to `licenses/THIRD-PARTY.md` in the app's resources
-(`scripts/bundle_licences.py`); each licence text stays where its package puts it.
+(`scripts/bundle_licences.py`), with the package's own terms and what each kind of licence asks; each
+licence text stays where its package puts it. The GPL text is `COPYING` and Recce's MIT text
+`LICENSE-MIT-recce-source.txt`.
 
 | Not permissive | Where | Terms |
 |---|---|---|
@@ -96,17 +105,20 @@ permissive first, to `licenses/THIRD-PARTY.md` in the app's resources
 | IBM Plex | the web UI | OFL-1.1 |
 | **SuiteSparse: CHOLMOD's supernodal module and SuiteSparseQR** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
 
-The last one is open and blocks calling the packages permissive. pycolmap 4.2.1's wheel from PyPI,
-on macOS and on Linux, holds the paths of the source files it was compiled from, among them
+The last one decides the package's terms. pycolmap 4.2.1's wheel from PyPI, on macOS and on Linux,
+holds the paths of the source files it was compiled from, among them
 `CHOLMOD/Supernodal/cholmod_super_numeric.c` and `SuiteSparseQR.cpp`: both parts of SuiteSparse are
 GPL-2.0-or-later, and Ceres uses them. Its licence file gives COLMAP's BSD terms and says that
 building with other dependencies may change the licence. Found by reading the compiled file on
-2026-12-31, not from its build recipe. The engine has imported pycolmap from the start, so rule 1
-was never kept for it. The source of Recce stays MIT, which the GPL allows; a package that carries
-this wheel is a combined work under the GPL. No package has been published. **The owner decides
-before one is**: distribute the app on GPL terms, build pycolmap without those two parts, have the
-app fetch the wheel as it fetches OpenMVS, or run the camera solve as a separate program. The LGPL obligations (the
-licence text and the means to replace the library) have not been reviewed either.
+2026-12-31, not from its build recipe. A package that carries this wheel is a combined work under
+the GPL, and the owner decided to distribute it so: GPL-3.0-or-later, the version the Apache-2.0
+parts go with. The source of Recce stays MIT, which the GPL allows. The other routes (a pycolmap
+built without those two parts, a wheel the app fetches, a camera solve in its own program) are in
+ADR-0047. No package has been published yet.
+
+What is not settled is in the [inventory](reference/licence-inventory.md#what-is-not-settled):
+keeping the other parts' source archives beside a release, how a signed Mac app lets a person
+replace an LGPL library, and the Mac App Store, where the app does not go.
 
 ## Open points
 

@@ -168,9 +168,9 @@ What to expect afterwards:
 
 ## To settle before this becomes the release
 
-- **The licence of the packages.** pycolmap's ready-made build carries parts of SuiteSparse under
-  the GPL ([LICENSING](../LICENSING.md)). The owner decides how the app is distributed before any
-  package is published.
+- The licence of the packages is settled: GPL-3.0-or-later for the packaged app, MIT for the
+  source ([ADR-0047](../adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md),
+  [inventory](../reference/licence-inventory.md)). The release page says both.
 - Signing and notarising the Mac app.
 - A splat from the downloaded Brush, a model on Ubuntu from the installed package, and the app on a
   second Mac: none of them tried by a person yet.

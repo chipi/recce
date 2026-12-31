@@ -18,9 +18,9 @@ The second part of this page runs Recce from its source code, without the app.
 ### Where to get it
 
 There is no download yet: the newest release on GitHub has no app. Once a release carries it, it is
-on the [releases page](https://github.com/chipi/recce/releases). One question about the package's
-licence is open ([Licensing](../LICENSING.md#bundled-with-the-desktop-app)) and is decided before
-any package is published.
+on the [releases page](https://github.com/chipi/recce/releases). The app is free to use for any
+purpose. It is passed on under GPL-3.0-or-later, and what you make with it is yours
+([Licence inventory](../reference/licence-inventory.md)).
 
 ### Build it
 
