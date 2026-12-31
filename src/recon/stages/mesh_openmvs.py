@@ -60,6 +60,21 @@ _Y_UP = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1]], dtyp
 _BANNER = re.compile(r"OpenMVS \S+ v(\d{1,4}\.\d{1,4}(?:\.\d{1,4})?)")
 # What ReconstructMesh leaves, what CutMesh makes of it, and what it says it left out.
 _MESH, _CUT_MESH, _CUT_SAID = "scene_dense_mesh.ply", "scene_dense_mesh_cut.ply", "mesh_cut.json"
+# What TextureMesh is told to leave off in a release, by version; other builds keep their defaults.
+# 2.4.0's seam levelling paints black patches, on macOS and Linux. Its TextureMesh alone on one mesh
+# of 30 photographs, the share of the used texture that is pure black (measured 2026-12-31):
+# defaults 0.47, local off 0.47, global off 0.26, both off 0.002. Recce's image, built from newer
+# source, gives 0.001 with its defaults.
+_TEXTURE_OFF = {"2.4.0": ("--global-seam-leveling", "--local-seam-leveling")}
+_SEAMS_WHY = (
+    "This release paints black patches with seam levelling. Without it, patches of the texture may"
+    " differ a little in brightness at their borders."
+)
+# OpenMVS fills what it does not use of a texture with this colour (--empty-color 16744231).
+_EMPTY_COLOUR = (255, 127, 39)
+_MOST_BLACK = 0.1
+_SAMPLE_SIDE = 1024
+_BLACK_PATCHES = "the texture has black patches"
 
 
 def _own_peak_bytes() -> float:
@@ -260,6 +275,30 @@ def _fewer_faces(
         return [], {}
     args, after = _FACE_LEVER(step, mvs, faces, most)
     return args, {"asked_faces": faces, "faces": after}
+
+
+def _black_share(scene: trimesh.Scene) -> float:
+    """The share of the textures' used pixels that are pure black, from a sample of each."""
+    black = used = 0
+    for geometry in scene.geometry.values():
+        material = getattr(geometry.visual, "material", None)
+        image = getattr(material, "baseColorTexture", None) or getattr(material, "image", None)
+        if image is None:
+            continue
+        # Nearest, so that no colour is mixed from two: a tenth of the pixels tells a tenth.
+        size = (min(image.width, _SAMPLE_SIDE), min(image.height, _SAMPLE_SIDE))
+        sample = np.asarray(image.resize(size, Image.Resampling.NEAREST).convert("RGB"))
+        filled = (sample != _EMPTY_COLOUR).any(axis=2)
+        used += int(filled.sum())
+        black += int((filled & (sample == 0).all(axis=2)).sum())
+    return black / used if used else 0.0
+
+
+def _say_black_patches(stats: dict, scene: trimesh.Scene) -> None:
+    """Adds to the stage's warning where the texture it made is largely black."""
+    if _black_share(scene) > _MOST_BLACK:
+        before = [stats["warning"].rstrip(".")] if "warning" in stats else []
+        stats["warning"] = "; ".join([*before, _BLACK_PATCHES]) + ("." if before else "")
 
 
 def _stats(given_up: dict, steps: list[dict], again: bool) -> dict:
@@ -584,15 +623,19 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     said |= fewer_faces
     use_look(model)
     textured = {"faces": fewer_faces.get("faces", faces), "picture_pixels": pictures}
+    # Read here: a program on PATH has said its version by now.
+    off = _TEXTURE_OFF.get(tool.get("version"), ())
     step(
         "TextureMesh", f"{mvs}/scene_dense.mvs", "-m", f"{mvs}/{mesh}",
-        "-o", f"{mvs}/scene_textured.mvs", "--export-type", "glb", *smaller, "-w", mvs,
+        "-o", f"{mvs}/scene_textured.mvs", "--export-type", "glb", *smaller,
+        *[arg for option in off for arg in (option, "0")], "-w", mvs,
         drivers=textured,
     )  # fmt: skip
     made["mesh_dense_stats"] = workdir / "mesh_dense.json"
     stats = _stats(said, steps, again) | ({"cut": cut} if cut else {})
     stats |= {"tool": tool} if tool else {}
-    made["mesh_dense_stats"].write_text(json.dumps(stats))
+    if off:
+        stats["switched_off"] = {"options": list(off), "why": _SEAMS_WHY}
     dense = model / "mvs" / "scene_dense.ply"
     if dense.is_file():
         try:
@@ -605,6 +648,12 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     scene = trimesh.load(model / "mvs" / "scene_textured.glb")
     if "points_ply" in made:
         _turn_up(scene, made["points_ply"])
+    else:
+        # Builds of one version differ in which way up they write, so nothing is turned on a
+        # guess: the result says that it was not looked at.
+        stats["up_checked"] = False
+    _say_black_patches(stats, scene)
+    made["mesh_dense_stats"].write_text(json.dumps(stats))
     out = workdir / "mesh_dense.glb"
     scene.export(out)
     made["mesh_dense_glb"] = out

@@ -6,7 +6,7 @@ minutes and memory. On a node that has the image (`recce/openmvs:develop`) or th
 
     RECCE_CONTAINER_TESTS=1 uv run pytest tests/test_openmvs_real.py -s
 
-and natively, with the programs installed in a tools folder
+and natively, with the programs installed in a tools folder by `recon.tools`, the listed version
 (`<folder>/openmvs/<version>/installed.json`):
 
     RECCE_TOOLS_DIR=<folder> uv run pytest tests/test_openmvs_real.py -s

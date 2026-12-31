@@ -10,7 +10,6 @@ by default (ADR-0039).
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import platform
@@ -56,7 +55,6 @@ def _has_image(image: str) -> bool:
 
 # Where downloaded programs are installed, as <folder>/<program>/<version>/.
 TOOLS_DIR_VARIABLE = "RECCE_TOOLS_DIR"
-INSTALLED_FILE = "installed.json"
 
 
 class Installed(NamedTuple):
@@ -65,43 +63,25 @@ class Installed(NamedTuple):
     archive: str  # the sha256 of what was unpacked; "" where it is not said
 
 
-def _install_in(folder: Path, name: str) -> Installed | None:
-    """The install in `folder`, from the record the installer writes last: its files, by path
-    inside the folder. The programs' folder is where the one looked for is among them."""
-    try:
-        said = json.loads((folder / INSTALLED_FILE).read_bytes())
-        version = said["version"]
-        listed = [Path(p) for p in said["files"]]
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+def installed(name: str) -> Installed | None:
+    """The finished install of `name` in the tools folder, as the installer counts one: the version
+    this build lists, with every file it recorded. None where the variable is not set or there is
+    none."""
+    if not (root := os.environ.get(TOOLS_DIR_VARIABLE)):
         return None
-    if not isinstance(version, str) or not version:
-        return None
-    for path in listed:
-        if path.name != TOOLS[name][0] or path.is_absolute() or ".." in path.parts:
-            continue
-        if (folder / path).is_file():
-            return Installed((folder / path).parent, version, str(said.get("sha256") or ""))
-    return None
-
-
-def _listed_version(name: str) -> str | None:
-    """The version of a program this build was tested with and may fetch (ADR-0044)."""
+    from recon import tools
     from recon.tools import catalog
 
+    root = Path(root).expanduser()
     try:
-        program = catalog.load().get(name)
+        programs = catalog.load()
     except catalog.DamagedListError:
         return None
-    return program.version if program else None
-
-
-def installed(name: str) -> Installed | None:
-    """The finished install of `name` in the tools folder, of the version this build lists and no
-    other; None where the variable is not set or there is none."""
-    if not (root := os.environ.get(TOOLS_DIR_VARIABLE)) or not (version := _listed_version(name)):
+    folder = tools.bin_dir_in(name, root, programs=programs)
+    if folder is None or not (folder / TOOLS[name][0]).is_file():
         return None
-    found = _install_in(Path(root).expanduser() / name / version, name)
-    return found if found and found.version == version else None
+    program, download = catalog.entry(name, programs=programs)
+    return Installed(folder, program.version, download.sha256)
 
 
 def tool_path(name: str, tools_dir: Path | None = None) -> Path | None:

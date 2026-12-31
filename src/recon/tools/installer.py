@@ -172,12 +172,23 @@ def bin_dir(
     platform: str | None = None,
 ) -> Path | None:
     """The folder of this build's version of a program, None where it is not installed."""
+    return bin_dir_in(name, Path(home) / "tools", programs=programs, platform=platform)
+
+
+def bin_dir_in(
+    name: str,
+    tools_dir: Path,
+    *,
+    programs: dict[str, Program] | None = None,
+    platform: str | None = None,
+) -> Path | None:
+    """`bin_dir` for who is given the tools folder itself, as a node is."""
     platform = platform or current_platform()
     try:
         program, download = entry(name, platform, programs)
     except NotOfferedError:
         return None
-    folder = _folder(name, home) / program.version
+    folder = Path(tools_dir) / name / program.version
     if not _is_installed(folder, program, download, platform):
         return None
     return folder / download.bin if download.bin else folder

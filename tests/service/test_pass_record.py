@@ -7,18 +7,18 @@ import zipfile
 import pytest
 from fastapi.testclient import TestClient
 from svc_helpers import AUTH, make_app, upload
-from test_points import API, PHOTOS_ONLY, Farm, full, project
+from test_points import API, PHOTOS_ONLY, Farm, full, products_of, project, sheet_of
 
 from recon import sfm_pairs, surface
 from recon.service import pass_record, products
-from recon.stages import STAGES, memory, mesh_textured, sfm_colmap
+from recon.stages import STAGES, datasheet, memory, mesh_openmvs, mesh_textured, sfm_colmap
 
 WITH_DATASHEET = [*PHOTOS_ONLY, "splat/brush"]
 
 
 @pytest.fixture
-def farm(tmp_path):
-    return Farm(tmp_path)
+def farm(tmp_path, request):
+    return getattr(request, "param", Farm)(tmp_path)
 
 
 @pytest.fixture
@@ -256,3 +256,70 @@ def test_the_stated_defaults_are_the_stages_own():
 
 def test_the_record_and_the_staleness_of_a_pass_read_one_file(studio, farm):
     assert pass_record.NAME == products.MADE_WITH
+
+
+class _MeshSaid(Farm):
+    """A node whose dense mesh reports the point distance it was given, the stage's default."""
+
+    def _outputs(self, task):
+        made = super()._outputs(task)
+        if task["stage"] == "mesh/openmvs":
+            steps = [
+                {
+                    "step": "ReconstructMesh",
+                    "drivers": {"min_point_distance": 1.5},
+                    "peak_bytes": None,
+                }
+            ]
+            made["mesh_dense_stats"] = json.dumps(mesh_openmvs._stats({}, steps, False)).encode()
+        return made
+
+
+@pytest.mark.parametrize("farm", [_MeshSaid], indirect=True)
+def test_the_default_point_distance_is_stated_as_a_value(studio, farm):
+    farm.node("node-a", PHOTOS_ONLY)
+    pid, _ = project(studio, "camera")
+    full(studio, farm, pid)
+    ((_, record, _),) = records(studio, pid)
+    params = record["stages"]["mesh/openmvs"]["params"]
+    assert params["min_point_distance"] == {"value": 1.5, "from": "node"}
+    assert not any("reduced" in line for line in sheet_of(studio, pid)["limits"])
+
+
+class _NoCloud(Farm):
+    def _outputs(self, task):
+        made = super()._outputs(task)
+        if task["stage"] == "mesh/openmvs":
+            made["mesh_dense_stats"] = json.dumps({"up_checked": False}).encode()
+        return made
+
+
+@pytest.mark.parametrize("farm", [_NoCloud], indirect=True)
+def test_a_report_says_when_the_up_direction_was_not_checked(studio, farm):
+    farm.node("node-a", PHOTOS_ONLY)
+    pid, _ = project(studio, "camera")
+    full(studio, farm, pid)
+    assert datasheet.UP_NOT_CHECKED in sheet_of(studio, pid)["limits"]
+
+
+class _SeamsOff(Farm):
+    def _outputs(self, task):
+        made = super()._outputs(task)
+        if task["stage"] == "mesh/openmvs":
+            tool = {"name": "openmvs", "version": "2.4.0", "source": "tools"}
+            off = {"options": ["--local-seam-leveling"], "why": "words of the node's own"}
+            made["mesh_dense_stats"] = json.dumps({"tool": tool, "switched_off": off}).encode()
+        return made
+
+
+@pytest.mark.parametrize("farm", [_SeamsOff], indirect=True)
+def test_the_report_says_beside_the_program_what_was_switched_off(studio, farm):
+    farm.node("node-a", PHOTOS_ONLY)
+    pid, _ = project(studio, "camera")
+    full(studio, farm, pid)
+    sheet = sheet_of(studio, pid)
+    tool = products_of(sheet)["mesh_dense"]["tool"]
+    assert (tool["version"], tool["switched_off"]) == ("2.4.0", datasheet.SEAMS_OFF)
+    assert sheet["provenance"]["programs"]["openmvs"] == tool
+    ((_, record, _),) = records(studio, pid)
+    assert record["programs"]["openmvs"] == tool

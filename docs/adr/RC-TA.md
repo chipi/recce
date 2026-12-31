@@ -2607,6 +2607,16 @@ records with its failure ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-an
 it) and `source` (`tools`, `path`, `image`). `datasheet/full` states it on the product and under
 `provenance.programs`, and `made_with.json` as `programs`.
 
+**What a release is told to leave off.** For an OpenMVS whose version is 2.4.0, from any source
+that says it, `TextureMesh` is given `--global-seam-leveling 0` and `--local-seam-leveling 0`: with
+its defaults it paints black patches (on one set of 30 photographs, measured 2026-12-31, the share
+of the used texture that is pure black: 0.47 with the defaults, 0.47 with local off, 0.26 with
+global off, 0.002 with both off; Recce's image gives 0.001 with its defaults). Any other version and
+the image keep their defaults. `mesh_dense_stats.switched_off` holds `options` and `why`, and the
+datasheet's `tool` gains `switched_off`, one sentence. For every build, where more than a tenth of
+a sample of the used texture pixels is pure black (OpenMVS's empty colour, 16744231, is not used),
+`mesh_dense_stats.warning` says that the texture has black patches.
+
 ##### Where a stage's programs come from
 
 [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md). `recon.agent.capabilities`
@@ -2615,7 +2625,10 @@ takes the folder `RECCE_TOOLS_DIR` names (`<program>/<version>/`, with `installe
 `$RECCE_DATA_DIR/tools`. Without the variable the folder is not looked at. A file runs natively, with
 `--max-threads` from the node's thread limit; the agent's watch of the process tree is its memory
 limit and ends it when the task is cancelled. `mesh/openmvs` turns a GLB written in the model's own
-frame y up.
+frame y up, by holding it against the dense cloud; with no cloud nothing is turned,
+`mesh_dense_stats` holds `up_checked: false` and the datasheet says so in `limits`. An install in the
+tools folder counts only as `recon.tools` counts it (`bin_dir_in`): the listed version, platform and
+archive, and every recorded file at its size.
 
 ##### The dense mesh's cut
 

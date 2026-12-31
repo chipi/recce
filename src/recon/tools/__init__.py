@@ -27,7 +27,7 @@ from recon.tools.errors import (
     UntrustedAddressError,
     WrongFileError,
 )
-from recon.tools.installer import ProgramState, bin_dir, install, remove, state
+from recon.tools.installer import ProgramState, bin_dir, bin_dir_in, install, remove, state
 
 __all__ = [
     "AlreadyInstallingError",
@@ -49,6 +49,7 @@ __all__ = [
     "UntrustedAddressError",
     "WrongFileError",
     "bin_dir",
+    "bin_dir_in",
     "current_platform",
     "entry",
     "install",

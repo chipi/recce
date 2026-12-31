@@ -1,6 +1,7 @@
 """A program in a tools folder runs natively, under the agent's memory watch and cancel, and says
 which version it is. Stand-in programs: no OpenMVS, Brush or Docker here."""
 
+import dataclasses
 import json
 import os
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import trimesh
+from PIL import Image
 
 from recon.agent import Agent, capabilities
 from recon.stages import STAGES, child, external, memory, mesh_openmvs
@@ -63,22 +65,27 @@ if name == "TextureMesh":
 
 
 def _install(tools: Path, name: str, version: str, programs, **behave) -> Path:
-    bin_ = tools / name / version / "bin"
+    bin_ = tools / name / version / _listed(name).bin
     bin_.mkdir(parents=True)
     for program in programs:
         (bin_ / program).write_text(STAND_IN.format(python=sys.executable))
         (bin_ / program).chmod(0o755)
     (bin_ / "behave.json").write_text(json.dumps(behave))
     trimesh.creation.box().export(bin_ / "box.glb")
-    _record(tools / name / version, name, version, programs)
+    _record(tools / name / version, name, version, bin_, programs)
     return bin_
 
 
-def _record(folder: Path, name: str, version: str, programs) -> None:
+def _listed(name: str) -> catalog.Download:
+    return catalog.load()[name].platforms[catalog.current_platform()]
+
+
+def _record(folder: Path, name: str, version: str, bin_: Path, programs) -> None:
     """`installed.json` as the installer writes it: the files by path inside the folder."""
-    said = {"schema": 1, "program": name, "version": version, "platform": "any"}
-    files = {f"bin/{p}": (folder / "bin" / p).stat().st_size for p in programs}
-    (folder / "installed.json").write_text(json.dumps(said | {"sha256": "0" * 64, "files": files}))
+    said = {"schema": 1, "program": name, "version": version}
+    said |= {"platform": catalog.current_platform(), "sha256": _listed(name).sha256}
+    files = {(bin_ / p).relative_to(folder).as_posix(): (bin_ / p).stat().st_size for p in programs}
+    (folder / "installed.json").write_text(json.dumps(said | {"files": files}))
 
 
 @pytest.fixture
@@ -125,7 +132,7 @@ def test_only_the_version_this_build_lists_is_used(tools):
     assert capabilities.installed("openmvs") is None
     listed = _install(tools, "openmvs", catalog.load()["openmvs"].version, PROGRAMS)
     assert capabilities.installed("openmvs").folder == listed
-    (listed.parent / "installed.json").unlink()  # not finished
+    (listed / "installed.json").unlink()  # not finished
     assert capabilities.installed("openmvs") is None
 
 
@@ -142,7 +149,7 @@ def test_only_the_version_this_build_lists_is_used(tools):
 )
 def test_an_install_that_cannot_be_believed_is_not_used(tools, said):
     bin_ = _install(tools, "openmvs", "1", PROGRAMS)
-    (bin_.parent / "installed.json").write_text(said)
+    (bin_ / "installed.json").write_text(said)
     assert capabilities.installed("openmvs") is None
 
 
@@ -168,6 +175,7 @@ def test_a_tools_folder_program_runs_natively_by_its_full_path(tools, tmp_path, 
     assert ran[2][ran[2].index("--min-point-distance") + 1] == "1.5"
     assert said["tool"] == {"name": "openmvs", "version": "2.4.0", "source": "tools"}
     assert "warning" not in said and "min_point_distance" not in said
+    assert said["point_distance"] == 1.5
 
 
 def test_without_a_thread_limit_none_is_passed(tools, tmp_path):
@@ -213,7 +221,9 @@ def test_a_step_of_another_version_is_not_continued(tools, tmp_path, monkeypatch
     assert [s["reused"] for s in said["steps"]] == [True] * 4
     assert len(_ran(old)) == 4
     new = _install(tools, "openmvs", "2.5.0", PROGRAMS)
-    monkeypatch.setattr(capabilities, "_listed_version", lambda name: "2.5.0")
+    listed = catalog.load()
+    newer = listed | {"openmvs": dataclasses.replace(listed["openmvs"], version="2.5.0")}
+    monkeypatch.setattr(catalog, "load", lambda: newer)
     said = again("newer")
     assert [s["reused"] for s in said["steps"]] == [False] * 4
     assert len(_ran(new)) == 4 and said["tool"]["version"] == "2.5.0"
@@ -403,8 +413,112 @@ def test_splat_brush_notes_which_program_ran(tools, tmp_path):
         "os.makedirs(out)\n"
         "open(os.path.join(out, 'splat.ply'), 'w').write('ply')\n"
     )
+    _record(bin_.parent, "brush", "0.3.0", bin_, ("brush_app",))  # as installed, at its new size
     work = tmp_path / "work"
     work.mkdir()
     made = STAGES["splat/brush"].fn({"sfm_tar": _tar(tmp_path, 3, (64, 48))}, {}, work)
     said = json.loads(made["splat_stats"].read_text())
     assert said == {"tool": {"name": "brush", "version": "0.3.0", "source": "tools"}}
+
+
+@pytest.mark.parametrize("wrong", ["another archive", "another platform", "a file cut short"])
+def test_an_install_the_installer_would_not_count_is_not_used(tools, wrong):
+    bin_ = _install(tools, "openmvs", catalog.load()["openmvs"].version, PROGRAMS)
+    record = bin_ / "installed.json"
+    said = json.loads(record.read_text())
+    if wrong == "another archive":
+        record.write_text(json.dumps(said | {"sha256": "1" * 64}))
+    elif wrong == "another platform":
+        record.write_text(json.dumps(said | {"platform": "any"}))
+    else:
+        (bin_ / "TextureMesh").write_bytes(b"#!/bin/sh\n")
+    assert capabilities.installed("openmvs") is None
+
+
+def test_a_mesh_with_no_cloud_says_its_up_direction_was_not_checked(tools, tmp_path):
+    bin_ = _install(tools, "openmvs", catalog.load()["openmvs"].version, PROGRAMS)
+    said = _make(tmp_path)  # the stand-in's cloud is a header alone: no points to hold it to
+    assert said["up_checked"] is False
+    mesh = trimesh.creation.box((1, 2, 3))
+    trimesh.PointCloud(mesh.sample(2000, seed=1)).export(bin_ / "cloud.ply")
+    assert "up_checked" not in _make(tmp_path, name="with-cloud")
+
+
+# the texture of release 2.4.0
+
+_LEVELING_OFF = ["--global-seam-leveling", "0", "--local-seam-leveling", "0"]
+
+
+def _texture_command(cmds) -> list[str]:
+    (found,) = [c for c in cmds if any(str(a).endswith("TextureMesh") for a in c)]
+    return [str(a) for a in found]
+
+
+def _switched(cmd: list[str]) -> list[str]:
+    return [
+        a for flag in _LEVELING_OFF[::2] if flag in cmd for a in (flag, cmd[cmd.index(flag) + 1])
+    ]
+
+
+def test_release_2_4_0_textures_without_seam_levelling_and_says_so(tools, tmp_path):
+    bin_ = _install(tools, "openmvs", "2.4.0", PROGRAMS)
+    said = _make(tmp_path)
+    assert _switched(_texture_command(_ran(bin_))) == _LEVELING_OFF
+    assert said["switched_off"]["options"] == _LEVELING_OFF[::2]
+    assert "black patches" in said["switched_off"]["why"]
+
+
+def test_another_version_keeps_its_own_seam_levelling(tools, tmp_path, monkeypatch):
+    listed = catalog.load()
+    newer = listed | {"openmvs": dataclasses.replace(listed["openmvs"], version="2.5.0")}
+    monkeypatch.setattr(catalog, "load", lambda: newer)
+    bin_ = _install(tools, "openmvs", "2.5.0", PROGRAMS)
+    said = _make(tmp_path)
+    assert _switched(_texture_command(_ran(bin_))) == []
+    assert "switched_off" not in said
+
+
+def test_the_image_keeps_its_own_seam_levelling(tmp_path, monkeypatch):
+    commit = "663dfe49549cbca15194f91345b942c0d20ed61c"
+    monkeypatch.setattr(capabilities, "_image_said", lambda image: f"sha256:ab12|{commit}")
+    monkeypatch.setattr(mesh_openmvs, "_runner", lambda model: (["docker", "run"], "/w"))
+    _roomy(monkeypatch)
+    cmds = []
+
+    def fake(cmd, cwd, container=None):
+        cmds.append(cmd)
+        if any(str(a).endswith("TextureMesh") for a in cmd):
+            trimesh.creation.box().export(cwd / "scene_textured.glb")
+        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": "", "peak_bytes": 0})()
+
+    monkeypatch.setattr(external, "run", fake)
+    said = _make(tmp_path)
+    assert said["tool"]["source"] == "image"
+    assert _switched(_texture_command(cmds)) == []
+    assert "switched_off" not in said
+
+
+_ORANGE, _BLACK, _GREY = (255, 127, 39), (0, 0, 0), (90, 90, 90)
+
+
+def _textured_box(path: Path, black: int, grey: int) -> None:
+    """A box whose texture has `black` and `grey` columns of 100, the rest left unused."""
+    image = Image.new("RGB", (400, 400), _ORANGE)
+    image.paste(_BLACK, (0, 0, 4 * black, 400))
+    image.paste(_GREY, (4 * black, 0, 4 * (black + grey), 400))
+    box = trimesh.creation.box()
+    uv = np.zeros((len(box.vertices), 2))
+    box.visual = trimesh.visual.TextureVisuals(uv=uv, image=image)
+    box.export(path)
+
+
+@pytest.mark.parametrize(("black", "grey", "warned"), [(5, 20, True), (1, 40, False)])
+def test_a_texture_with_black_patches_is_not_delivered_silently(
+    tools, tmp_path, black, grey, warned
+):
+    """Orange is what OpenMVS fills unused space with: 5 of 25 used columns are black, a fifth,
+    where 5 of 100 would be under the tenth that is said."""
+    bin_ = _install(tools, "openmvs", "2.4.0", PROGRAMS)
+    _textured_box(bin_ / "box.glb", black, grey)
+    said = _make(tmp_path)
+    assert ("the texture has black patches" in said.get("warning", "")) is warned
