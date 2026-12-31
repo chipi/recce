@@ -83,7 +83,7 @@ if (compiled.error) fail(compiled.error.message);
 
 // What travels with the app to say what is in it and on what terms.
 const licences = path.join(stage, 'licenses');
-run(python, ['-I', '-B', path.join(repo, 'scripts', 'bundle_licences.py'), licences,
+run(python, ['-I', '-B', '-m', 'recon.licences', licences,
   '--studio', ui, '--electron', about.devDependencies.electron, '--version', about.version]);
 
 const mac = process.platform === 'darwin';

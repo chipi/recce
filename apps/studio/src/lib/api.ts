@@ -118,6 +118,27 @@ export type NodesView = {
   programs?: Record<string, StageProgram>;
 };
 
+/** What a bug report needs (recon.service.about_api). */
+export type About = {
+  version: string;
+  build: string | null;
+  packaged: boolean;
+  python: string;
+  system: string;
+  release: string;
+  machine: string;
+  licence: { package: string | null; source: string };
+  api: number;
+  min_app_api: number;
+  this_computer: Pick<ThisComputer, 'state' | 'reason'>;
+  programs: { name: string; title: string; version: string }[];
+};
+/** One part the Studio carries (recon.licences). */
+export type LicencePart = { name: string; version: string; kind: string; licence: string; family: string; permissive: boolean | null; in: string[] };
+export type LicenceFamily = { name: string; licences: string; asks: string; parts: number };
+/** `package` is null for a run from source, which passes nothing on. */
+export type Licences = { from: 'package' | 'environment'; package: string | null; source: string; families: LicenceFamily[]; components: LicencePart[] };
+
 /** The server and node the Studio runs on its own computer (ADR-0043). */
 export type ThisComputer = {
   state: 'off' | 'starting' | 'ready' | 'failed' | 'other_node';
@@ -1026,6 +1047,8 @@ export const api = {
   studioSettings: () => request<StudioSettings>('/studio-settings'),
   setStudioSettings: (settings: Partial<StudioSettings>) => request<StudioSettings>('/studio-settings', { method: 'PUT', body: JSON.stringify(settings) }),
   nodes: (signal?: AbortSignal) => request<NodesView>('/nodes', { signal }),
+  about: (signal?: AbortSignal) => request<About>('/about', { signal }),
+  licences: (signal?: AbortSignal) => request<Licences>('/licences', { signal }),
   thisComputer: () => request<ThisComputer>('/this-computer'),
   retryThisComputer: () => request<ThisComputer>('/this-computer/retry', { method: 'POST' }),
   enableThisComputer: () => request<ThisComputer>('/this-computer/enable', { method: 'POST' }),

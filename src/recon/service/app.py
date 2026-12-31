@@ -77,6 +77,7 @@ from recon.project.store import (
 from recon.safe import UnsafeNameError, errors_without_input, safe_name
 from recon.server import addresses
 from recon.service import (
+    about_api,
     activity,
     adding,
     agent_view,
@@ -5035,6 +5036,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         partial(phone_passes.offered, passes_of_phones),
     )
     local_api.add_routes(protected, catalogs.home, owner)
+    about_api.add_routes(protected, catalogs.home, owner, ui_dir)
     programs_api.add_routes(protected, programs, owner)
     studio_settings.add_routes(protected, catalogs.home, owner)
     setup_api.add_routes(

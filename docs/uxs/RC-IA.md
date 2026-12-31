@@ -33,9 +33,11 @@ model" card.
 | §surfaces/import | Add photographs | `/projects/{id}/import` | Built: browse the Studio's computer (cards first, then disks and the home folder) or send from the browser's own computer; only new photographs are read; a deleted one stays out until asked back; on macOS a first step asks for the system's permissions ([ADR-0005](../adr/ADR-0005-where-an-import-may-read.md)) |
 | §surfaces/library | Library | `/projects/{id}/library` | Built: a project's photographs, culling, details, trash |
 | §surfaces/develop | Develop | `/projects/{id}/develop` | Built: per light group |
-| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, [a catalog's backup](#backup), the [linked servers](#servers), the theme and motion, paired phones, [Rented render nodes](#render-nodes) |
+| §surfaces/settings | Settings | `/settings` | Built: catalogs and storage, [a catalog's backup](#backup), the [linked servers](#servers), the theme and motion, paired phones, [Rented render nodes](#render-nodes), links to [About and Licences](#about-and-licences) |
 | §surfaces/nodes | Render nodes | `/nodes` | Built: [the pipeline, what needs attention, a table of nodes and one node's detail](#render-nodes), [grouped by server](#servers) |
 | §surfaces/workflows | Workflows | `/workflows` | Built: a workflow [renders on one server](#servers) |
+| §surfaces/about | [About](#about-and-licences) | `/about`; the button in the top bar, the command palette, and on a Mac the app's Help menu | Built |
+| §surfaces/licences | [Licences](#about-and-licences) | `/about/licences`; from About and Settings, the command palette, and on a Mac the app's Help menu | Built |
 | §surfaces/phone-capture | [The phone app](#the-phone-app): pair, projects, a project, capture, add photographs and video, settings | `apps/ios/` | Built |
 | §surfaces/phone-results | [A project's results on the phone](#a-projects-results-on-the-phone) | The app's Results, showing `/phone/projects/{id}` | Built |
 | §surfaces/plan | [The plan before the next pass](#the-plan-before-the-next-pass) | The Live view's Plan switch; the app's `/phone/projects/{id}/plan` | Built ([UXS-0002](UXS-0002-the-plan-before-the-next-pass.md)) |
@@ -614,8 +616,8 @@ The top bar is contextual, not a global menu of surfaces (RC-05 §5).
 
 | Anchor | Pattern | Holds |
 |---|---|---|
-| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Add photographs, Library, Develop), the state chips (scale first, then preview or full pass, frame, confirmed), the command palette, pairing a phone, notifications, the theme, the Studio token |
-| §topbar-patterns/projects | On Projects, Pair a phone, Render nodes, Workflows and Settings | These five as a menu, each with an icon, the open catalog's menu beside Projects, the command palette, the theme, the Studio token |
+| §topbar-patterns/project | Inside a project | Where you are (the project), its pages as tabs, each with an icon (Live, Report, Jobs, Shares, Add photographs, Library, Develop), the state chips (scale first, then preview or full pass, frame, confirmed), the command palette, pairing a phone, notifications, About and help, the theme, the Studio token |
+| §topbar-patterns/projects | On Projects, Pair a phone, Render nodes, Workflows and Settings | These five as a menu, each with an icon, the open catalog's menu beside Projects, the command palette, notifications, About and help, the theme, the Studio token |
 
 A 401 from the engine opens the token prompt on any page.
 
@@ -679,6 +681,23 @@ Brush and says so in one line.
 "Cancel" or "Remove" (which asks once), and an older version still on the disk. A computer with too
 little memory for a dense mesh says so beside OpenMVS, with what still works.
 
+## About and licences
+
+**About Recce Studio.** The version, the build, whether it is the packaged app or runs from source,
+the system, the Python, the numbers a phone app is held to, this computer's server and node, and the
+downloaded programs that are installed. "Copy details" copies them as text for a bug report; no host
+name, address, folder or person is in it. Under it the terms in three lines, and links to Licences,
+the user guide and the source.
+
+**Licences.** The terms of what is installed; the table of what each kind of licence asks; every part
+with its version, what it is, its licence and what carries it, grouped by kind with the one that asks
+most first, and a filter by name or licence with a count; then the web pages' own parts with their
+licence texts. The page says whether the list comes from the package or from an installation run from
+source ([licence inventory](../reference/licence-inventory.md)).
+
+On a Mac the app's Help menu has "User guide", "About and version" and "Licences"; the system's own
+About item stays.
+
 ## Signing in, sends and downloads
 
 - **Signing in.** The key button says whether the browser is signed in and takes the token the
@@ -721,6 +740,7 @@ little memory for a dense mesh says so beside OpenMVS, with what still works.
 | `/` | Projects |
 | `/pairing` | Pair a phone |
 | `/settings` | Settings |
+| `/about`, `/about/licences` | [About and licences](#about-and-licences) |
 | `/nodes` | Render nodes |
 | `/workflows` | Workflows |
 | `/projects/{id}` | Live view |

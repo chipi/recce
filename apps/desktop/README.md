@@ -55,7 +55,7 @@ The package is passed on under GPL-3.0-or-later, and this folder's source stays 
 ([ADR-0047](../../docs/adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md)). The build puts the GPL
 text at `COPYING` (from `assets/GPL-3.0.txt`), and `licenses/` in the app's resources states the
 package's terms and lists what the build carries, each part with its licence and what that kind of
-licence asks (`scripts/bundle_licences.py`).
+licence asks (`src/recon/licences.py`).
 
 CI builds both and starts them on a release tag `v*` or by hand (`.github/workflows/packages.yml`),
 and publishes nothing.

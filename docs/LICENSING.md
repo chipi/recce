@@ -90,7 +90,7 @@ GPL-3.0-or-later** (owner, 2026-12-31; ADR-0047). Each carries
 CPython (python-build-standalone), every wheel `uv.lock` names for its system, Electron with
 Chromium and FFmpeg, and the Studio's assets above. The build writes the list, with what is not
 permissive first, to `licenses/THIRD-PARTY.md` in the app's resources
-(`scripts/bundle_licences.py`), with the package's own terms and what each kind of licence asks; each
+(`src/recon/licences.py`), with the package's own terms and what each kind of licence asks; each
 licence text stays where its package puts it. The GPL text is `COPYING` and Recce's MIT text
 `LICENSE-MIT-recce-source.txt`.
 

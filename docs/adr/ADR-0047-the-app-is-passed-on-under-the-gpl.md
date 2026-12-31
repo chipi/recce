@@ -26,7 +26,7 @@ GPL version 3 and not with version 2.
 - **The package says so itself.** The build puts the GPL text at `COPYING`, Recce's MIT text at
   `LICENSE-MIT-recce-source.txt`, and writes `licenses/THIRD-PARTY.md`: the package's terms, what
   each kind of licence asks, and every part with its licence and its kind
-  (`scripts/bundle_licences.py`). `third-party.json` holds the same with `package:
+  (`src/recon/licences.py`). `third-party.json` holds the same with `package:
   "GPL-3.0-or-later"`.
 - **The source of a release is its tag.** Every other part is carried unchanged, and its source is
   its maker's at the version the list names.

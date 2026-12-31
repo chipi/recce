@@ -1,4 +1,4 @@
-// What ships inside the built pages, with its licence (Settings). A test holds it to
+// What ships inside the built pages, with its licence (the Licences page). A test holds it to
 // package.json.
 
 export interface Licence {

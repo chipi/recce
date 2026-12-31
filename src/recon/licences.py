@@ -1,12 +1,15 @@
 """The list of what the desktop app carries and on what terms, written beside it at packaging.
 
-    <the app's python> -I -B scripts/bundle_licences.py OUT [--studio UI] [--electron VERSION]
+    <the app's python> -I -B -m recon.licences OUT [--studio UI] [--electron VERSION]
         [--version APP_VERSION]
 
 Run by the app's own Python, so it lists what is in the bundle and not what a lock file names.
 Writes `THIRD-PARTY.md` (the package's own terms, what each kind of licence asks, what is not
 permissive or not known, then everything) and `third-party.json`. The licence texts stay where their
 packages put them.
+
+The Studio gives the same list (`inventory`): a packaged app the file written here, a run from
+source what its environment holds.
 """
 
 from __future__ import annotations
@@ -17,8 +20,12 @@ import platform
 import re
 import sys
 import sysconfig
+from collections import Counter
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
+
+PACKAGE = "GPL-3.0-or-later"
+SOURCE_LICENCE = "MIT"
 
 _PERMISSIVE = re.compile(
     r"\b(MIT(-CMU|-0)?|0BSD|BSD(-[234]-Clause)?|Apache|ISC|PSF|Python Software Foundation|"
@@ -253,6 +260,46 @@ def libraries(site: Path) -> list[dict]:
     return list(found.values())
 
 
+def _site() -> Path:
+    return Path(sysconfig.get_paths()["purelib"])
+
+
+def shipped() -> Path:
+    """Where a packaged app keeps the list its build wrote, beside the engine that runs it."""
+    return Path(sys.prefix).parent / "licenses" / "third-party.json"
+
+
+def packaged() -> bool:
+    return shipped().is_file()
+
+
+def families(parts: list[dict]) -> list[dict]:
+    """The kinds of terms that have parts, from the least asked to the most."""
+    counts = Counter(e["family"] for e in parts)
+    return [
+        {"name": name, "licences": licences, "asks": asks, "parts": counts[name]}
+        for name, (licences, asks) in FAMILIES.items()
+        if counts[name]
+    ]
+
+
+def inventory(studio: Path | None = None) -> dict:
+    """What this Studio carries. A run from source passes nothing on, so it names no terms for a
+    package."""
+    if packaged():
+        said, found = "package", json.loads(shipped().read_text())
+    else:
+        said = "environment"
+        found = {"package": None, "components": components(_site(), studio, None)}
+    return {
+        "from": said,
+        "package": found["package"],
+        "source": SOURCE_LICENCE,
+        "families": families(found["components"]),
+        "components": found["components"],
+    }
+
+
 def components(site: Path, studio: Path | None, electron: str | None) -> list[dict]:
     found = []
     for dist in distributions(path=[str(site)]):
@@ -313,10 +360,9 @@ def _table(entries: list[dict]) -> str:
 
 def _asked(entries: list[dict]) -> str:
     lines = ["| Kind of terms | Licences | Parts | What it asks |", "|---|---|---|---|"]
-    for name, (licences, asks) in FAMILIES.items():
-        count = sum(e["family"] == name for e in entries)
-        if count:
-            lines.append(f"| {name} | {licences} | {count} | {asks} |")
+    lines += [
+        f"| {f['name']} | {f['licences']} | {f['parts']} | {f['asks']} |" for f in families(entries)
+    ]
     return "\n".join(lines)
 
 
@@ -344,7 +390,7 @@ def _terms(version: str | None) -> str:
 def write(
     out: Path, site: Path, studio: Path | None, electron: str | None, version: str | None = None
 ) -> dict:
-    found = {"package": "GPL-3.0-or-later", "components": components(site, studio, electron)}
+    found = {"package": PACKAGE, "components": components(site, studio, electron)}
     out.mkdir(parents=True, exist_ok=True)
     (out / "third-party.json").write_text(json.dumps(found, indent=1))
     exceptions = [e for e in found["components"] if e["permissive"] is not True]
@@ -365,8 +411,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--electron")
     ap.add_argument("--version", help="the app's version, for the tag its source is at")
     args = ap.parse_args(argv)
-    site = Path(sysconfig.get_paths()["purelib"])
-    found = write(args.out, site, args.studio, args.electron, args.version)
+    found = write(args.out, _site(), args.studio, args.electron, args.version)
     others = [e for e in found["components"] if e["permissive"] is not True]
     print(f"licences: {len(found['components'])} listed, {len(others)} not permissive or not known")
     for e in others:
