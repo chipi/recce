@@ -53,6 +53,7 @@ says so.
 | Recce's printed sheet: two ArUco markers, 50 mm sides, centres 150 mm apart. Found in the photographs, each corner worked out from every photograph that sees it, lengths that disagree by more than 2% give no size | Built (`src/recon/markers.py`) |
 | Size, up and place from GPS in the files, applied after the solve | Built (ADR-0013) |
 | Surveyed points as check points: `label,X,Y,Z` and `photo,label,x,y`, fitted, each judged by a fit that left it out | Built (Studio's report, and the command line; `src/recon/ruler/control_points.py`) |
+| Check points seen on their photographs and on the model; the printed sheet seen on its photographs, by a fresh look | Built (Studio) |
 | A laser scan or reference cameras to compare with | Built, command line only (`src/recon/ruler/`) |
 | Known lengths between points of the model, as a file | Built, command line only (`src/recon/ruler/scale.py`) |
 | Control points that place the model; marking a point by hand; any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |

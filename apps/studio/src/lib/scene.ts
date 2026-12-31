@@ -47,6 +47,8 @@ export interface Layers {
   frusta?: boolean;
   /** The floor grid; unset leaves it to the view (`gridShown` in model.ts). */
   grid?: boolean;
+  /** The surveyed check points, drawn over the view (CheckMarks); unset: shown where given. */
+  checks?: boolean;
 }
 
 const DEFAULT_THEME: SceneTheme = {

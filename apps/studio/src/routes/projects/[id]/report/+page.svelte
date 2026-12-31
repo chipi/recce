@@ -18,6 +18,7 @@
   import PlacementLine from '#lib/PlacementLine.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import CheckPoints from '#lib/CheckPoints.svelte';
+  import SheetPhotos from '#lib/SheetPhotos.svelte';
   import type { CheckPoints as Checked } from '#lib/checkPoints.ts';
   import ProductIcon from '#lib/ProductIcon.svelte';
   import { productsLine } from '#lib/placement.ts';
@@ -88,6 +89,8 @@
   const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
   let checked = $state.raw<Checked | null>(null);
+  // The pass found the printed sheet: it sized the model, or did not agree with itself.
+  const hasSheet = $derived(sheet?.kind === 'full' && !!((sheet.scale as { markers?: unknown } | undefined)?.markers || (sheet.sfm as { marker_check?: unknown } | undefined)?.marker_check));
   // The check's own line is said in full above the list.
   const limits = $derived(((sheet?.limits as string[] | undefined) ?? []).filter((l) => l !== checked?.limit));
   const made = $derived(productsLine(sheet?.product_states, reg));
@@ -142,6 +145,8 @@
             <p class="note">The datasheet lists no limits.</p>
           {/if}
         </section>
+
+        {#if hasSheet}<SheetPhotos project={info.id} pass={info.pass} />{/if}
 
         <h3>What it holds</h3>
         <dl class="kv">

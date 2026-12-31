@@ -25,6 +25,10 @@ looks true and is not: an error left over at the points a fit used is small by c
 - **A point more than three times the median is named**, and stays in the figures.
 - **The model's own size is compared** with the points' where the model has one and the unit is
   given. Where it has none, the report says that the fit sized it for this check only.
+- **The result is shown where it arises**: each point on the photographs that see it (given, model
+  and survey marks on a region cut from the picture the pass was made from) and on the model at its
+  triangulated position, coloured by its left-out error. No figure is computed for this beyond the
+  pixel distance between two marks.
 - A datasheet as the Studio serves it, a share and the agent's quality view carry the result as one
   line in place of "No accuracy check"; without a figure the line says why there is none.
 - **The one line carries what the report says of the model's size**, in the same words: how much
@@ -49,6 +53,9 @@ looks true and is not: an error left over at the points a fit used is small by c
   answer for a large set of points takes seconds. The files are bounded: 1 MB each, 200 points,
   20,000 observations.
 - A point given twice, or in one photograph twice, is refused, by the ruler too.
+- A region of a photograph is served at up to its full detail, decoded anew on each request, and
+  the printed scale sheet is looked for again when asked, because the pass keeps no corners. That
+  look is stated as its own, not the pass's record.
 - The ruler's figures for check points change (which points are fitted, one photograph under two
   names counts once, duplicate labels and names are refused, numbers are read strictly and may
   reach 1e11), so the ruler is version 0.6 and earlier scorecards are measured again.

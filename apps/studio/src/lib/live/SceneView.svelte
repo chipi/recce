@@ -31,6 +31,11 @@
   import ProductIcon from '../ProductIcon.svelte';
   import { Measurer } from '../measurer.svelte.ts';
   import MeasureLayer from './MeasureLayer.svelte';
+  import CheckMarks from '../CheckMarks.svelte';
+  import CheckLegend from '../CheckLegend.svelte';
+  import type { CheckPoints } from '../checkPoints.ts';
+  import { drawnRows, viewOf } from '../checkViews.ts';
+  import Crosshair from 'phosphor-svelte/lib/CrosshairIcon';
   import Ruler from 'phosphor-svelte/lib/RulerIcon';
   import EmptyState from '../ui/EmptyState.svelte';
   import CornersOut from 'phosphor-svelte/lib/CornersOutIcon';
@@ -53,7 +58,11 @@
     onpick,
     onview,
     tools,
-    plan
+    plan,
+    checks = null,
+    checkChosen = null,
+    oncheck,
+    onchecks
   }: {
     store: ProjectStore;
     measurer: Measurer;
@@ -74,6 +83,13 @@
     tools?: Snippet;
     /** The plan before the next pass, which the panel's cards share. */
     plan?: PlanState;
+    /** The project's check points, as the service judged them. */
+    checks?: CheckPoints | null;
+    /** The point to turn the view to; `n` counts, so that it can be asked again. */
+    checkChosen?: { label: string; n: number } | null;
+    oncheck?: (label: string) => void;
+    /** Shows or hides the check points. */
+    onchecks?: (on: boolean) => void;
   } = $props();
 
   const info = projectInfo();
@@ -442,6 +458,25 @@
     measurer.available = !roughReady && !store.named && shownRec !== null && (layers.surface || shownProduct === 'splat' || shownProduct === 'points');
   });
   // The plan before the next pass: its marks, and the rough surface under them.
+  // Check points are drawn on the model of the pass they were judged on, and on no other.
+  const judged = $derived(checks?.result && drawnRows(checks.result).length ? checks : null);
+  const onItsPass = $derived(!!judged && (meshPath ? shownRec : (store.ownPass?.reconstruction ?? null)) === judged.reconstruction);
+  const checksOn = $derived(!!judged && layers.checks !== false);
+  let flownTo = 0;
+  $effect(() => {
+    const asked = checkChosen;
+    // Once the model is in: a model that arrives later frames the view anew.
+    if (!scene || !asked || asked.n === flownTo || !checksOn || !onItsPass || loading || step.load) return;
+    untrack(() => {
+      const row = drawnRows(judged!.result!).find((r) => r.label === asked.label);
+      if (!row) return;
+      flownTo = asked.n;
+      const at = drawnRows(judged!.result!).map((r) => r.at);
+      const extent = Math.max(...at.map((p) => Math.hypot(p[0] - row.at[0], p[1] - row.at[1], p[2] - row.at[2])));
+      const to = viewOf(row.at, [...planCameras.values()], extent, scene!.viewingFrom());
+      scene!.flyTo(to.target, to.position, !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    });
+  });
   const offeredPlan = $derived(plan?.block && planAvailable(plan.block) ? plan.block : null);
   const planBlock = $derived(plan && planOn(plan.choice, bare, plan.block) ? plan.block : null);
   const planCameras = $derived(
@@ -543,6 +578,9 @@
 <section class="view" aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
   {#if scene}<MeasureLayer {measurer} {scene} tick={frameTick} />{/if}
+  {#if scene && judged && checksOn && onItsPass && !planBlock}
+    <CheckMarks {scene} result={judged.result!} unit={judged.given?.unit ?? 'unknown'} tick={frameTick} chosen={checkChosen?.label ?? null} onpick={(label) => oncheck?.(label)} />
+  {/if}
   {#if scene && drawn && plan}
     <PlanMarks {scene} marks={drawn.marks} tick={frameTick} lifted={plan.lifted} {says} onpick={(id) => plan.choose(id)} onlift={(id) => (plan.lifted = id)} />
   {/if}
@@ -580,6 +618,11 @@
             onclick={() => measurer.send({ type: 'toggle' })}
             title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
           ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
+        </div>
+      {/if}
+      {#if judged && onchecks}
+        <div class="seg" role="group" aria-label="Check points">
+          <button aria-pressed={!planBlock && checksOn} onclick={() => ((planBlock ? (plan!.choice = false) : null), onchecks(planBlock ? true : !checksOn))} title="The surveyed check points and the error at each, on the model"><Icon of={Crosshair} on={!planBlock && checksOn} /><span>Check points</span></button>
         </div>
       {/if}
       {#if offeredPlan && plan}
@@ -637,6 +680,13 @@
     {/if}
     {#if loading && scene}
       <p class="loading" role="status"><i class="of busy"><ProductIcon name={loading.product.kind} size={14} /></i>{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>
+    {/if}
+    {#if judged && checksOn && !planBlock}
+      {#if onItsPass}
+        <CheckLegend result={judged.result!} unit={judged.given?.unit ?? 'unknown'} />
+      {:else if !loading}
+        <p class="why">Check points are drawn on the model of the full pass they were judged on, which is not in view.</p>
+      {/if}
     {/if}
     {#if caption && coverage}
       <div class="caption" aria-live="polite">

@@ -156,3 +156,10 @@ label.field { display: grid; gap: var(--sp-1); color: var(--text-dim); font-size
 .note b { color: var(--text); font-weight: 500; }
 
 .scroll { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+
+/* A check point's mark, on the model and in its legend: the shape says its step as well as the colour. */
+.checkmark { width: 14px; height: 14px; flex: none; display: inline-grid; place-items: center; border: 2px solid var(--pin-stroke); background: var(--unconfirmed); font: 700 11px var(--mono); font-style: normal; color: var(--pin-text); box-sizing: content-box; }
+.checkmark.within { background: var(--plan-stand); border-radius: 50%; }
+.checkmark.above { background: var(--plan-weak); border-radius: 2px; }
+.checkmark.far { background: var(--error); border: 0; width: 18px; height: 18px; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.checkmark.none { border-radius: 50%; }

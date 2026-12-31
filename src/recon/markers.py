@@ -155,7 +155,7 @@ def locate(
     return found
 
 
-def _references(found: Found, side_mm: float, bar_mm: float, without: int | None = None):
+def references(found: Found, side_mm: float, bar_mm: float, without: int | None = None):
     """What implies a size: each bar, and each marker's mean side, as (name, metres per unit)."""
     bars, sides = [], []
     for mid, c in sorted(found.corners.items()):
@@ -172,7 +172,7 @@ def _references(found: Found, side_mm: float, bar_mm: float, without: int | None
 def _agreement(found: Found, side_mm: float, bar_mm: float, without: int | None = None):
     """The size the references give (the bars', else the markers'), and how far the farthest of
     them is from it."""
-    bars, sides = _references(found, side_mm, bar_mm, without)
+    bars, sides = references(found, side_mm, bar_mm, without)
     use = [v for _, v in bars or sides]
     factor = float(np.median(use))
     values = [v for _, v in bars + sides]

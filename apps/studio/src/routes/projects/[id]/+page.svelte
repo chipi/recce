@@ -36,6 +36,9 @@
   import Compare3D from '#lib/live/Compare3D.svelte';
   import type { PassRow } from '#lib/passes.ts';
   import Banner from '#lib/ui/Banner.svelte';
+  import Dialog from '#lib/ui/Dialog.svelte';
+  import CheckPhotos from '#lib/CheckPhotos.svelte';
+  import type { CheckPoints } from '#lib/checkPoints.ts';
   import Icon from '#lib/Icon.svelte';
   import Stack from 'phosphor-svelte/lib/StackIcon';
   import ListChecks from 'phosphor-svelte/lib/ListChecksIcon';
@@ -90,6 +93,28 @@
       /* private window: the choice lasts this visit */
     }
   }
+  // The check points, read once for the panel and the view; a new pass is judged anew.
+  let checks = $state.raw<CheckPoints | null>(null);
+  $effect(() => {
+    void store.fullMeshPath;
+    void store.ownPass;
+    const ctrl = new AbortController();
+    api.checkPoints(store.id, ctrl.signal, info.pass).then(
+      (found) => (checks = found),
+      () => {} // the panel then says what it says without them
+    );
+    return () => ctrl.abort();
+  });
+  // The point the view turns to, and the one whose photographs are open.
+  let checkChosen = $state.raw<{ label: string; n: number } | null>(null);
+  let checkOpen = $state<string | null>(null);
+  function showCheck(label: string) {
+    checkOpen = null;
+    plan.choice = false;
+    layers = { ...layers, checks: true };
+    checkChosen = { label, n: (checkChosen?.n ?? 0) + 1 };
+    if (narrow) sheet = null;
+  }
   let fullOpen = $state(false);
   // A narrow window: the outliner and the inspector open as sheets over the scene.
   let sheet = $state<'left' | 'right' | null>(null);
@@ -102,6 +127,13 @@
     store.start();
     // The report's link to the plan.
     if (new URLSearchParams(location.search).has('plan')) plan.choice = true;
+    // The report's "Show on the model".
+    const point = new URLSearchParams(location.search).get('check');
+    if (point) {
+      plan.choice = false;
+      layers = { ...layers, checks: true };
+      checkChosen = { label: point, n: 1 };
+    }
     if (!earlier) void measurer.load();
     const mq = window.matchMedia('(max-width: 1279px)');
     const mp = window.matchMedia('(max-width: 760px)');
@@ -226,6 +258,8 @@
     showGap(list[(i + 1) % list.length]);
   }
   function onKey(e: KeyboardEvent) {
+    // A point's photographs are open: its own keys apply.
+    if (checkOpen !== null) return;
     const t = e.target;
     if ((t instanceof Element && t.closest('input, textarea, select, [contenteditable]')) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'f') view?.fit();
@@ -246,17 +280,27 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#if checkOpen !== null}
+  <Dialog title="Point {checkOpen}" wide onclose={() => (checkOpen = null)}>
+    <CheckPhotos project={info.id} point={checkOpen} pass={info.pass} why={checks?.result?.points.find((p) => p.label === checkOpen)?.why} />
+    <div class="acts">
+      <button class="btn" onclick={() => showCheck(checkOpen!)}>Show on the model</button>
+      <button class="btn" onclick={() => (checkOpen = null)}>Close</button>
+    </div>
+  </Dialog>
+{/if}
+
 {#if comparing}<Compare3D project={info.id} pair={comparing.pair} onclose={closeCompare} />{/if}
 
 <div class={['app', sheet && `sheet-${sheet}`]}>
   <aside class="left scroll" aria-label="Outliner">
     <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
-    <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} catalogRuns={info.detail?.runs ?? []} onruns={earlier ? undefined : () => info.reload()} pass={info.pass} />
+    <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} catalogRuns={info.detail?.runs ?? []} onruns={earlier ? undefined : () => info.reload()} pass={info.pass} {checks} />
     {#if !earlier}<MeasurePanel {measurer} onframe={frameMeasurement} />{/if}
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView} {plan}>
+    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView} {plan} {checks} {checkChosen} oncheck={(label) => (checkOpen = label)} onchecks={(on) => (layers = { ...layers, checks: on })}>
       {#snippet tools()}
         <button class="iconbtn drawer" onclick={() => (sheet = sheet === 'left' ? null : 'left')} aria-pressed={sheet === 'left'} title="Layers and counts">
           <Icon of={Stack} on={sheet === 'left'} />

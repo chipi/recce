@@ -2,12 +2,12 @@
   // A modal question or short form; Escape and a click beside it close it. A `full` one takes the
   // window, and a click beside it does not close it: a drag that turns a model may end there.
   import { onMount, type Snippet } from 'svelte';
-  let { title, onclose, children, full = false }: { title: string; onclose: () => void; children: Snippet; full?: boolean } = $props();
+  let { title, onclose, children, full = false, wide = false }: { title: string; onclose: () => void; children: Snippet; full?: boolean; wide?: boolean } = $props();
   let box = $state<HTMLDialogElement>();
   onMount(() => box?.showModal());
 </script>
 
-<dialog bind:this={box} class={[full && 'full']} aria-label={title} oncancel={(e) => (e.preventDefault(), onclose())} onclick={(e) => !full && e.target === box && onclose()}>
+<dialog bind:this={box} class={[full && 'full', wide && 'wide']} aria-label={title} oncancel={(e) => (e.preventDefault(), onclose())} onclick={(e) => !full && e.target === box && onclose()}>
   <div class="inside">
     <h2>{title}</h2>
     {@render children()}
@@ -16,6 +16,7 @@
 
 <style>
   dialog { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); padding: 0; background: var(--bg-panel); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop); }
+  dialog.wide { width: min(1000px, calc(100vw - 32px)); }
   dialog::backdrop { background: var(--scrim); }
   dialog.full { width: calc(100vw - 24px); max-width: none; height: calc(100vh - 24px); max-height: none; }
   /* A press on the model leaves the focus on the dialog: no ring around the whole window. */
