@@ -25,5 +25,6 @@ interface and the capture-set amendments. The live API contracts of the build pl
 - [Plan: version 3, rough (2026-12-26)](v3-plan-2026-12-26.md)
 - [Release notes, 0.2 (2026-12-31)](../releases/0.2.md)
 - [Open work (2026-12-31)](open-2026-12-31.md): the current list
+- [Open rows checked against the code (2026-12-31)](open-rows-checked-2026-12-31.md)
 - [The user guide for 0.2: review and plan (2026-12-30)](guide-plan-0.2.md)
 - [README for 0.2 (proposal, 2026-12-30)](readme-0.2.md)
