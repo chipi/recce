@@ -135,6 +135,10 @@ architecture sketch, the brief, the use cases) say *worker*, this package says *
 | The eleven that ran live in `prototypes/RC-P<n>-<slug>/`, each with a README stating its "proven when" criterion and its result, and most with what it did not cover. RC-P7 has no folder; RC-P11 is the capture app in `apps/ios/` | Live in `mockups/RC-M<n>-<slug>/`, each with the owner's verdict per concept |
 | Nine proven, one partly, one not proven, two that did not run in Step 0: RC-P7 (distribution, the central bet) waits for the build; RC-P11 (the capture app) is built and pairs with a Studio, and its device checks are open | Seven built, every concept kept; RC-M8 (the phone's capture view) follows the capture app |
 
+Prototypes made after Step 0 follow the same form and are not in this table:
+[RC-P14, a quick shape](https://github.com/chipi/recce/tree/main/prototypes/RC-P14-quick-shape)
+(2026-12-31).
+
 Where the package and a prototype's README disagree about a measurement, the README holds and the
 package is corrected.
 
