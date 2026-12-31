@@ -1,8 +1,8 @@
 # Your first project
 
 A project holds the photographs of one place, every run of them, and what Recce made from them.
-You need a [running Studio](install.md). For a full pass you also need a
-[server and a node](render-nodes.md).
+You need a [running Studio](install.md). The desktop app makes the models by itself; a Studio run
+from the source code also needs a [server and a node](render-nodes.md) for a full pass.
 
 ## Create the project
 
@@ -63,7 +63,8 @@ join before you wait for a mesh ([how](compare-passes.md#cameras-only-first-prod
 1. In the right panel, or on the **Jobs** tab, press **Start a full pass**.
 2. Check the server it is sent to and the products listed. **No online node runs …** beside a
    product means no node can make it now.
-3. Press **Start**.
+3. Press **Start**. In the desktop app, the first pass that needs
+   [OpenMVS or Brush](install.md#external-programs-for-a-full-pass) asks to download it.
 
 The **Jobs** tab shows each stage, why it waits or failed, and **Cancel the job**. A cancelled
 pass keeps its finished stages for the next one. The preview keeps working meanwhile.

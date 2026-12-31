@@ -58,6 +58,7 @@ nav:
   - Home: index.md
   - User guide:
       - guide/index.md
+      - Your first model: guide/first-model.md
       - Install and first start: guide/install.md
       - Your first project: guide/first-project.md
       - Read the quality report: guide/quality-report.md
