@@ -223,16 +223,51 @@ def full_size(record: dict, lens) -> tuple[int, int]:
     return width, height
 
 
+def _unfit(
+    camera: Camera | None, key: tuple, size: tuple, photographs: photo.Photographs
+) -> str | None:
+    """Why the pass cannot take a mark already resolved to a photograph."""
+    if camera is None:
+        return "not placed in this pass"
+    if (record := photographs.runs.record(key)) is None:
+        return "the photograph is no longer among the project's"
+    try:
+        lens, _ = photographs.lens(camera)
+    except photo.PhotoError as exc:
+        return str(exc)
+    if full_size(record, lens) != tuple(size):
+        return "the photograph's size has changed since it was marked"
+    return None
+
+
 def _views(
-    observations: list, pairs: dict, cameras: list[Camera], photographs: photo.Photographs
+    observations: list,
+    pairs: dict,
+    cameras: list[Camera],
+    photographs: photo.Photographs,
+    keyed: list | tuple = (),
 ) -> tuple[dict, list]:
-    """By label, the observations in placed photographs; and what had to be left out."""
+    """By label, the observations in placed photographs; and what had to be left out. `keyed` are
+    marks already resolved to a photograph, `(key, label, pixel, size, name)`: each stands in for
+    a row of the observations for the same point and photograph."""
     placed = {c.key: c for c in cameras}
     found: dict[str, list[View]] = {}
     left_out = []
     taken = set()
+    by_hand = set()
+    for key, label, pixel, size, name in keyed:
+        camera = placed.get(key)
+        if why := _unfit(camera, key, size, photographs):
+            left_out.append({"photo": name, "label": label, "why": why})
+            continue
+        by_hand.add((key, label))
+        lens, _ = photographs.lens(camera)
+        found.setdefault(label, []).append(View(camera, lens, tuple(size), pixel))
     for name, label, pixel in observations:
         camera = placed.get(pairs.get(name))
+        if camera is not None and (camera.key, label) in by_hand:
+            left_out.append({"photo": name, "label": label, "why": "replaced by a hand mark"})
+            continue
         if camera is None:
             left_out.append({"photo": name, "label": label, "why": "no placed photograph of it"})
             continue
@@ -343,6 +378,12 @@ def candidates(surveyed: dict, seen: list) -> list[str]:
     return sorted(label for label in surveyed if len(photographs.get(label, ())) >= 2)
 
 
+def marking_order(surveyed: dict) -> list[str]:
+    """The points in the order to mark them, each far from those before it. The coordinates only
+    order the points: nothing is placed in a photograph by them."""
+    return _farthest_first(surveyed, sorted(surveyed))
+
+
 def _farthest_first(surveyed: dict, labels: list[str]) -> list[str]:
     """`labels` (sorted) by farthest-point sampling, starting farthest from the points' middle."""
     if not labels:
@@ -364,13 +405,18 @@ def _farthest_first(surveyed: dict, labels: list[str]) -> list[str]:
 
 
 def default_roles(
-    surveyed: dict, seen: list, kept: dict[str, str] | None = None, hold: bool = True
+    surveyed: dict,
+    seen: list,
+    kept: dict[str, str] | None = None,
+    hold: bool = True,
+    every: bool = False,
 ) -> dict[str, str]:
     """Each candidate's role, from the surveyed coordinates and the labels only: no model and no
     error has a say. A role in `kept` stays; only labels without one are assigned, so that about a
     third of the candidates are check points once there are more than `ALL_CONTROL`. `hold` false
-    assigns no check point."""
-    found = candidates(surveyed, seen)
+    assigns no check point. `every` makes every surveyed point a candidate, whatever `seen` holds:
+    the roles of points that are still to be marked (ADR-0050)."""
+    found = sorted(surveyed) if every else candidates(surveyed, seen)
     roles = {label: role for label, role in (kept or {}).items() if label in surveyed}
     new = [label for label in found if label not in roles]
     if new:
@@ -559,6 +605,7 @@ def judged(
     cameras: list[Camera],
     runs: Runs,
     roles: dict[str, str] | None = None,
+    keyed: list | tuple = (),
 ) -> tuple[dict, Fit | None, dict[str, np.ndarray], dict[str, list[View]], dict[str, np.ndarray]]:
     """What the pass's cameras say of the surveyed points: the figures, the fit of the
     triangulated points onto the surveyed ones, each surveyed point moved into the model by it,
@@ -569,9 +616,13 @@ def judged(
     the placement's, none where it does not place."""
     names = sorted({name for name, _, _ in seen})
     pairs, twice = matched(names, given(sheet, runs, cameras), runs)
-    views, left_out = _views(seen, pairs, cameras, photo.Photographs(runs, sheet))
+    views, left_out = _views(seen, pairs, cameras, photo.Photographs(runs, sheet), keyed)
+    by_hand = {(key, label) for key, label, *_ in keyed}
     observed: dict[str, int] = {}
-    for _, label, _pixel in seen:
+    for name, label, _pixel in seen:
+        if (pairs.get(name), label) not in by_hand:
+            observed[label] = observed.get(label, 0) + 1
+    for _, label, *_ in keyed:
         observed[label] = observed.get(label, 0) + 1
     solved, per_point = {}, {}
     for label in sorted(surveyed):
@@ -588,7 +639,7 @@ def judged(
     positions = {label: found[0] for label, found in solved.items()}
     head = {
         "surveyed_points": len(surveyed),
-        "observations": len(seen),
+        "observations": len(seen) + len(keyed),
         "usable_points": len(solved),
         "observations_left_out": left_out,
         "ambiguous_names": twice,

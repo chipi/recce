@@ -81,6 +81,12 @@ removes points chooses again, unless you chose.
 - **The placement covers the dense mesh ... not the fused mesh** means the pass has two frames.
   The files named second keep their own size, and get no `placement.json`.
 - Without a unit the points place the model and give it no metres.
+- **Points wait to be marked** means the points were given with no file of where each is seen, and
+  nothing is marked yet.
+- **Marked by hand**, and how many came from the file, says who placed the marks behind the figure.
+  **Marked again after their error could be seen** means a check point's mark was added, moved or
+  removed after the Studio had shown its error, so that figure is less independent. **With the
+  point's place from earlier marks shown** means later marks had a line or a ring to follow.
 
 **What stays in the model's frame.** Files you download keep the model's own frame, not the
 survey's. An exported model of a placed pass has `placement.json` beside the files: a matrix from

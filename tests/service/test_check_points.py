@@ -248,7 +248,6 @@ def test_without_a_full_pass_the_points_are_kept_and_not_judged(client, app, pid
         ("a;1;2;3\n", "p,a,1,2\n", "points file: this file seems to use ';' between values"),
         ("\x00\x01binary", "p,a,1,2\n", "points file: line 1"),
         ("", "p,a,1,2\n", "points file: it holds no point"),
-        ("a,1,2,3\n", "photo,label,x,y\n", "observations file: it holds no observation"),
     ],
 )
 def test_a_file_that_is_not_one_of_the_two_formats_is_refused_with_its_line(
@@ -258,6 +257,21 @@ def test_a_file_that_is_not_one_of_the_two_formats_is_refused_with_its_line(
     assert got.status_code == 422, got.text
     assert got.json()["detail"].startswith(said)
     assert read(client, pid)["given"] is None
+
+
+@pytest.mark.parametrize("observations", [None, "", "photo,label,x,y\n"])
+def test_points_given_with_nothing_marked_wait_for_marks(client, app, pid, observations):
+    solved_pass(app, pid)
+    assert give(client, pid, points_csv(), observations, place=True).status_code == 200
+    said = read(client, pid)
+    assert said["given"]["points"] == 6 and said["given"]["observations"] == 0
+    assert said["result"]["state"] == "none" and said["result"]["error"] is None
+    assert said["result"]["why"] == "6 points wait to be marked in the photographs"
+    assert said["placement"]["state"] == "not-placed" and set(said["roles"]) == {
+        f"P{i}" for i in range(6)
+    }
+    line = "No accuracy check. Not placed: 6 points wait to be marked in the photographs."
+    assert line in limits(client, pid)
 
 
 def test_too_much_is_refused(client, pid, monkeypatch):
@@ -272,7 +286,7 @@ def test_too_much_is_refused(client, pid, monkeypatch):
 
 def test_one_file_is_replaced_and_the_other_stays_and_both_go(client, app, pid):
     solved_pass(app, pid)
-    assert give(client, pid, points_csv()).status_code == 422  # both, the first time
+    assert give(client, pid, observations=observations_csv()).status_code == 422  # no points
     give(client, pid, points_csv(), observations_csv())
     moved = surveyed()
     moved[2] += [0, 0, 0.2]

@@ -98,6 +98,7 @@ from recon.service import (
     library_api,
     local_api,
     login,
+    marks_api,
     measure_api,
     next_pass,
     pass_cameras,
@@ -5075,6 +5076,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     )
     sheet_look.add_routes(protected, project_of, named_pass, owner)
     photo_views.add_routes(protected, project_of, named_pass)
+    marks_api.add_routes(protected, project_of, runtime, owner, named_pass)
     passes_of_phones = phone_passes.Studio(
         home=catalogs.home,
         project_of=project_of,
