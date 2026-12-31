@@ -39,7 +39,7 @@ from recon.project import Project, ProjectError, inventory, layout, library, mea
 from recon.project.layout import LocationError
 from recon.project.store import atomic_write
 from recon.safe import UnsafeNameError, resolve_within
-from recon.service import agent_logins, measure_api, phone_copies, servers
+from recon.service import agent_logins, check_points, measure_api, phone_copies, servers
 from recon.service.auth import Auth
 from recon.service.gate import AGENT
 from recon.service.moving import Quiet
@@ -702,6 +702,8 @@ def add_routes(  # noqa: C901 - one closure holds the route table
         kept = measure_api.Scales(project, rt.snapshot)
         found = kept.effective(kept.current()[kind] or measure.PREVIEW)
         shown = measure_api.presented(sheet, found)
+        judged_on = project.latest_reconstruction("full", "done") if kind == "full" else None
+        shown = check_points.in_sheet(project, judged_on, shown)
         # Not `provenance`: it names the server and the nodes. Not `sfm`, `inputs` or
         # `georeference`: per-photograph records, and where the photographs were taken.
         keys = (

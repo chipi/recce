@@ -84,6 +84,7 @@ from recon.service import (
     backup_api,
     browse,
     catalogs_api,
+    check_points,
     client_json,
     develop_api,
     downloads,
@@ -3963,6 +3964,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         scales = measure_api.Scales(rt.project, rt.snapshot)
         rec = reconstruction or scales.current()[kind] or measure.PREVIEW
         shown = measure_api.presented(sheet, scales.effective(rec))
+        judged_on = None
+        if kind == "full":
+            judged_on = folder or rt.project.latest_reconstruction("full", status="done")
+        shown = check_points.in_sheet(rt.project, judged_on, shown)
         if kind == "full" and (found := placement.stated(sheet)):
             shown["outcome"] = found
         if kind == "full" and phone_of(request) is None:
@@ -4656,6 +4661,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             sheet = {**sheet, "scale": {"statement": said}}
             if found["state"] == "from-reference":
                 sheet["limits"] = measure_api.sized_limits(sheet.get("limits"))
+        sheet = check_points.in_sheet(project, rec, sheet)
         try:
             glb = share_mod.to_glb(mesh.read_bytes(), mesh.suffix)
         except share_mod.MeshError as exc:
@@ -5044,6 +5050,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner, named_pass)
+    check_points.add_routes(protected, project_of, runtime, owner, named_pass)
     passes_of_phones = phone_passes.Studio(
         home=catalogs.home,
         project_of=project_of,

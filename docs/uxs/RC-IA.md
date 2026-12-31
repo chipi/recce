@@ -151,6 +151,22 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
   opened. A finding lists at most 50 photographs.
 - A size given by hand since the pass takes back the findings that say the model has none.
 
+## Check points on the report
+
+The Report's **Check points** stand first under **What it does not know**
+([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)).
+
+- With none given: one sentence on what they are for, "These points only check the model: they do
+  not size, move or turn it.", and **Add check points**.
+- The form takes the two files and the unit of the points (metres, millimetres, feet, unknown).
+  **Replace or change the unit** takes either file alone; **Remove…** asks first.
+- With points given, in this order: how many were given and used; the error at points left out,
+  typical and largest, or why there is no figure; how the model's size compares; the points that
+  stand far from the rest; a table of every point with its photographs, error and reason.
+- The line "No accuracy check" leaves the list only where there is a figure; otherwise it says why
+  there is none. The Live page's Photographs panel says the same line, with a link to here.
+- An earlier pass shows its result and offers no change.
+
 ## Live view
 
 What the scene (§surfaces/live) shows follows what the project has.
@@ -868,6 +884,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.39, 2026-12-31.** Surveyed check points are given on the Report, which says the error at
+  points left out of the fit ([Check points on the report](#check-points-on-the-report)).
 - **v0.38, 2026-12-31.** A failed or cancelled pass is tried again from the Jobs page, and a run
   left open is ended from the Live page's Runs panel.
 - **v0.37, 2026-12-31.** A typed "±" means what a shown one does; a GPS-sized model says where its

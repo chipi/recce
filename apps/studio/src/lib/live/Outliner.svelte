@@ -8,6 +8,7 @@
   import { runsNote } from '../importing.ts';
   import { shortCount } from '../stats.ts';
   import type { Source } from '../results.ts';
+  import { withPass } from '../passes.ts';
   import Panel from '../ui/Panel.svelte';
   import Segmented from '../ui/Segmented.svelte';
   import Warning from 'phosphor-svelte/lib/WarningIcon';
@@ -21,7 +22,8 @@
     layers = $bindable(),
     fullMesh,
     catalogRuns = [],
-    onruns
+    onruns,
+    pass = null
   }: {
     store: ProjectStore;
     layers: Layers;
@@ -29,7 +31,19 @@
     catalogRuns?: RunRow[];
     /** Reads the runs again; without it none can be ended (an earlier pass is only read). */
     onruns?: () => Promise<unknown>;
+    pass?: string | null;
   } = $props();
+  // What the given check points say, as the report does; null line: none were given.
+  let checkLine = $state<string | null>(null);
+  $effect(() => {
+    void store.fullMeshPath; // a new pass is judged anew
+    const ctrl = new AbortController();
+    api.checkPoints(store.id, ctrl.signal, pass).then(
+      (found) => (checkLine = found.limit),
+      () => {} // the note below then says what it said before
+    );
+    return () => ctrl.abort();
+  });
   // Every run the catalog holds, with what the preview made of it; a run the preview never saw
   // (an import it could not place) still shows, with its stored count.
   const runRows = $derived.by(() => {
@@ -181,8 +195,10 @@
       {#if s.surface?.triangles}<dt>Triangles</dt><dd class="num" title={s.surface.triangles.toLocaleString()}>{shortCount(s.surface.triangles)}</dd>{/if}
     {/if}
   </dl>
-  {#if (full ? store.passReprojection : res.reprojection) !== null && !store.scale?.references && store.scaleState !== 'scaled-by-markers' && store.scaleState !== 'from-markers'}
-    <p class="note">No accuracy check: no reference or check points were given.</p>
+  {#if checkLine}
+    <p class="note">{checkLine} <a href={withPass(`/projects/${store.id}/report#check-points`, pass)}>Check points in the report</a></p>
+  {:else if (full ? store.passReprojection : res.reprojection) !== null && !store.scale?.references && store.scaleState !== 'scaled-by-markers' && store.scaleState !== 'from-markers'}
+    <p class="note">No accuracy check: no reference or check points were given. <a href={withPass(`/projects/${store.id}/report#check-points`, pass)}>Add check points</a></p>
   {/if}
 </Panel>
 

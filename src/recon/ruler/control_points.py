@@ -6,6 +6,7 @@ and what is left over is stated."""
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 
 import numpy as np
@@ -22,32 +23,87 @@ from recon.ruler.render import Scene
 LEAST_ANGLE_DEG = 1.0
 
 
-def _rows(path: Path, fields: int, numbers: slice) -> list[list[str]]:
-    with path.open(newline="", encoding="utf-8-sig") as fh:
-        rows = [[v.strip() for v in row] for row in csv.reader(fh) if any(v.strip() for v in row)]
-    found = []
-    for i, row in enumerate(rows):
-        try:
-            [float(v) for v in row[numbers]]
-        except ValueError:
-            if i == 0:  # a line of names
+# A coordinate or a pixel beyond this is no measurement.
+MOST_VALUE = 1e9
+MOST_LABEL = 100
+MOST_PHOTO_NAME = 255
+
+
+def _number(value: str) -> float | None:
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _rows(text: str, source: str, fields: int, numbers: slice) -> list[tuple[int, list[str]]]:
+    """(line number, values) of each line that holds something; a first line in which no number
+    field is a number is a line of names."""
+    reader = csv.reader(io.StringIO(text.removeprefix("\ufeff"), newline=""))
+    found: list[tuple[int, list[str]]] = []
+    first = True
+    try:
+        for raw in reader:
+            row = [v.strip() for v in raw]
+            if not any(row):
                 continue
-            raise ValueError(f"{path.name}: line {i + 1} holds no number") from None
-        if len(row) != fields:
-            raise ValueError(f"{path.name}: line {i + 1} has not {fields} fields")
-        found.append(row)
+            line, header, first = reader.line_num, first, False
+            values = [_number(v) for v in row[numbers]]
+            if header and len(row) == fields and all(v is None for v in values):
+                continue
+            if len(row) != fields:
+                raise ValueError(f"{source}: line {line} has not {fields} fields")
+            if any(v is None for v in values):
+                raise ValueError(f"{source}: line {line} holds no number")
+            if not all(abs(v) <= MOST_VALUE for v in values):  # NaN fails too
+                raise ValueError(f"{source}: line {line} holds a number that is out of range")
+            found.append((line, row))
+    except csv.Error:
+        raise ValueError(f"{source}: line {reader.line_num} is not a line of values") from None
     return found
 
 
+def _named(value: str, most: int, what: str, source: str, line: int) -> str:
+    if not value or len(value) > most or not value.isprintable():
+        raise ValueError(f"{source}: line {line} holds no usable {what}")
+    return value
+
+
+def parse_points(text: str, source: str) -> dict[str, np.ndarray]:
+    """`label,X,Y,Z` in the survey's units; ValueError names the line that is wrong."""
+    found: dict[str, np.ndarray] = {}
+    for line, row in _rows(text, source, 4, slice(1, 4)):
+        label = _named(row[0], MOST_LABEL, "label", source, line)
+        if label in found:
+            raise ValueError(f"{source}: line {line} gives a point a second time")
+        found[label] = np.array(row[1:], float)
+    return found
+
+
+def parse_observations(text: str, source: str) -> list[tuple[str, str, np.ndarray]]:
+    """`photo,label,x,y`: pixels of the photograph at its full size, the origin at the top left
+    corner of the top left pixel."""
+    found, seen = [], set()
+    for line, row in _rows(text, source, 4, slice(2, 4)):
+        name = _named(row[0], MOST_PHOTO_NAME, "photograph name", source, line)
+        label = _named(row[1], MOST_LABEL, "label", source, line)
+        if (name.casefold(), label) in seen:
+            raise ValueError(f"{source}: line {line} gives a point in a photograph a second time")
+        seen.add((name.casefold(), label))
+        found.append((name, label, np.array(row[2:], float)))
+    return found
+
+
+def _text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8-sig")
+
+
 def read_points(path: Path) -> dict[str, np.ndarray]:
-    """`label,X,Y,Z` in the survey's units."""
-    return {r[0]: np.array(r[1:], float) for r in _rows(path, 4, slice(1, 4))}
+    return parse_points(_text(path), path.name)
 
 
 def read_observations(path: Path) -> list[tuple[str, str, np.ndarray]]:
-    """`photo,label,x,y`: pixels of the photograph at its full size, the origin at the top left
-    corner of the top left pixel."""
-    return [(r[0], r[1], np.array(r[2:], float)) for r in _rows(path, 4, slice(2, 4))]
+    return parse_observations(_text(path), path.name)
 
 
 class _View:
@@ -81,7 +137,10 @@ def triangulate(views: list[_View]) -> tuple[np.ndarray, float] | str:
     across = np.eye(3)[None] - rays[:, :, None] * rays[:, None, :]
     centres = np.array([v.camera.position for v in views])
     start = np.linalg.solve(across.sum(axis=0), np.einsum("nij,nj->i", across, centres))
-    solved = least_squares(lambda p: np.concatenate([v.off(p) for v in views]), start)
+    try:
+        solved = least_squares(lambda p: np.concatenate([v.off(p) for v in views]), start)
+    except (ValueError, ArithmeticError):  # positions no lens gives
+        return "no position fits its observations"
     point = solved.x
     if any((point - v.camera.position) @ v.camera.rotation[:, 2] <= 0 for v in views):
         return "it falls behind a camera"
@@ -113,11 +172,21 @@ def _views(
     placed = {c.key: c for c in cameras}
     found: dict[str, list[_View]] = {}
     left_out = []
+    taken = set()
     for name, label, pixel in observations:
         camera = placed.get(pairs.get(name))
         if camera is None:
             left_out.append({"photo": name, "label": label, "why": "no placed photograph of it"})
             continue
+        if photographs.runs.record(camera.key) is None:
+            why = "the photograph is no longer among the project's"
+            left_out.append({"photo": name, "label": label, "why": why})
+            continue
+        if (camera.key, label) in taken:
+            why = "the point is given twice in this photograph"
+            left_out.append({"photo": name, "label": label, "why": why})
+            continue
+        taken.add((camera.key, label))
         try:
             lens, _ = photographs.lens(camera)
         except photo.PhotoError as exc:
@@ -142,6 +211,79 @@ def _left_one_out(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> di
     return _summed(list(errors.values())) | {"per_point": errors}
 
 
+def _why_none(given: int, placed: int, found: str) -> str:
+    """Why a point has no position, told apart by what was given and what the pass placed."""
+    if given >= 2 and placed < 2:
+        return f"its photographs are not in this pass: {placed} of {given} are placed"
+    return found
+
+
+def judged(
+    surveyed: dict[str, np.ndarray],
+    seen: list[tuple[str, str, np.ndarray]],
+    sheet: dict,
+    cameras: list[Camera],
+    runs: Runs,
+) -> tuple[dict, Fit | None, dict[str, np.ndarray], dict[str, list[_View]]]:
+    """What the pass's cameras say of the surveyed points: the figures, the fit of the
+    triangulated points onto the surveyed ones, each surveyed point moved into the model by it,
+    and the observations used. The ruler and the Studio both read this."""
+    names = sorted({name for name, _, _ in seen})
+    pairs, twice = matched(names, given(sheet, runs, cameras), runs)
+    views, left_out = _views(seen, pairs, cameras, photo.Photographs(runs, sheet))
+    observed: dict[str, int] = {}
+    for _, label, _pixel in seen:
+        observed[label] = observed.get(label, 0) + 1
+    solved, per_point = {}, {}
+    for label in sorted(surveyed):
+        mine = views.get(label, [])
+        found = triangulate(mine)
+        if isinstance(found, str):
+            per_point[label] = not_measured(_why_none(observed.get(label, 0), len(mine), found))
+        else:
+            solved[label] = found
+            per_point[label] = {
+                "photographs": len(mine),
+                "triangulation_reprojection_px": found[1],
+            }
+    head = {
+        "surveyed_points": len(surveyed),
+        "observations": len(seen),
+        "usable_points": len(solved),
+        "observations_left_out": left_out,
+        "ambiguous_names": twice,
+    }
+    labels = list(solved)
+    mine = np.array([solved[n][0] for n in labels]).reshape(-1, 3)
+    theirs = np.array([surveyed[n] for n in labels]).reshape(-1, 3)
+    found = alignment.robust(mine, theirs)
+    if found is None:
+        said = not_measured(
+            "fewer than three usable points, on a line, or too unlike the surveyed ones"
+        )
+        return head | {"per_point": per_point} | said, None, {}, views
+    fit, fitted = found
+    residual = np.linalg.norm(fit(mine) - theirs, axis=1)
+    reprojection, in_model = [], {}
+    for label, value, target in zip(labels, residual, theirs, strict=True):
+        in_model[label] = fit.back(target)
+        off = [float(np.linalg.norm(v.off(in_model[label]))) for v in views[label]]
+        reprojection += off
+        per_point[label] |= {
+            "residual": float(value),
+            "surveyed_reprojection_px": _summed(off),
+        }
+    said = head | {
+        "fit": fit.stated() | fitted,
+        "reference_units_per_model_unit": fit.scale,
+        "residual": _summed(list(residual)),
+        "surveyed_reprojection_px": _summed(reprojection),
+        "leave_one_out": _left_one_out(labels, mine, theirs),
+        "per_point": per_point,
+    }
+    return said, fit, in_model, views
+
+
 class ControlPoints:
     def __init__(
         self,
@@ -162,58 +304,8 @@ class ControlPoints:
             return not_measured(why)
         if runs is None:
             return not_measured("no --runs-dir: the photographs' names and sizes are there")
-        names = sorted({name for name, _, _ in seen})
-        pairs, twice = matched(names, given(sheet, runs, cameras), runs)
-        views, left_out = _views(seen, pairs, cameras, photo.Photographs(runs, sheet))
-        solved, per_point = {}, {}
-        for label in sorted(surveyed):
-            found = triangulate(views.get(label, []))
-            if isinstance(found, str):
-                per_point[label] = not_measured(found)
-            else:
-                solved[label] = found
-                per_point[label] = {
-                    "photographs": len(views[label]),
-                    "triangulation_reprojection_px": found[1],
-                }
-        head = {
-            "surveyed_points": len(surveyed),
-            "observations": len(seen),
-            "usable_points": len(solved),
-            "observations_left_out": left_out,
-            "ambiguous_names": twice,
-        }
-        labels = list(solved)
-        mine = np.array([solved[n][0] for n in labels]).reshape(-1, 3)
-        theirs = np.array([surveyed[n] for n in labels]).reshape(-1, 3)
-        found = alignment.robust(mine, theirs)
-        if found is None:
-            return (
-                head
-                | {"per_point": per_point}
-                | not_measured(
-                    "fewer than three usable points, on a line, or too unlike the surveyed ones"
-                )
-            )
-        self.fit, fitted = found
-        residual = np.linalg.norm(self.fit(mine) - theirs, axis=1)
-        reprojection = []
-        for label, value, target in zip(labels, residual, theirs, strict=True):
-            self.in_model[label] = self.fit.back(target)
-            off = [float(np.linalg.norm(v.off(self.in_model[label]))) for v in views[label]]
-            reprojection += off
-            per_point[label] |= {
-                "residual": float(value),
-                "surveyed_reprojection_px": _summed(off),
-            }
-        return head | {
-            "fit": self.fit.stated() | fitted,
-            "reference_units_per_model_unit": self.fit.scale,
-            "residual": _summed(list(residual)),
-            "surveyed_reprojection_px": _summed(reprojection),
-            "leave_one_out": _left_one_out(labels, mine, theirs),
-            "per_point": per_point,
-        }
+        said, self.fit, self.in_model, _ = judged(surveyed, seen, sheet, cameras, runs)
+        return said
 
     def to_mesh(self, scene: Scene) -> dict:
         """Each surveyed point, moved into the model by the fit, to the mesh."""
