@@ -79,7 +79,7 @@ NO_HOLES = "This pass made no surface, so it cannot show holes or thin parts."
 NEVER_SEEN = "A pass cannot tell what you never photographed."
 NO_ROUGH = (
     "This pass kept no rough surface, so it cannot mark every part few photographs see. A full"
-    " pass with new photographs makes one."
+    " pass whose cameras are solved from the photographs makes one."
 )
 READING = "Nothing found so far. The pass is still being read."
 
