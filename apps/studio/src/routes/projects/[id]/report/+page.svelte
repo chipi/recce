@@ -65,10 +65,10 @@
     watching?.abort();
     const ctrl = (watching = new AbortController());
     findingsFailed = nextFailed = '';
-    // 404: no full pass yet, so there is nothing to say of one.
+    // 404: no full pass yet, so there is nothing to say of one. 403: a phone is not told them.
     watchFindings(() => api.findings(info.id, ctrl.signal, info.pass), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
       if (ctrl.signal.aborted) return;
-      if (!(e instanceof ApiError && e.status === 404)) findingsFailed = e.message;
+      if (!(e instanceof ApiError && (e.status === 404 || e.status === 403))) findingsFailed = e.message;
     });
     // It is said of the newest pass alone.
     if (!info.pass) {
@@ -148,7 +148,7 @@
         <!-- The point of the report: said before any number. -->
         <section class="unknown" aria-label="What it does not know">
           <h3>What it does not know</h3>
-          <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) void load(); }} />
+          <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) { void load(); watch(); } }} />
           <ScaleBars project={info.id} pass={info.pass} scale={sized} onchange={() => { void load(); watch(); }} />
           {#if limits.length}
             <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>

@@ -119,6 +119,20 @@ def test_the_stated_uncertainty_holds_about_as_often_as_it_claims(noise, photogr
         assert share <= 0.995  # and not by claiming far too much
 
 
+def test_one_bar_with_careless_marks_does_not_claim_too_much():
+    """One bar, two photographs an end: how careless the marks are is told by two numbers only,
+    and that estimate is itself uncertain."""
+    rng = np.random.default_rng(12)
+    for pair in [("0", "1"), ("0", "3")]:
+        within = 0
+        for _ in range(600):
+            found = bars.judged(
+                [measured(next(iter(SHORT)), sigma=1e-6, photographs=pair, noise=2.0, rng=rng)]
+            )
+            within += abs(found.factor / UNIT_M - 1) <= 2 * found.relative
+        assert within / 600 >= 0.89, (pair, within / 600)
+
+
 def test_two_bars_that_agree():
     found = bars.judged([measured("one"), measured("two")])
     assert found.factor == pytest.approx(UNIT_M, rel=1e-7)

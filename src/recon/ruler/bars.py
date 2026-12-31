@@ -100,6 +100,10 @@ def judged(found: list[Measured]) -> Judged:
     """What one or several bars say; `found` is not empty."""
     dof = sum(m.span.dof for m in found)
     left = math.sqrt(sum(m.span.squares for m in found) / dof) if dof else 0.0
+    # An rms of few residuals is itself uncertain, and as often too small as too large: widened by
+    # its own sampling error, a half for the two of one bar seen in two photographs an end.
+    if dof:
+        left *= 1 + 1 / math.sqrt(2 * dof)
     noise = max(LEAST_NOISE_PX, left)
     estimates = {
         m.id: scale.Estimate(

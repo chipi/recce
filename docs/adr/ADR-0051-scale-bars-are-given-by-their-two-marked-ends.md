@@ -23,7 +23,8 @@ two ends by hand, as surveyed points are marked
 - **Each bar whose ends have a position is one estimate**: metres over model length. Its
   uncertainty adds, in quadrature, the ends' triangulation covariance along the bar and the
   length's own (half its last digit, at most 1%, unless said). A hand mark is taken to be no better
-  than 1 px; where the marks of all bars leave more, that is used. The marks' part is at least
+  than 1 px; where the marks of all bars leave more, that is used, widened by its own sampling
+  error (1 + 1/√(2n) for n spare measurements: a half more for one bar with two photographs an end). The marks' part is at least
   0.2%, since the cameras' own errors are not in it.
 - **Bars are checked against each other.** From two, the report says by how much they differ, and
   the listing gives each bar's length as the others size it. From three, a bar more than two
