@@ -1,28 +1,41 @@
 # The desktop app
 
-The desktop app, **Recce Studio**, runs the Studio in a window of its own with its own Python. It
-is for Macs with Apple silicon on macOS 15 or newer. Intel Macs, macOS 14 and Windows are not
-served.
+The desktop app, **Recce Studio**, runs the Studio in a window of its own with its own Python, and
+makes the models on the same computer. It is for Macs with Apple silicon on macOS 15 or newer, and
+for x86-64 Linux with Ubuntu 24.04 or newer. Intel Macs, macOS 14 and Windows are not served.
 
-## It is not signed
+## There is no download yet
 
-There is no download and no signed or notarised build. You build the app yourself, and it runs on
-the Mac that built it. Gatekeeper refuses it on another Mac.
-
-## Build it
-
-With the [source and `make setup`](install.md) in place:
+No release is published, and no build is signed. You build the packages yourself
+([build and install](https://github.com/chipi/recce/blob/main/apps/desktop/README.md)):
 
 ```sh
 cd apps/studio && npm run build
 cd ../desktop && npm ci && npm run package
 ```
 
-This writes `dist/desktop/Recce Studio.app`, about 1 GB. The first build needs the network.
+A Mac writes a `.dmg`, a Linux machine a `.deb` and a `.tar.gz`. Installed, the app is about 1.1 GB on a Mac and 1.6 GB on Linux.
+
+## Install on a Mac
+
+Open the `.dmg` and drag "Recce Studio" onto "Applications". On a Mac other than the one that built
+it, macOS says it cannot verify the app: choose "Done", open System Settings, "Privacy & Security",
+choose "Open Anyway" beside Recce Studio and confirm. It asks once.
+
+## Install on Ubuntu
+
+```sh
+sudo apt install ./recce-studio_<version>_amd64.deb
+```
+
+"Recce Studio" is then in the menu. Removing or updating the package leaves your projects and the
+Studio's settings where they are.
 
 ## What it does
 
 - Starts a Studio that only this computer reaches, and signs its window in.
+- Runs a server and a render node of its own on this computer, so a full pass needs nothing else.
+  They stop when the app does, and a pass goes on from its finished steps the next time.
 - Keeps running in the menu bar when you close the window, shows a running full pass there and
   notifies you when one ends.
 - Asks before you quit while work runs, such as imports, uploads, exports, moves between disks and

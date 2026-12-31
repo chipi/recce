@@ -43,7 +43,8 @@ export function buildArgs({ runtime, home, port, network = false }) {
     ...(network ? ['--network-port', String(PHONE_PORT)] : []),
     '--home', home,
     '--ui', runtime.ui,
-    '--no-open'
+    '--no-open',
+    '--local-compute'
   ];
 }
 
@@ -81,8 +82,8 @@ export function alreadyRunningMessage({ pid, port }) {
   return `A Studio is already running on this computer (${what}). If you have just closed Recce Studio, its service may still be stopping: open the app again in a moment. Otherwise press Ctrl+C in the Terminal window where "recon studio" runs${stop}, then open the app again.`;
 }
 
-// A shell that was killed leaves its service up to 20 s to stop (python/supervised.py), and its
-// hold on the home with it: a held home is tried again before anything is said.
+// A shell that was killed leaves its service a moment to stop, and its hold on the home with it:
+// a held home is tried again before anything is said.
 export const HELD_MS = 25_000;
 
 export async function whileHeld(

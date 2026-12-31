@@ -22,6 +22,8 @@ from ..agent.__main__ import _still_paired
 from ..agent.runner import busy_with
 from ..server import logs
 from ..service import nodes, servers
+from ..service.stopping import NODE_STOP_S, SERVER_STOP_S, THREAD_WAIT_S
+from ..supervised import interpreter
 from ..tlspin import cert_file_pin, server_client
 from . import _ACTIVE, link
 
@@ -33,9 +35,6 @@ RESTARTS = 3
 WINDOW_S = 300.0
 # A first start makes a certificate and a database, on a disk that may be busy.
 START_S = 90.0
-# The two together stay under what the desktop shell waits for the Studio.
-NODE_STOP_S = 15.0
-SERVER_STOP_S = 8.0
 # Longer than a child outlives a Studio that was killed (recon.local.child).
 LEFT_S = 45.0
 # The node's cache only spares a second download over loopback, on the person's own system disk:
@@ -79,12 +78,9 @@ def _free_port() -> int:
 
 
 def _command(home: Path, role: str, *args: str) -> list[str]:
-    """This interpreter as it was started; never a secret among the arguments."""
-    flags = ["-u", "-I" if sys.flags.isolated else "-P"]
-    if sys.flags.dont_write_bytecode:
-        flags.append("-B")
+    """Never a secret among the arguments."""
     return [
-        sys.executable, *flags, "-m", "recon.local.child", str(link.folder(home)), role, *args,
+        *interpreter(), "-u", "-m", "recon.local.child", str(link.folder(home)), role, *args,
     ]  # fmt: skip
 
 
@@ -125,6 +121,7 @@ class LocalCompute:
             threading.Event(),
         )
         self._procs: dict[str, subprocess.Popen] = {}
+        self._starting = threading.Lock()  # no child is started once a stop has begun
         self._ended: dict[str, list[float]] = {"server": [], "node": []}
         self._gave_up: dict[str, str] = {}
         self._said = ("starting", None, None)
@@ -140,10 +137,11 @@ class LocalCompute:
 
     def stop(self) -> None:
         """The node first, so that it hands its task back to a server that still answers."""
-        self._stopping.set()
+        with self._starting:
+            self._stopping.set()
         self._wake.set()
         if self._thread is not None:
-            self._thread.join()
+            self._thread.join(THREAD_WAIT_S)
         _stop(self._procs.pop("node", None), NODE_STOP_S)
         _stop(self._procs.pop("server", None), SERVER_STOP_S)
         if _ACTIVE.get(self.home) is self:
@@ -216,9 +214,14 @@ class LocalCompute:
     def _fail(self, sentence: str) -> None:
         log.error("%s", sentence)
         if "server" in self._gave_up:
-            _stop(self._procs.pop("node", None), NODE_STOP_S)
-            _stop(self._procs.pop("server", None), SERVER_STOP_S)
+            self._end("node", NODE_STOP_S)
+            self._end("server", SERVER_STOP_S)
         self._said = ("failed", None, sentence)
+
+    def _end(self, role: str, grace_s: float) -> None:
+        """Forgotten only once it is gone: a stop of the Studio meanwhile waits for it too."""
+        _stop(self._procs.get(role), grace_s)
+        self._procs.pop(role, None)
 
     def _log_path(self, role: str) -> Path:
         folder = link.server_dir(self.home) if role == "server" else link.folder(self.home)
@@ -251,7 +254,9 @@ class LocalCompute:
         path = self._log_path(role)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         logs.rotate(path)
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "ab") as out:
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+        with os.fdopen(os.open(path, flags, 0o600), "ab") as out, self._starting:
+            self._check_stopping()
             self._procs[role] = subprocess.Popen(  # noqa: S603 - this interpreter, no shell
                 _command(self.home, role, *args),
                 stdin=subprocess.PIPE,
@@ -347,7 +352,7 @@ class LocalCompute:
             proc = self._procs.get("server")
             if proc is None or proc.poll() is not None:
                 if proc is not None:
-                    _stop(self._procs.pop("server"), 0)
+                    self._end("server", 0)
                     self._count("server")
                 self._left_over("server")
                 args = ["--dir", str(folder), "--port", str(self._port())]
@@ -363,8 +368,7 @@ class LocalCompute:
             except (OSError, ValueError, httpx.HTTPError):
                 pass  # not up yet
             if time.monotonic() >= deadline:
-                self._procs["server"].kill()
-                self._procs["server"].wait()
+                self._end("server", 0)
             self._stopping.wait(0.1)
 
     def _pair(self, server: str, pin: str, role: str, name: str, replaces: str) -> str:
@@ -402,7 +406,7 @@ class LocalCompute:
         if proc is not None and proc.poll() is None:
             return
         if proc is not None:
-            _stop(self._procs.pop("node"), 0)
+            self._end("node", 0)
             self._count("node")
         self._left_over("node")
         path = link.agent_config(self.home)
@@ -435,7 +439,7 @@ class LocalCompute:
             if role == "server":
                 self._said = ("starting", None, None)
                 return
-            _stop(self._procs.pop(role), 0)
+            self._end(role, 0)
             try:
                 self._count(role)
             except _FailedError as exc:
@@ -457,5 +461,5 @@ class LocalCompute:
         if busy_with(link.node_dir(self.home), 0):
             return
         self._reprobe.clear()
-        _stop(self._procs.pop("node"), NODE_STOP_S)
+        self._end("node", NODE_STOP_S)
         self._spawn_node()

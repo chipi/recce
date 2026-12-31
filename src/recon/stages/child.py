@@ -21,6 +21,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from ..supervised import interpreter
 from . import STAGES, external
 from .memory import StageMemoryError
 
@@ -235,8 +236,7 @@ def run(
         )
     )
     proc = subprocess.Popen(  # noqa: S603 - this interpreter, a fixed module, no shell
-        # -P: nothing is imported from the directory the agent happens to be in.
-        [sys.executable, "-P", "-m", "recon.stages.child", str(spec)],
+        [*interpreter(), "-m", "recon.stages.child", str(spec)],
         stdin=subprocess.PIPE,
         env=_environment(allowed_gb, noted, peak),
         start_new_session=True,

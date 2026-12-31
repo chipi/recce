@@ -6,6 +6,12 @@ seconds to hand a task back, so that the order in which node and server stop is 
 
 import os
 
+# A listener "on the network" that no other computer can reach.
+if _address := os.environ.get("RECCE_TEST_NETWORK"):
+    from recon.service import network
+
+    network.plan_addresses = lambda *_a, **_k: ([_address], [_address])
+
 if _folder := os.environ.get("RECCE_TEST_STANDIN"):
     import dataclasses
     import time

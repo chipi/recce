@@ -15,7 +15,7 @@ captures photographs with depth and position and sends them to the Studio as you
 | Recce server | Takes full-pass jobs, hands their tasks to render nodes, keeps results and share links | For a full pass or a share link |
 | Render node | Runs the processing stages of a full pass | For a full pass; at least one |
 | iPhone app | Captures and sends photographs, shows results on the phone | Only to capture with an iPhone |
-| Desktop app | Runs the Studio in a window of its own on a Mac | No; a browser does the same |
+| Desktop app | Runs the Studio in a window of its own on a Mac or Linux, with a server and a node of its own | No; a browser shows the Studio too |
 
 One computer can be Studio, server and node at once.
 

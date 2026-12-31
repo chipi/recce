@@ -96,13 +96,14 @@ class Studio:
     def start(self) -> None:
         with (self.tmp / "studio.log").open("ab") as out:
             self.proc = subprocess.Popen(  # noqa: S603
-                [
-                    sys.executable, "-m", "recon.service", "--home", str(self.home), "--port",
-                    str(self.port), "--token", TOKEN, "--no-open", "--local-compute",
-                ],
-                stdout=out,
-                stderr=subprocess.STDOUT,
-            )  # fmt: skip
+                self.arguments(), stdout=out, stderr=subprocess.STDOUT
+            )
+
+    def arguments(self) -> list[str]:
+        return [
+            sys.executable, "-m", "recon.service", "--home", str(self.home), "--port",
+            str(self.port), "--token", TOKEN, "--no-open", "--local-compute",
+        ]  # fmt: skip
 
     def get(self, path: str) -> dict:
         r = httpx.get(

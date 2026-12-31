@@ -36,7 +36,7 @@ test('the service is started on loopback, without a browser and with no token in
   const args = buildArgs({ runtime, home: '/h', port: 5000 });
   assert.deepEqual(args, [
     '/r/apps/desktop/python/supervised.py', 'studio', '--host', '127.0.0.1', '--port', '5000',
-    '--home', '/h', '--ui', '/r/apps/studio/build', '--no-open'
+    '--home', '/h', '--ui', '/r/apps/studio/build', '--no-open', '--local-compute'
   ]);
   assert.ok(!args.includes('--token'));
   assert.ok(!args.includes('--network-port'), 'the service refuses it on loopback');

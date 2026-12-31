@@ -109,6 +109,7 @@ from recon.service import (
     servers,
     servers_api,
     setup_api,
+    stopping,
     storage_api,
     stray,
     studio_settings,
@@ -195,7 +196,7 @@ BROKEN_OFF = "the import broke off: import it again from {}"
 # again.
 RETRY_S = 30.0
 # How long a shutdown waits for the imports that are running.
-SHUTDOWN_WAIT_S = 10.0
+SHUTDOWN_WAIT_S = stopping.IMPORTS_S
 STOPPED_TWICE = "reading it stopped the Studio twice: it was not read again"
 STAGED_CHANGED = "the staged copy changed: it is not what was received"
 

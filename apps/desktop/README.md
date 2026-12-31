@@ -1,8 +1,10 @@
 # Recce Studio, desktop app
 
-An Electron shell around the Studio's service. The design and its decisions are in
-[RFC-0023](../../docs/rfc/RFC-0023-studio-desktop-app.md). The first build serves Apple silicon
-Macs on macOS 15 or newer.
+An Electron shell around the Studio's service, which also runs a server and a render node of its
+own on the same computer (`--local-compute`,
+[ADR-0043](../../docs/adr/ADR-0043-the-studio-runs-its-own-server-and-node.md)). The design and its
+decisions are in [RFC-0023](../../docs/rfc/RFC-0023-studio-desktop-app.md). It serves Apple silicon
+Macs on macOS 15 or newer, and x86-64 Linux with Ubuntu 24.04 or newer. Nothing for Windows yet.
 
 ## Run from a checkout
 
@@ -29,34 +31,76 @@ HOME=<scratch>/home RECCE_PROJECTS_DIR=<scratch>/projects RECCE_DESKTOP_HOME=<sc
 `npm test` runs the tests of the pure parts with `node --test`; no Electron is needed for them.
 `make ui` and CI's first job run them.
 
-## Build the app
+## Build the packages
+
+One command, run on the system the packages are for. It needs `uv`, `make setup` (or
+`uv sync --frozen`) and the network at the first build.
 
 ```sh
 cd apps/studio && npm run build
 cd ../desktop && npm ci && npm run package
 ```
 
-`npm run package` writes `dist/desktop/Recce Studio.app` (about 1 GB) with its own Python, made the
-way `make dist` makes a render node's. It needs `uv`, `make setup` and the network at the first
-build. `--ui <folder>` takes the built pages from elsewhere and `--out <folder>` builds elsewhere.
+| Built on | Written to `dist/desktop/` |
+|---|---|
+| An Apple silicon Mac | `Recce Studio.app` and `Recce-Studio-<version>-arm64.dmg` |
+| x86-64 Linux with `dpkg-deb` | `recce-studio_<version>_amd64.deb` and `recce-studio-<version>-linux-x86_64.tar.gz` |
 
-The build is signed ad hoc. It runs on the Mac that built it; Gatekeeper refuses it on another.
+The app carries its own Python, made the way `make dist` makes a render node's. `--ui <folder>`
+takes the built pages from elsewhere and `--out <folder>` builds elsewhere. The version is
+`pyproject.toml`'s for Python and `package.json`'s here for Electron, and the build fails when they
+differ.
 
-Another program cannot make it run code as itself
-([RFC-0023](../../docs/rfc/RFC-0023-studio-desktop-app.md#what-another-program-cannot-make-the-app-do)):
-its fuses are set, it loads its code only from an unchanged `app.asar`, it starts with no
-command-line argument at all, and its service gets the system's `PATH`. A run from the checkout
-takes any switch, so that is where a debugger or a screenshot tool is attached.
+`licenses/` in the app's resources lists what the build carries and on what terms
+(`scripts/bundle_licences.py`), with what is not permissive first.
 
-To smoke-test a built app, give it throwaway folders as above and drive its service's HTTP API with
-the token in that home. A throwaway `HOME` has no keychain, so the app's cookie key makes macOS raise
-a dialog that holds up the quit: run such a test on a copy with the `EnableCookieEncryption` fuse
-off.
+CI builds both and starts them on a release tag `v*` or by hand (`.github/workflows/packages.yml`),
+and publishes nothing.
+
+## Install
+
+**Mac.** The app is not signed with an Apple certificate. On another Mac, open the `.dmg`, drag
+"Recce Studio" onto "Applications" and open it. macOS 15 says it cannot verify it: choose "Done",
+open System Settings, "Privacy & Security", and choose "Open Anyway" beside Recce Studio, then
+confirm. It asks once. In a terminal, `xattr -dr com.apple.quarantine "/Applications/Recce Studio.app"`
+does the same.
+
+**Ubuntu 24.04 or newer.** `sudo apt install ./recce-studio_<version>_amd64.deb`, or open the file
+with the system's installer. It installs into `/opt/recce-studio`, adds a menu entry and an icon,
+and brings the libraries it needs. Chromium's sandbox is set up by the package, never switched off:
+`chrome-sandbox` is root's and set-user-id, and where AppArmor limits user namespaces the package
+loads a profile that allows them to this one program. A removal or an update touches nothing of the
+person's: projects, the Studio's home and the app's user data stay.
+
+**Other distributions** (not supported): unpack the `.tar.gz`, run `sudo ./install-sandbox.sh`
+once, and start `./recce-studio`.
+
+## Try a built app
+
+`scripts/smoke_app.py`, run by the app's own Python, starts a built app with a home, `HOME` and user
+data folder of its own, waits for this computer, makes a full pass of ten synthetic photographs,
+ends the app and looks that no process is left. `--end kill` kills the shell during a stage.
+
+```sh
+node scripts/test-copy.mjs "../../dist/desktop/Recce Studio.app" ../../dist/test/copy   # Mac
+"../../dist/test/copy/Recce Studio.app/Contents/Resources/engine/bin/python3" -I -B ../../scripts/smoke_app.py \
+  --app "../../dist/test/copy/Recce Studio.app/Contents/MacOS/Recce Studio" --root ../../dist/test/run
+
+/opt/recce-studio/resources/engine/bin/python3 -I -B ../../scripts/smoke_app.py \
+  --app /opt/recce-studio/recce-studio --root ../../dist/test/run --wrapper "xvfb-run -a"   # Linux
+```
+
+On a Mac the test takes a copy with the `EnableCookieEncryption` fuse off: a throwaway `HOME` has no
+keychain, so the cookie key makes macOS raise a dialog that holds up the quit.
 
 ## Sign and notarise
 
-This needs a Developer ID Application certificate in the keychain and an App Store Connect API key.
-It has not run: no certificate exists yet.
+The Mac app is signed ad hoc until there is a certificate. What is needed, then nothing else:
+
+1. Membership of the Apple Developer Program.
+2. A "Developer ID Application" certificate with its private key in the build Mac's keychain.
+3. An App Store Connect API key: the `.p8` file, its key ID and the issuer ID.
+4. After `npm run package`:
 
 ```sh
 RECCE_SIGN_IDENTITY="Developer ID Application: ..." \
@@ -64,13 +108,22 @@ RECCE_NOTARY_KEY=<path to the .p8> RECCE_NOTARY_KEY_ID=<id> RECCE_NOTARY_ISSUER=
 npm run sign
 ```
 
-Without one of the four it names what is missing and signs nothing. It ends with
-`dist/desktop/Recce Studio-arm64.zip`.
+It signs every program inside out under the hardened runtime, notarises and staples the app, writes
+the zip for an update feed, and builds the `.dmg` again from the stapled app, then signs, notarises
+and staples that too. Without one of the four it names what is missing and signs nothing.
+
+`RECCE_SIGN_IDENTITY=- npm run sign` rehearses the signing with no certificate: ad hoc, under the
+hardened runtime, with library validation off, since ad hoc code has no team; nothing is sent to
+Apple and no disk image is made. A rehearsed app makes a full pass. Not tried without a
+certificate: library validation, the secure timestamp, notarisation, stapling and Gatekeeper's
+answer.
 
 ## What it does
 
 - Starts the service on a free loopback port for the window, the same one as last time when it is
-  free. With phones on, the service also serves the network on port 8710 (`--network-port`).
+  free. With phones on, the service also serves the network on port 8710 (`--network-port`), with
+  still one server and one node.
+- Makes models on this computer: the service runs a server and a node of its own, which end with it.
 - Shows an error window with the service's last lines when it does not come up. When a Studio
   already holds the home, it tries for 25 s, then names the holder's process and port and how to
   stop it.
@@ -82,10 +135,12 @@ Without one of the four it names what is missing and signs nothing. It ends with
 - Offers "Let phones reach this Studio" in the menu bar's menu and the app menu, and on the
   Studio's Pair page.
 - Asks before quitting while the service tells of work (`GET /api/v1/activity`): imports, uploads
-  arriving or being taken in, exports, moves between disks, file checks and full passes still
-  being sent.
+  arriving or being taken in, exports, moves between disks, file checks, full passes still being
+  sent and a pass that runs on this computer.
 - Restarts a crashed service up to three times in five minutes.
-- Stops the service on quit. If the shell is killed, the service sees its pipe close and stops.
+- Stops the service on quit, and waits 100 s before it kills it (`lib/limits.mjs`), longer than the
+  service's own worst case (`src/recon/service/stopping.py`). If the shell is killed, the service
+  sees its pipe close and stops, and takes its server and node with it.
 
 ## Settings
 
@@ -116,8 +171,9 @@ connections.
 
 ## What it does not do
 
-- No disk image, and no signed or notarised build yet.
+- No signed or notarised build yet.
 - No update feed exists.
 - The quit question does not count an open capture run with nothing on its way, the preview's
   processing or the fetching of a finished pass's results.
 - Nothing for Windows: `recon` does not start there yet.
+- On a Linux desktop without a tray, a closed window leaves no mark: opening the app again shows it.
