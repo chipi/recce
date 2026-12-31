@@ -48,6 +48,12 @@ def _surface(inputs: dict[str, Path]) -> mesh_size.Size:
     return mesh_size.Size()
 
 
+UP_NOT_CHECKED = (
+    "Whether the dense mesh stands the right way up was not checked: there was no point cloud to"
+    " hold it against."
+)
+
+
 def _scale_and_limits(
     from_photos: bool, sfm: dict, snapshot: dict, surface: bool = True
 ) -> tuple[str, list[str]]:
@@ -331,6 +337,8 @@ def _working(
         found["sfm"] = {k: sfm[k] for k in ("image_long_side", "features")}
     if "mesh_dense_glb" in inputs and "dense" in sfm:
         found["mesh_dense"] = sfm["dense"]["mesh_dense"] | dense.get("mesh_dense", {})
+    if "mesh_dense_glb" in inputs and (apart := _point_distance(inputs)) is not None:
+        found["mesh_dense"] = found.get("mesh_dense", {}) | {"point_distance": apart}
     if "splat_ply" in inputs and "image_long_side" in sfm:
         own = dense.get("splat", {})
         asked = own.get("splat_resolution", memory.SPLAT_RESOLUTION)
@@ -558,6 +566,26 @@ def _outcome(sheet: dict, sfm: dict) -> None:
     led = sheet["limits"][0].startswith(pass_outcome.PARTIAL_LEAD)
     if found["state"] == pass_outcome.PARTIAL and not led:
         sheet["limits"].insert(0, pass_outcome.said(found))
+
+
+def _point_distance(inputs: dict[str, Path]) -> float | None:
+    """The `--min-point-distance` the dense mesh was built with, where its stage said it."""
+    try:
+        apart = json.loads(inputs["mesh_dense_stats"].read_text())["point_distance"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return apart if type(apart) in (int, float) and 0 < apart < 1000 else None
+
+
+def _say_up_not_checked(inputs: dict[str, Path], limits: list[str]) -> None:
+    if "mesh_dense_glb" not in inputs or "mesh_dense_stats" not in inputs:
+        return
+    try:
+        checked = json.loads(inputs["mesh_dense_stats"].read_text())["up_checked"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return
+    if checked is False:
+        limits.append(UP_NOT_CHECKED)
 
 
 def _dense_reduced(inputs: dict[str, Path]) -> dict:

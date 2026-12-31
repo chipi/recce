@@ -272,6 +272,10 @@ def _stats(given_up: dict, steps: list[dict], again: bool) -> dict:
         faces = (said["asked_faces"], said["faces"]) if "faces" in said else None
         said["warning"] = memory.dense_reduced(side, asked, fewer, faces, again)
         log.warning("%s", said["warning"])
+    for one in steps:
+        # Said on every pass, default or not, under a name that does not mean "reduced".
+        if one["step"] == "ReconstructMesh" and "min_point_distance" in one["drivers"]:
+            said["point_distance"] = one["drivers"]["min_point_distance"]
     peaks = {s["step"]: s["peak_bytes"] for s in steps if s["peak_bytes"]}
     share = memory.USABLE_TIGHT if again else memory.USABLE
     said["plan"] = {"usable_share": share, "after_out_of_memory": again}

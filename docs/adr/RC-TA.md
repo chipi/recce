@@ -517,7 +517,9 @@ pass holds, under `format: 1`, everything that was chosen for it; the ADR lists 
 `service/pass_record.py` writes it: `begin` when the job starts (the workflow and every step as
 resolved, the runs and their develop recipes), `finish` when the pass is stored (the photographs
 sent and left out, the job's parameters, every stage's version and parameters, the working size,
-the scale, what was carried). A distance given or removed rewrites its `scale`. An export without
+the scale, what was carried). A distance given or removed rewrites its `scale`.
+`stages["mesh/openmvs"].params.min_point_distance` is the distance the node built the mesh with,
+`from` `node`, the finest one included; a node that does not say it leaves no such key. An export without
 results and a lean backup hold the records and no result. No route serves it whole; it is a file of
 the project. The server's `made_by`, which a node copies into the datasheet's provenance, has
 beside `stages` a `versions` object: per stage, `stage_version`, `recce` and `build`.
@@ -2592,7 +2594,10 @@ The server leases by the largest of these at 640 px, 6 px and 1,000,000 faces, a
 that holds the asked size. What was given up is in `mesh_dense_stats`, the job's `warning` and a
 datasheet limit. Each step fills 0.85 of the container's limit, and 0.70 on the retry after a kill.
 
-`mesh_dense_stats` also holds `plan` (`usable_share`, `after_out_of_memory`) and `steps`: for every
+`mesh_dense_stats` also holds `point_distance`, the `--min-point-distance` passed, whether or not it
+is the finest (`datasheet/full` states it under `provenance.working.mesh_dense`;
+`min_point_distance` is there only when it is coarser than the finest, and counts as a reduced
+mesh), `plan` (`usable_share`, `after_out_of_memory`) and `steps`: for every
 step that ran, `step`, `drivers` (photographs, picture pixels, depth pixels, dense points and point
 distance, or faces, as known when it started), `limit_bytes`, `peak_bytes` (null where not
 measured), `seconds` and `ended` (`ok`, `failed`, `oom`, `killed`). A failed attempt sends the same
