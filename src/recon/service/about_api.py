@@ -32,6 +32,9 @@ def _numbers(text: str) -> str:
     return found[0] if found else ""
 
 
+_IDENTITY = re.compile(r"[a-z0-9._-]{1,32}")
+
+
 def _system() -> dict:
     """The system and its versions, never the kernel build's own words: a build can end in the
     machine's name."""
@@ -42,7 +45,9 @@ def _system() -> dict:
     elif system == "Linux":
         with suppress(OSError):
             said = platform.freedesktop_os_release()
-            release = " ".join(said[k] for k in ("ID", "VERSION_ID") if said.get(k))
+            # A custom image can write anything here: only a plain identifier is told.
+            found = (said.get(k, "") for k in ("ID", "VERSION_ID"))
+            release = " ".join(v for v in found if _IDENTITY.fullmatch(v))
     elif system == "Windows":
         release, kernel = _numbers(platform.version()), ""  # its version is its kernel's
     return {"system": system, "release": release, "kernel": kernel}
