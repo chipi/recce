@@ -2963,7 +2963,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md) | Check points are given to a project and judged in the Studio | Accepted; built, run on one surveyed set outside the Studio, not tried by a person in a browser; "check points only" superseded by ADR-0049 |
 | [ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md) | Control points place a model when it is read | Accepted; built, run on one surveyed set outside the Studio, not tried by a person; roles superseded in part by ADR-0050 |
 | [ADR-0050](ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md) | Points are marked by hand, and nothing of the survey guides the hand | Accepted; the server and the Studio's panel are built; run on made scenes only |
-| [ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md) | Scale bars are given by their two marked ends | Accepted; server built, no Studio page; run on made scenes only |
+| [ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md) | Scale bars are given by their two marked ends | Accepted; built; run on made scenes only |
 
 ### Decisions awaiting an ADR
 
