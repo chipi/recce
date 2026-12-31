@@ -234,17 +234,6 @@ def test_roles_are_the_same_whatever_the_order_of_marking(client):
     assert m.report(client, second)["roles"] == given
 
 
-def test_a_file_that_sees_some_points_keeps_their_split_and_gives_every_label_a_role(client):
-    surveyed = dict(zip(m.LABELS, m.scene.surveyed(), strict=True))
-    seen = [(label, i) for label in m.LABELS[:4] for i in (0, 1)]
-    pid = m.start(client, m.csv_of(seen))
-    roles = m.report(client, pid)["roles"]
-    rows = control_points.parse_observations(m.csv_of(seen), "f")
-    old = control_points.default_roles(surveyed, rows)
-    assert set(roles) == set(m.LABELS)
-    assert {n: roles[n] for n in old} == old
-
-
 def test_points_alone_are_kept_and_the_report_says_they_wait(client):
     pid = m.start(client)
     said_ = m.report(client, pid)
@@ -293,3 +282,19 @@ def test_file_and_hand_are_each_counted(client):
     m.mark_all(client, pid, m.LABELS[3:], [0, 1, 2])
     notes = m.report(client, pid)["placement"]["notes"]
     assert "3 marked by hand, 3 from the file." in notes
+
+
+def test_a_hand_mark_on_a_point_seen_once_gives_every_label_a_role(client):
+    seen = [(label, i) for label in m.LABELS[:4] for i in (2, 4)]
+    pid = m.start(client, m.csv_of(seen))
+    before = m.report(client, pid)["roles"]
+    assert set(before) == set(m.LABELS[:4])
+    m.mark(client, pid, "P1", 3)  # a point the file sees twice: nothing changes
+    assert set(m.report(client, pid)["roles"]) == set(m.LABELS[:4])
+    m.mark(client, pid, "P5", 3)
+    first = m.report(client, pid)["roles"]
+    assert set(first) == set(m.LABELS)
+    assert {n: first[n] for n in before} == before
+    other = m.start(client, m.csv_of(seen))
+    m.mark(client, other, "P6", 2)
+    assert m.report(client, other)["roles"] == first

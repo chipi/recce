@@ -85,9 +85,10 @@ def _mark(said: object) -> dict:
     return dict(said)
 
 
-def parse(text: str) -> tuple[list[dict], list[str]]:
-    """The marks, and the labels of points whose marks were changed after their error could be
-    seen. The file may have come in with an archive; ValueError when it is not one of ours."""
+def parse(text: str) -> tuple[list[dict], list[str], list[str]]:
+    """The marks; the labels of points whose error an answer has carried (`seen`); and of those
+    whose hand mark was removed after that (`removed`). The file may have come in with an archive;
+    ValueError when it is not one of ours."""
 
     def constant(_: str):
         raise ValueError(WRONG)
@@ -96,27 +97,28 @@ def parse(text: str) -> tuple[list[dict], list[str]]:
         said = json.loads(text, parse_constant=constant)
     except (ValueError, RecursionError):
         raise ValueError(WRONG) from None
-    if not isinstance(said, dict) or set(said) - {"format", "marks", "seen"}:
+    if not isinstance(said, dict) or set(said) - {"format", "marks", "seen", "removed"}:
         raise ValueError(WRONG)
-    marks, seen = said.get("marks"), said.get("seen", [])
+    marks = said.get("marks")
+    lists = said.get("seen", []), said.get("removed", [])
     if (
         type(said.get("format")) is not int
         or said["format"] != 1
         or not isinstance(marks, list)
         or len(marks) > MOST_MARKS
-        or not isinstance(seen, list)
-        or len(seen) > control_points.MOST_LABELS
-        or not all(_label(n) for n in seen)
+        or not all(isinstance(x, list) and len(x) <= control_points.MOST_LABELS for x in lists)
+        or not all(_label(n) for x in lists for n in x)
     ):
         raise ValueError(WRONG)
     found = [_mark(m) for m in marks]
     if len({(m["label"], m["run_id"], m["photo_id"]) for m in found}) != len(found):
         raise ValueError(WRONG)
-    return found, sorted(set(seen))
+    return found, sorted(set(lists[0])), sorted(set(lists[1]))
 
 
-def text_of(marks: list[dict], seen: list[str]) -> str:
-    said = {"format": 1, "marks": marks} | ({"seen": sorted(seen)} if seen else {})
+def text_of(marks: list[dict], seen: list[str] = (), removed: list[str] = ()) -> str:
+    said = {"format": 1, "marks": marks}
+    said |= {k: sorted(v) for k, v in (("seen", seen), ("removed", removed)) if v}
     return json.dumps(said, separators=(",", ":"))
 
 

@@ -443,6 +443,20 @@ def test_every_point_has_a_role_when_the_points_are_given_alone(client, app, pid
     assert said["roles"] == alone and said["placement"]["state"] == "placed"
 
 
+def test_a_file_that_sees_some_points_once_is_read_as_before(client, app, pid):
+    """Roles are of the points seen twice alone, however many labels there are."""
+    solved_pass(app, pid)
+    seen = ring.observations_csv(only=lambda camera, label: label < 8 or camera == 0)
+    said = give(client, pid, observations=seen)
+    assert said["roles"] == {f"P{i}": "control" for i in range(8)}
+    assert said["placement"]["controls"] == {"given": 8, "used": 8}
+    assert said["placement"]["checks"] == {"given": 0, "used": 0}
+    assert said["placement"]["line"].startswith(
+        "Placed, not checked. 8 points place the model and none is held back. Left out one at a"
+        " time, each is off by "
+    )
+
+
 def test_the_backup_carries_the_roles(client, app, pid):
     give(client, pid)
     catalog = client.get(f"{API}/catalogs").json()["open"]

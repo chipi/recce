@@ -9,6 +9,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from recon.service import check_points
+
 
 @pytest.fixture
 def client(tmp_path):
@@ -99,34 +101,57 @@ def late(view):
     return {r["photo_id"]: r["after_figure"] for r in view["marks"]}
 
 
-def test_a_check_point_marked_after_its_error_could_be_seen_is_flagged(client):
+NOTE = "1 check point was marked again after its error could be seen."
+
+
+def one_held_and_marked(client):
+    """P6 held back by hand, the controls marked and then the check point, no answer with an
+    error asked for in between."""
     pid = m.start(client)
-    roles = m.report(client, pid)["roles"]
-    # Six points are all control; one is held back by hand.
-    assert set(roles.values()) == {"control"}
     body = {"placed": True, "roles": {"P6": "check"}}
     assert client.put(f"{m.API}/projects/{pid}/check-points/roles", json=body).status_code == 200
-    # Its own two marks, before the model is placed: no error yet.
-    m.mark_all(client, pid, ["P6"], [2, 3])
-    for label in ("P1", "P2", "P3"):
-        m.mark_all(client, pid, [label], [2, 3])
-    assert m.report(client, pid)["result"]["error"] is not None
-    assert not any(late(m.point(client, pid, "P6")).values())
-    control = m.mark(client, pid, "P2", 4)
-    assert not any(late(control).values())
-    again = m.mark(client, pid, "P6", 4)
-    assert late(again) == {m.photo_id(2): False, m.photo_id(3): False, m.photo_id(4): True}
-    notes = m.report(client, pid)["placement"]["notes"]
-    assert "1 check point was marked again after its error could be seen." in notes
-
-
-def test_removing_the_marks_does_not_hide_that_the_error_was_seen(client):
-    pid = m.start(client)
-    body = {"placed": True, "roles": {"P6": "check"}}
-    client.put(f"{m.API}/projects/{pid}/check-points/roles", json=body)
     for label in ("P1", "P2", "P3", "P6"):
         m.mark_all(client, pid, [label], [2, 3])
-    for index in (2, 3):
+    m.mark(client, pid, "P6", 4)
+    check_points.wait_for_records()  # the record computes the figure and serves it to nobody
+    return pid
+
+
+def test_marking_alone_sets_no_flag_though_the_error_could_be_computed(client):
+    pid = one_held_and_marked(client)
+    assert not any(late(m.point(client, pid, "P6")).values())
+    assert NOTE not in m.report(client, pid)["placement"]["notes"]
+
+
+def by_report(client, pid):
+    assert m.report(client, pid)["result"]["error"] is not None
+
+
+def by_datasheet(client, pid):
+    limits = client.get(f"{m.API}/projects/{pid}/datasheet").json()["limits"]
+    assert any(x.startswith("At 1 check point: ") for x in limits)
+
+
+def by_photographs(client, pid):
+    url = f"{m.API}/projects/{pid}/check-points/photographs"
+    got = client.get(url, params={"point": "P6"}).json()
+    assert got["photographs"][0]["survey"] is not None
+
+
+@pytest.mark.parametrize("served", [by_report, by_datasheet, by_photographs])
+def test_a_mark_changed_after_its_error_was_served_is_flagged(client, served):
+    pid = one_held_and_marked(client)
+    served(client, pid)
+    x, y = m.at(4, "P6")
+    again = m.mark(client, pid, "P6", 4, pixel=(x + 2, y))
+    assert late(again) == {m.photo_id(2): False, m.photo_id(3): False, m.photo_id(4): True}
+    assert NOTE in m.report(client, pid)["placement"]["notes"]
+
+
+def test_deleting_and_marking_again_does_not_clear_it(client):
+    pid = one_held_and_marked(client)
+    m.report(client, pid)
+    for index in (2, 3, 4):
         assert m.unmark(client, pid, "P6", index).status_code == 200
-    view = m.mark(client, pid, "P6", 2)
-    assert late(view) == {m.photo_id(2): True}
+    assert NOTE in m.report(client, pid)["placement"]["notes"]  # removing alone is a change
+    assert late(m.mark(client, pid, "P6", 2)) == {m.photo_id(2): True}

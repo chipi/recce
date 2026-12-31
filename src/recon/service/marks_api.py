@@ -138,32 +138,6 @@ class Marking:
         """Where the points only check the model, every point is a check point (ADR-0048)."""
         return not self.roles["placed"] or self.roles["roles"].get(label) == "check"
 
-    def error_available(self, label: str) -> bool:
-        """Whether the report states an error against the survey at `label` as the marks stand.
-        Only the control points and this one are triangulated."""
-        if not self.shots:
-            return False
-        surveyed, roles = self.inputs.surveyed, self.roles["roles"]
-        wanted = set(surveyed)
-        if self.roles["placed"]:
-            wanted = {n for n in surveyed if roles.get(n) == "control"} | {label}
-        positions = {}
-        for name in sorted(wanted):
-            found = control_points.triangulate([self._view(r) for r in self.usable(name)])
-            if not isinstance(found, str):
-                positions[name] = found[0]
-        if label not in positions:
-            return False
-        if self.roles["placed"]:
-            up = control_points.cameras_up(self.cameras)
-            return label in control_points.placed(surveyed, positions, roles, up)["errors"]
-        if len(positions) < check_points.LEAST_FOR_FIGURE:
-            return False
-        labels = sorted(positions)
-        mine = np.array([positions[n] for n in labels])
-        theirs = np.array([surveyed[n] for n in labels])
-        return label in control_points.left_out_fits(labels, mine, theirs)
-
     def shown(self, label: str, key: Key) -> str:
         """What a page shows in `key` before it is marked: "none", "line" or "ring"."""
         others = self.marks(label, without=key)
@@ -345,10 +319,10 @@ def change(found: Marking, label: str, key: Key, pixel: tuple[float, float] | No
     old = next((m for m in inputs.marks if (m["label"], m["run_id"], m["photo_id"]) == of), None)
     if pixel is None and old is None:
         raise HTTPException(404, "no such mark made by hand")
-    late = set(inputs.marked_late)
-    seen_late = found.is_check(label) and (label in late or found.error_available(label))
-    if seen_late:
-        late.add(label)
+    seen_late = found.is_check(label) and label in inputs.served
+    removed = set(inputs.removed_late)
+    if seen_late and pixel is None:
+        removed.add(label)
     marks = [m for m in inputs.marks if m is not old]
     if pixel is not None:
         size = found.upright_size(key)
@@ -377,7 +351,7 @@ def change(found: Marking, label: str, key: Key, pixel: tuple[float, float] | No
             }
         )
     try:
-        check_points.write_marks(found.project, marks, sorted(late))
+        check_points.write_marks(found.project, marks, inputs.served, sorted(removed))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

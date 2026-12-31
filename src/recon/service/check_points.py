@@ -168,8 +168,8 @@ class Inputs:
     surveyed: dict
     seen: list  # the observations file's rows
     marks: list[dict]
-    marked_late: list[str]  # points whose marks changed after their error could be seen
-    marks_text: str
+    served: list[str]  # points whose error an answer has carried
+    removed_late: list[str]  # of those, the ones a hand mark was then removed from
     marks_error: str | None
 
 
@@ -177,19 +177,36 @@ def _observations(project: Project) -> str:
     return _read(project, OBSERVATIONS) if _file(project, OBSERVATIONS).is_file() else ""
 
 
-def read_marks(project: Project) -> tuple[list[dict], list[str], str, str | None]:
-    """The marks made by hand, the points marked late, the file's text and why it cannot be
-    used."""
+def read_marks(project: Project) -> tuple[list[dict], list[str], list[str], str | None]:
+    """The marks made by hand, the points served, those unmarked since, and why the file cannot
+    be used."""
     try:
         if not _file(project, hand_marks.FILE).is_file():
-            return [], [], "", None
+            return [], [], [], None
     except (OSError, ValueError):
-        return [], [], "", _UNKEPT
+        return [], [], [], _UNKEPT
     try:
-        text = _read(project, hand_marks.FILE)
-        return *hand_marks.parse(text), text, None
+        return *hand_marks.parse(_read(project, hand_marks.FILE)), None
     except ValueError as exc:  # fixed words, of the read and of the parse
-        return [], [], "", str(exc)
+        return [], [], [], str(exc)
+
+
+def note_served(project: Project, labels: list[str]) -> None:
+    """Records, before an answer goes, the points whose error against the survey it carries: a
+    mark changed afterwards is not independent of it."""
+    if not labels:
+        return
+    try:
+        with _write_lock:
+            marks, served, removed, error = read_marks(project)
+            if not error and not set(labels) <= set(served):
+                write_marks(project, marks, sorted(set(served) | set(labels)), removed)
+    except Exception:  # a location that is away or full: the answer still goes
+        log.warning("what was served of the check points was not recorded", exc_info=True)
+
+
+def _errors_in(result: dict) -> list[str]:
+    return [r["label"] for r in result["points"] if r["error"] is not None]
 
 
 def _inputs(project: Project) -> Inputs:
@@ -203,33 +220,47 @@ def _inputs(project: Project) -> Inputs:
     return Inputs(points, observations, surveyed, seen, *read_marks(project))
 
 
-def write_marks(project: Project, marks: list[dict], late: list[str]) -> None:
-    text = hand_marks.text_of(marks, late)
+def write_marks(
+    project: Project, marks: list[dict], served: list[str] = (), removed: list[str] = ()
+) -> None:
+    text = hand_marks.text_of(marks, served, removed)
     if len(text.encode()) > MOST_BYTES:
         raise ValueError(f"more marks than {hand_marks.FILE} holds")
     atomic_write(_file(project, hand_marks.FILE, write=True), text.encode())
 
 
-def default_split(surveyed: dict, seen: list, kept: dict | None = None, hold: bool = True) -> dict:
-    """Each point's role, from the coordinates, the labels and the observations file: never from
-    what was marked by hand, so that the order of marking has no say. Points the file sees twice
-    are split as ADR-0049 says; every other label is then given one as well (ADR-0050)."""
+def default_split(
+    surveyed: dict, seen: list, kept: dict | None = None, hold: bool = True, every: bool = False
+) -> dict:
+    """Each point's role, never from what was marked by hand, so that the order of marking has no
+    say. Of the points the file sees twice, as ADR-0049 says; with `every`, each other label is
+    then given one too (ADR-0050)."""
     roles = control_points.default_roles(surveyed, seen, kept, hold)
-    return control_points.default_roles(surveyed, seen, roles, hold, every=True)
+    if every:
+        roles = control_points.default_roles(surveyed, seen, roles, hold, every=True)
+    return roles
+
+
+def _every(surveyed: dict, seen: list, marks: list[dict]) -> bool:
+    """Whether every label has a role: the points are to be marked by hand, having no file, or
+    one the file does not see twice has a hand mark."""
+    once = set(surveyed) - set(control_points.candidates(surveyed, seen))
+    return not seen or any(m["label"] in once for m in marks)
 
 
 def roles_in_force(project: Project, surveyed: dict, seen: list) -> dict:
     """Each point's role as it stands: the kept roles, with any point they do not name assigned.
     Where nothing was kept the model is not placed, and the roles are what placing would give."""
     kept, error = _kept_roles(project)
-    default = default_split(surveyed, seen)
+    every = _every(surveyed, seen, read_marks(project)[0])
+    default = default_split(surveyed, seen, every=every)
     if kept is None:
         roles, chosen, coords, by_hand = default, "default", {}, {}
     else:
         chosen, coords, by_hand = kept["chosen"], kept["coords"], kept["by_hand"]
         # A person who holds no point back has not asked for the new ones to be held.
         hold = not (chosen == "person" and "check" not in kept["roles"].values())
-        roles = default_split(surveyed, seen, kept["roles"], hold)
+        roles = default_split(surveyed, seen, kept["roles"], hold, every)
     changed = [
         label
         for label, value in coords.items()
@@ -284,7 +315,7 @@ def set_roles(project: Project, placed: bool, changes: dict[str, str] | None) ->
             if role not in control_points.ROLES:
                 raise ValueError("a role is control, check or aside")
         now = roles_in_force(project, surveyed, seen)
-        default = default_split(surveyed, seen)
+        default = default_split(surveyed, seen, every=_every(surveyed, seen, inputs.marks))
         if changes is None:
             roles, chosen, coords, by_hand = default, "default", {}, {}
         else:
@@ -325,10 +356,6 @@ def put(project: Project, points: str | None, observations: str | None, unit: st
         first = not _present(project)
         if points is None and first:
             raise ValueError("give the points file")
-        try:
-            was = None if first else _parsed(_read(project, POINTS), "")[0]
-        except (OSError, ValueError):
-            was = None
         texts = {}
         for name, sent in ((POINTS, points), (OBSERVATIONS, observations)):
             if sent is None:
@@ -344,15 +371,19 @@ def put(project: Project, points: str | None, observations: str | None, unit: st
         # not placed until the person asks (ADR-0049).
         kept, _ = _kept_roles(project)
         if first:
-            roles = default_split(surveyed, seen)
+            roles = default_split(surveyed, seen, every=not seen)
             _write_roles(project, True, "default", roles, {}, surveyed)
         elif kept is not None:
             roles = roles_in_force(project, surveyed, seen)["roles"]
             # Under the default choice, points added or gone give the default afresh: the check
             # points of the old set alone would all fall among the new ones.
-            others = set(surveyed) != set(was if was is not None else kept["roles"])
+            found = set(control_points.candidates(surveyed, seen))
+            others = found - set(kept["roles"]) or set(kept["roles"]) - set(surveyed)
+            if not seen:  # no file to take candidates from: every label is one
+                others = set(kept["roles"]) != set(surveyed)
             if kept["chosen"] == "default" and others:
-                roles = default_split(surveyed, seen)
+                every = _every(surveyed, seen, read_marks(project)[0])
+                roles = default_split(surveyed, seen, every=every)
             _write_roles(project, kept["placed"], kept["chosen"], roles, kept["coords"],
                          surveyed, kept["by_hand"])  # fmt: skip
     project.log(f"check points given: {len(surveyed)} points, {len(seen)} observations")
@@ -682,7 +713,7 @@ def judged(project: Project, folder: Path | None) -> dict | None:
             hand = hand_marks.keyed(rows)
             if not seen and not hand:
                 return _unjudged(waiting_words(len(surveyed)), len(surveyed))
-            said = [inputs.points, inputs.observations, plan, inputs.marks_text]
+            said = [inputs.points, inputs.observations, plan, inputs.marks]
             # What the catalog says of a marked photograph can change under the same files.
             said.append(sorted([r.key, r.label, r.unused or ""] for r in rows))
             key = (
@@ -881,7 +912,8 @@ def _hand_notes(project: Project, result: dict) -> list[str]:
     if now["placed"] and checks:
         rows = [r for r in rows if r["label"] in checks]
     by = [marked[r["label"]]["by"] for r in rows if r["label"] in marked]
-    again = len(set(inputs.marked_late) & (checks if now["placed"] else set(inputs.surveyed)))
+    late = {m["label"] for m in inputs.marks if m["after_figure"]} | set(inputs.removed_late)
+    again = len(late & (checks if now["placed"] else set(inputs.surveyed)))
     used = {tuple(x) for x in result["hand_sightings"]}
     shown = any(
         m["shown"] != "none" and (m["run_id"], m["photo_id"], m["label"]) in used
@@ -957,6 +989,7 @@ def in_sheet(project: Project, folder: Path | None, sheet: dict) -> dict:
     result = judged(project, folder) if isinstance(limits, list) else None
     if result is None:
         return sheet
+    note_served(project, _errors_in(result))
     unit = (given(project) or {}).get("unit", "unknown")
     size, placement = _said(project, folder, result, unit)
     line = " ".join([limit_line(result, unit, size, placement), *_hand_notes(project, result)])
@@ -1045,7 +1078,8 @@ def _record_block(project: Project, folder: Path) -> dict | None:
             for name, text in (
                 ("points", inputs.points),
                 ("observations", inputs.observations),
-                ("marks", inputs.marks_text),
+                # The marks alone: what has been served changes nothing of the figures.
+                ("marks", hand_marks.text_of(inputs.marks) if inputs.marks else ""),
             )
             if text or name != "marks"
         },
@@ -1174,6 +1208,8 @@ def _add_photographs_route(
         if not is_studio(request):  # marks made by hand stay with the Studio's owner
             hand = {tuple(x) for x in result["hand_sightings"]}
             sightings = [s for s in sightings if (s["run_id"], s["photo_id"], point) not in hand]
+        if any(s["survey"] is not None for s in sightings):
+            note_served(project, [point])
         return {"label": point, "reconstruction": folder.name, "photographs": sightings}
 
 
@@ -1191,6 +1227,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         result = judged(project, folder)
         if kept is None or result is None:
             return out | {"result": None, "limit": None, "roles": {}, "placement": None}
+        note_served(project, _errors_in(result))
         unit = kept["unit"]
         size, placement = _said(project, folder, result, unit, runtime(project).snapshot)
         roles = {}
