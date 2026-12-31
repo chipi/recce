@@ -56,29 +56,49 @@ def _label(value: object) -> bool:
     )
 
 
-def _number(value: object, most: int) -> bool:
+def number(value: object, most: float) -> bool:
     # Compared first: an integer past a float's range cannot be asked whether it is finite.
     return type(value) in (int, float) and 0 <= value <= most and math.isfinite(value)
 
 
-def _mark(said: object) -> dict:
-    if not isinstance(said, dict) or set(said) != _FIELDS:
-        raise ValueError(WRONG)
+def strict_json(text: str, wrong: str) -> object:
+    """The JSON of a file that may have come in with an archive; ValueError(`wrong`) where it is
+    none, is nested too deeply or holds NaN or Infinity."""
+
+    def constant(_: str):
+        raise ValueError(wrong)
+
+    try:
+        return json.loads(text, parse_constant=constant)
+    except (ValueError, RecursionError):
+        raise ValueError(wrong) from None
+
+
+def on_photograph(said: dict) -> bool:
+    """Whether a kept mark's photograph, frame, pixel and time are ones a mark can have."""
     for key in ("run_id", "photo_id"):
         try:
             safe_name(said[key], what=key)
         except (UnsafeNameError, TypeError):
-            raise ValueError(WRONG) from None
+            return False
     sides = (said["width"], said["height"])
+    return (
+        isinstance(said["sha256"], str)
+        and _SHA.fullmatch(said["sha256"]) is not None
+        and all(type(v) is int and 0 < v <= MOST_SIDE for v in sides)
+        and number(said["x"], said["width"])
+        and number(said["y"], said["height"])
+        and isinstance(said["at"], str)
+        and len(said["at"]) <= 64
+    )
+
+
+def _mark(said: object) -> dict:
     if (
-        not _label(said["label"])
-        or not isinstance(said["sha256"], str)
-        or not _SHA.fullmatch(said["sha256"])
-        or not all(type(v) is int and 0 < v <= MOST_SIDE for v in sides)
-        or not _number(said["x"], said["width"])
-        or not _number(said["y"], said["height"])
-        or not isinstance(said["at"], str)
-        or len(said["at"]) > 64
+        not isinstance(said, dict)
+        or set(said) != _FIELDS
+        or not on_photograph(said)
+        or not _label(said["label"])
         or said["shown"] not in SHOWN
         or type(said["after_figure"]) is not bool
     ):
@@ -90,14 +110,7 @@ def parse(text: str) -> tuple[list[dict], list[str], list[str]]:
     """The marks; the labels of points whose error an answer has carried (`seen`); and of those
     whose hand mark was removed after that (`removed`). The file may have come in with an archive;
     ValueError when it is not one of ours."""
-
-    def constant(_: str):
-        raise ValueError(WRONG)
-
-    try:
-        said = json.loads(text, parse_constant=constant)
-    except (ValueError, RecursionError):
-        raise ValueError(WRONG) from None
+    said = strict_json(text, WRONG)
     if not isinstance(said, dict) or set(said) - {"format", "marks", "seen", "removed"}:
         raise ValueError(WRONG)
     marks = said.get("marks")
@@ -131,9 +144,8 @@ def photographs(project: Project) -> dict[Key, dict]:
     return {(r["run"], r["id"]): dict(r) for r in rows}
 
 
-def _why_unused(mark: dict, photo: dict | None, labels) -> str | None:
-    if mark["label"] not in labels:
-        return "the points file no longer names this point"
+def photograph_unfit(mark: dict, photo: dict | None) -> str | None:
+    """Why a kept mark no longer fits its photograph."""
     if photo is None:
         return "the photograph is no longer in the project"
     if photo["sha256"] != mark["sha256"]:
@@ -147,6 +159,12 @@ def _why_unused(mark: dict, photo: dict | None, labels) -> str | None:
     if photo["flag"] == library.REJECTED:
         return "the photograph is rejected"
     return None
+
+
+def _why_unused(mark: dict, photo: dict | None, labels) -> str | None:
+    if mark["label"] not in labels:
+        return "the points file no longer names this point"
+    return photograph_unfit(mark, photo)
 
 
 def usable_labels(project: Project, marks: list[dict], surveyed) -> set[str]:

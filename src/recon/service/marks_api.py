@@ -9,43 +9,26 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import math
 from collections.abc import Callable
 from functools import cached_property
 from pathlib import Path
 
-import numpy as np
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from recon import develop
 from recon.project import Project
 from recon.project.store import now_iso
-from recon.ruler import control_points, marking, names, photo
-from recon.ruler.load import Reconstruction, Runs, cameras_of
-from recon.safe import UnsafeNameError
-from recon.service import check_points, hand_marks, measure_api, renditions
+from recon.ruler import control_points, marking, names
+from recon.service import check_points, hand_marks, measure_api
+from recon.service.marking_views import Key, Photographed, name_of, offered, quality
 from recon.service.runtime import ProjectRuntime
 
-_UNPLACED = "the photographs are not yet placed by a pass"
-_NOT_PLACED = "not placed in this pass"
 _NAME = "observations.csv"
 
-Key = tuple[str, str]
 
-
-def _name(key: Key) -> str:
-    """A photograph as `recon.ruler.marking` is told it."""
-    return f"{key[0]}/{key[1]}"
-
-
-def _px(values) -> list[float]:
-    return [round(float(v), 2) for v in values]
-
-
-class Marking:
+class Marking(Photographed):
     """The points, the marks and, where a full pass has placed them, the cameras."""
 
     def __init__(self, project: Project, folder: Path | None) -> None:
@@ -55,34 +38,9 @@ class Marking:
             self.inputs = check_points._inputs(project)
         except (OSError, ValueError) as exc:
             raise HTTPException(409, str(exc)) from exc
-        self.project, self.folder = project, folder
-        self.runs = Runs(project.runs_dir)
-        self.catalog = hand_marks.photographs(project)
+        super().__init__(project, folder)
         self.roles = check_points.roles_in_force(project, self.inputs.surveyed, self.inputs.seen)
-        self.cameras, self.shots = self._placed()
-
-    def _placed(self) -> tuple[list, dict[str, marking.Shot]]:
-        if self.folder is None:
-            return [], {}
-        try:
-            rec = Reconstruction(self.folder)
-            cameras, _why = cameras_of(rec, self.runs)
-            photographs = photo.Photographs(self.runs, rec.sheet)
-            self._sheet = rec.sheet
-        except Exception:  # a pass that came in with an archive
-            return [], {}
-        shots = {}
-        for camera in cameras or []:
-            record = self.runs.record(camera.key)
-            if record is None or camera.key not in self.catalog:
-                continue
-            try:
-                lens, _ = photographs.lens(camera)
-                size = control_points.full_size(record, lens)
-            except (photo.PhotoError, KeyError, TypeError, ValueError):
-                continue
-            shots[_name(camera.key)] = marking.Shot(camera, lens, size)
-        return cameras or [], shots
+        self.cameras, self.shots = self.placed()
 
     @cached_property
     def rows(self) -> dict[str, list[hand_marks.Row]]:
@@ -99,7 +57,7 @@ class Marking:
         found: dict[str, list[hand_marks.Row]] = {}
         taken = set()
         for row in sorted(merged, key=lambda r: r.by != "hand"):
-            why = row.unused or self._unfit(row)
+            why = row.unused or self.unfit(row.key, row.pixel, row.size)
             if not why and (row.key, row.label) in taken:
                 why = "the point is given twice in this photograph"
             if not why:
@@ -109,59 +67,19 @@ class Marking:
             )
         return found
 
-    def _unfit(self, row: hand_marks.Row) -> str | None:
-        """Why the pass's camera cannot take a mark."""
-        if not self.shots:
-            return None
-        shot = self.shots.get(_name(row.key))
-        if shot is None:
-            return _NOT_PLACED
-        if row.size is not None and row.size != shot.size:
-            return "the photograph's size has changed since it was marked"
-        if not all(0 <= v <= side for v, side in zip(row.pixel, shot.size, strict=True)):
-            return "outside the photograph"
-        if not np.isfinite(self._view(row).ray()).all():
-            return "the lens gives no ray for this mark"
-        return None
-
-    def _view(self, row: hand_marks.Row) -> control_points.View:
-        shot = self.shots[_name(row.key)]
-        return control_points.View(shot.camera, shot.lens, shot.size, np.array(row.pixel))
-
     def usable(self, label: str) -> list[hand_marks.Row]:
         return [r for r in self.rows.get(label, []) if not r.unused]
 
     def marks(self, label: str, without: Key | None = None) -> list[marking.Mark]:
-        return [(_name(r.key), r.pixel) for r in self.usable(label) if r.key != without]
+        return [(name_of(r.key), r.pixel) for r in self.usable(label) if r.key != without]
 
     def shown(self, label: str, key: Key) -> str:
         """What a page shows in `key` before it is marked: "none", "line" or "ring"."""
         others = self.marks(label, without=key)
-        if not others or _name(key) not in self.shots:
+        if not others or name_of(key) not in self.shots:
             return "none"
-        guide = marking.guide(others, self.shots, _name(key))
+        guide = marking.guide(others, self.shots, name_of(key))
         return "line" if guide.line else "ring" if guide.centre else "none"
-
-    def upright_size(self, key: Key) -> tuple[int, int] | None:
-        """The frame of `observations.csv`: the photograph at its full size, turned as it is seen.
-        A phone's stays as stored."""
-        if shot := self.shots.get(_name(key)):
-            return shot.size
-        row = self.catalog[key]
-        width, height = row["width"], row["height"]
-        if not all(type(v) is int and v > 0 for v in (width, height)):
-            return None
-        held = {"record": json.loads(row["record"]), "depth_file": row["depth_file"]}
-        # A RAW photograph's recorded size is the developed one.
-        if renditions.from_phone(held) or develop.is_raw(Path(key[1])):
-            return width, height
-        try:
-            path = renditions.original_path(self.project, *key)
-        except UnsafeNameError:
-            return None
-        if not path.is_file():
-            return None
-        return (height, width) if renditions.exif_turn(path) in (90, 270) else (width, height)
 
 
 def overview(found: Marking) -> dict:
@@ -196,85 +114,17 @@ def overview(found: Marking) -> dict:
     }
 
 
-def _quality(found: Marking, marks: list, metres_per_unit: float | None) -> tuple[dict, dict, set]:
-    """What the marks fix and how well, each mark's residual, and the marks that disagree."""
-    said = {
-        "photographs": len(marks),
-        "angle_deg": None,
-        "spread_units": None,
-        "spread_m": None,
-        "why": _UNPLACED,
-        "warning": None,
-    }
-    if not found.shots:
-        return said, {}, set()
-    position = marking.position(marks, found.shots)
-    left = marking.left_out(marks, found.shots)
-    said["why"] = position.why
-    if position.angle_deg is not None:
-        said["angle_deg"] = round(position.angle_deg, 2)
-    if position.spread is not None:
-        said["spread_units"] = float(f"{position.spread:.3g}")
-        if metres_per_unit is not None:
-            said["spread_m"] = float(f"{position.spread * metres_per_unit:.3g}")
-        said["warning"] = left.why
-    return said, position.residuals, set(left.flagged)
-
-
-def _guide(guide: marking.Guide) -> dict | None:
-    if guide.line:
-        return {"kind": "line", "points": [_px(p) for p in guide.line]}
-    if guide.centre:
-        radius = round(guide.radius_px, 2)
-        return {"kind": "ring", "centre": _px(guide.centre), "radius": radius}
-    return None
-
-
 def _offered(found: Marking, label: str) -> list[dict]:
-    """The photographs still to mark, those that should see the point first: by the point's own
-    marks and the cameras, else by run and name."""
-    marked = {r.key for r in found.usable(label)}
-    marks = found.marks(label)
-    keys = [
-        key
-        for key in sorted(found.catalog)
-        if key not in marked
-        and found.catalog[key]["flag"] != "rejected"
-        and (not found.shots or _name(key) in found.shots)
-    ]
-    guides: dict[Key, dict | None] = {}
-    if found.shots and marks:
-        ranked = [o.photograph for o in marking.offers(marks, found.shots)]
-        rank = {name: i for i, name in enumerate(ranked)}
-        # With a position, a photograph that does not hold the point has no ring.
-        asked = {_name(k): k for k in keys if not rank or _name(k) in rank}
-        for name, guide in marking.guides(marks, found.shots, list(asked)).items():
-            guides[asked[name]] = _guide(guide)
-        keys.sort(key=lambda k: (rank.get(_name(k), len(rank)), guides.get(k) is None, k))
-    out = []
-    for key in keys:
-        if not (size := found.upright_size(key)):
-            continue
-        out.append(
-            {
-                "run_id": key[0],
-                "photo_id": key[1],
-                "name": names.name_of(key, found.runs),
-                "width": size[0],
-                "height": size[1],
-                "guide": guides.get(key),
-            }
-        )
-    return out
+    return offered(found, found.marks(label), {r.key for r in found.usable(label)})
 
 
 def point_view(found: Marking, label: str, metres_per_unit: float | None) -> dict:
     if label not in found.inputs.surveyed:
         raise HTTPException(404, "no such point")
-    quality, residuals, flagged = _quality(found, found.marks(label), metres_per_unit)
+    said, residuals, flagged = quality(found, found.marks(label), metres_per_unit)
     marks = []
     for row in sorted(found.rows.get(label, []), key=lambda r: (r.name, r.key or (), r.by)):
-        name = None if row.unused or row.key is None else _name(row.key)
+        name = None if row.unused or row.key is None else name_of(row.key)
         mark = row.mark or {}
         marks.append(
             {
@@ -295,7 +145,7 @@ def point_view(found: Marking, label: str, metres_per_unit: float | None) -> dic
         "label": label,
         "reconstruction": found.folder.name if found.folder else None,
         "marks": marks,
-        "quality": quality,
+        "quality": said,
         "photographs": _offered(found, label),
         "error": found.inputs.marks_error,
     }
