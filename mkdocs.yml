@@ -61,6 +61,7 @@ nav:
       - Install and first start: guide/install.md
       - Your first project: guide/first-project.md
       - Read the quality report: guide/quality-report.md
+      - Passes, list and compare: guide/compare-passes.md
       - Workflows: guide/workflows.md
       - Render nodes and the server: guide/render-nodes.md
       - The iPhone app: guide/phone.md

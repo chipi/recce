@@ -53,15 +53,18 @@ build, run the line again.
 The install line does not include OpenMVS or Brush: see
 [external programs](install.md#external-programs-for-a-full-pass).
 
+<!-- screenshot: Render nodes page as it is now, one node resting on battery (replaces studio-nodes.png) -->
+
 ![The Render nodes page: the pipeline with the node that runs each stage, and three node cards](../assets/screenshots/studio-nodes.png)
 
 ## A node on a laptop
 
 You need to set nothing. A node on a machine with a battery:
 
-- uses at most half the memory and half the cores;
+- uses at most half the memory and half the cores, so that the other half stays yours. On a laptop
+  with 16 GB the node plans its work within about 8 GB;
 - runs behind your own programs;
-- takes no new work while your programs leave little memory free;
+- rests, taking no new work, while your programs leave little memory free;
 - takes work on battery only when no other node of the server can do it, and at 40% charge or more;
 - finishes a running task on battery down to 40% charge, then hands it back;
 - keeps the computer from falling asleep from idleness while it works on mains power, or on battery
@@ -71,9 +74,9 @@ You need to set nothing. A node on a machine with a battery:
 
 A machine without a battery leaves 2 GB or a tenth of its memory, whichever is more, to the system.
 
-The **Render nodes** page shows a node that waits as **Resting: on battery** or **Resting: short of
-memory**. A pass says **Working on battery**, **Waiting for power** or **Waiting: this computer is
-short of memory**.
+The **Render nodes** page shows a resting node as **Resting: on battery** or **Resting: short of
+memory**. A task that waits for such a node says so on the **Jobs** tab. Plug the computer in, or
+close programs you do not need, and it takes work again.
 
 To choose for yourself, add to the install line:
 
@@ -83,8 +86,9 @@ To choose for yourself, add to the install line:
 | `--on-battery` | It takes any work on battery, at any charge (`--no-on-battery` to undo) |
 | `--no-battery-when-alone` | It rests on battery even when it is the only node that can do the work |
 
-A laptop with 8 GB cannot make a dense mesh with these defaults, and 16 GB cannot do the thorough
-(guided) matching. See
+A laptop with 8 GB cannot make a dense mesh with these defaults, and one with 16 GB cannot do the
+thorough (guided) matching. An 8 GB laptop can still place the cameras, which is what **Cameras
+only** does. See
 [ADR-0039](../adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) for what each size runs.
 
 ## Which node runs a task
