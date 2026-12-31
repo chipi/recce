@@ -1075,12 +1075,17 @@ export class StudioScene {
     this.moved = true;
   }
 
-  /** Frames the model, seen from a direction given in the model's own frame, `near` of the
-   * usual distance away. */
-  lookFrom(dir: V3, near = 0.8) {
+  /** Frames the model, seen from a direction given in the model's own frame, so that it fills
+   * `fill` of the view. */
+  lookFrom(dir: V3, fill = 0.94) {
     this.fit(true, 'usual');
-    const r = this.camera.position.distanceTo(this.controls.target) * near;
-    this.camera.position.copy(this.controls.target).add(new THREE.Vector3(...dir).normalize().multiplyScalar(r));
+    const model = this.mesh ?? this.surface;
+    const box = model && modelBox(model);
+    const from = new THREE.Vector3(...dir).normalize();
+    const d = box
+      ? fitDistance({ min: box.min.toArray() as V3, max: box.max.toArray() as V3 }, from.toArray() as V3, this.camera.up.toArray() as V3, (this.camera.fov * Math.PI) / 180, this.camera.aspect, fill)
+      : this.camera.position.distanceTo(this.controls.target);
+    this.camera.position.copy(this.controls.target).add(from.multiplyScalar(Math.max(0.3, d)));
     this.controls.update();
   }
 

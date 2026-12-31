@@ -104,7 +104,7 @@
 
 <style>
   .picture {
-    position: relative; height: clamp(240px, 52vh, 520px); overflow: hidden;
+    position: relative; height: clamp(240px, 42vh, 440px); overflow: hidden;
     background: radial-gradient(120% 90% at 50% 40%, var(--view-glow) 0%, var(--view-edge) 70%);
   }
   .canvas { position: absolute; inset: 0; touch-action: none; }

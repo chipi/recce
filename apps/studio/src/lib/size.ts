@@ -111,9 +111,17 @@ const OWN: Record<string, string> = {
 };
 const ownSource = (sized: Scale) => (sized.gps ? "the GPS in the photographs' files" : OWN[sized.state]);
 
-/** The surveyed spots that do not fit the rest, the furthest first. */
+/** The surveyed spots that do not fit the rest: first those whose leaving brings the worst tested
+ * length down most, then the furthest. */
 export function spots(checked: SizeInput['checked']): CheckRow[] {
-  return (checked?.result?.points ?? []).filter((p) => p.far && p.at && p.error !== null).sort((a, b) => b.error! - a.error!);
+  const found = tested(checked?.lengths);
+  const eased = (p: CheckRow) => {
+    const without = found?.without?.[p.label]?.worst;
+    return found && without !== null && without !== undefined ? Math.max(0, found.worst - without) : 0;
+  };
+  return (checked?.result?.points ?? [])
+    .filter((p) => p.far && p.at && p.error !== null)
+    .sort((a, b) => eased(b) - eased(a) || b.error! - a.error!);
 }
 
 function amber(input: SizeInput, state: Card['state']): Card['amber'] {
@@ -317,7 +325,9 @@ export function spotCard(input: SizeInput, index: number) {
   const without = found?.without[spot.label];
   const line =
     found && without && without.worst !== null
-      ? `If you count it, the worst length is ${off(found.worst, unit)}. Without it, the worst is ${off(without.worst, unit)}.`
+      ? off(without.worst, unit) === off(found.worst, unit)
+        ? `Leaving it out changes no tested length: the worst stays ${off(found.worst, unit)}.`
+        : `If you count it, the worst length is ${off(found.worst, unit)}. Without it, the worst is ${off(without.worst, unit)}.`
       : '';
   return {
     label: spot.label,

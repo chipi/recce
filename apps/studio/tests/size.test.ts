@@ -202,3 +202,15 @@ test('while the surveyed points are not read, nothing is said of testing', () =>
   assert.equal(c.line, '');
   assert.equal(c.main, null);
 });
+
+test('the first spot shown is the one whose leaving changes the worst length most, and no change is said', () => {
+  const row = (label: string, error: number) => ({ label, error, far: true, at: [0, 0, 0], role: 'check' });
+  const checked = {
+    result: { points: [row('15', 0.12), row('14', 0.09), row('11', 0.04)] },
+    given: { unit: 'm' },
+    lengths: { count: 21, worst: 0.059, rows: [], without: { 14: { count: 15, worst: 0.021 }, 15: { count: 21, worst: 0.059 } } }
+  } as unknown as SizeInput['checked'];
+  assert.deepEqual(spots(checked).map((s) => s.label), ['14', '15', '11']);
+  assert.match(spotCard(input({ checked }), 0)!.line, /worst length is 6 cm off\. Without it, the worst is 2 cm off/);
+  assert.equal(spotCard(input({ checked }), 1)!.line, 'Leaving it out changes no tested length: the worst stays 6 cm off.');
+});
