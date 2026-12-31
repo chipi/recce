@@ -18,7 +18,8 @@ failure: a retry skips the steps whose arguments and outputs are the same (ADR-0
 for memory the server may ask for a tighter plan (`tighter_plan`, ADR-0020). OpenMVS runs as
 programs of the node's tools folder or PATH, or from its container image (`recce/openmvs:develop`),
 never imported (docs/LICENSING.md); `mesh_dense_stats` names it under `tool`, and a step is reused
-only for the same one (ADR-0046). The desk took about 5 minutes on the X3 (overnight plan, phase 4):
+only for the same one (ADR-0046). The desk took about 5 minutes on the test machine (overnight
+plan, phase 4):
 sharp where photographs agree, holes on blank surfaces.
 """
 

@@ -95,11 +95,11 @@ def test_everything_chosen_is_in_the_record(studio, farm, tmp_path):
 
 
 def test_a_workflow_changed_and_deleted_afterwards_is_still_in_the_record(studio, farm):
-    farm.node("x3", WITH_DATASHEET)
+    farm.node("node-a", WITH_DATASHEET)
     pid, _ = project(studio, "camera")
     steps = {
         "preview": {"on": False}, "fused": {"on": False}, "texture": {"on": False},
-        "dense": {"on": True, "settings": {"resolution_level": 2}, "nodes": ["x3"]},
+        "dense": {"on": True, "settings": {"resolution_level": 2}, "nodes": ["node-a"]},
     }  # fmt: skip
     made = studio.post(f"{API}/workflows", json={"name": "Wrecks"})
     assert made.status_code in (200, 201), made.text
@@ -126,7 +126,7 @@ def test_a_workflow_changed_and_deleted_afterwards_is_still_in_the_record(studio
 
 
 def test_a_pass_added_to_says_what_it_carried_and_from_which(studio, farm):
-    farm.node("x3", WITH_DATASHEET)
+    farm.node("node-a", WITH_DATASHEET)
     pid, _ = project(studio, "camera")
     full(studio, farm, pid)
     full(studio, farm, pid, add=["splat"])
@@ -138,7 +138,7 @@ def test_a_pass_added_to_says_what_it_carried_and_from_which(studio, farm):
 
 
 def test_a_distance_given_after_the_pass_joins_its_record(studio, farm):
-    farm.node("x3", PHOTOS_ONLY)
+    farm.node("node-a", PHOTOS_ONLY)
     pid, _ = project(studio, "camera")
     full(studio, farm, pid)
     ((rec, _, _),) = records(studio, pid)
@@ -158,7 +158,7 @@ def test_a_distance_given_after_the_pass_joins_its_record(studio, farm):
 
 
 def test_a_pass_from_before_the_record_keeps_working(studio, farm):
-    farm.node("x3", WITH_DATASHEET)
+    farm.node("node-a", WITH_DATASHEET)
     pid, _ = project(studio, "camera")
     full(studio, farm, pid)
     ((rec, record, path),) = records(studio, pid)
@@ -181,7 +181,7 @@ def test_a_pass_from_before_the_record_keeps_working(studio, farm):
     ],
 )
 def test_nothing_in_a_record_from_elsewhere_is_taken_on_trust(studio, farm, said):
-    farm.node("x3", WITH_DATASHEET)
+    farm.node("node-a", WITH_DATASHEET)
     pid, _ = project(studio, "camera")
     full(studio, farm, pid)
     ((rec, _, path),) = records(studio, pid)
@@ -196,7 +196,7 @@ def test_nothing_in_a_record_from_elsewhere_is_taken_on_trust(studio, farm, said
 
 @pytest.mark.parametrize("results", [True, False])
 def test_the_record_goes_with_an_export_and_comes_back(studio, farm, tmp_path, results):
-    farm.node("x3", PHOTOS_ONLY)
+    farm.node("node-a", PHOTOS_ONLY)
     pid, _ = project(studio, "camera")
     full(studio, farm, pid)
     ((rec, record, _),) = records(studio, pid)
@@ -212,7 +212,7 @@ def test_the_record_goes_with_an_export_and_comes_back(studio, farm, tmp_path, r
 
 
 def test_a_lean_backup_holds_the_record_and_no_result(studio, farm, tmp_path):
-    farm.node("x3", PHOTOS_ONLY)
+    farm.node("node-a", PHOTOS_ONLY)
     pid, _ = project(studio, "camera")
     full(studio, farm, pid)
     ((rec, record, _),) = records(studio, pid)
