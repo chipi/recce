@@ -5,6 +5,7 @@ import os
 import signal
 import stat
 import sys
+from types import SimpleNamespace
 
 import pytest
 import rig
@@ -301,3 +302,17 @@ def test_a_link_asked_for_and_then_removed_stays_removed(home, compute):
     servers.remove(home, link.read(home)["server_id"])
     second = compute()
     assert reached(second, "off")["reason"] == "removed"
+
+
+@pytest.mark.parametrize(("free_gb", "kept"), [(500, 5.0), (30, 3.0), (4, 0.4), (0, 0.0)])
+def test_what_the_apps_node_keeps_fits_the_free_disk(free_gb, kept):
+    assert supervisor.node_kept_gb(free_gb * 10**9) == kept
+
+
+def test_the_apps_node_is_given_limits_for_a_persons_disk(home, compute, monkeypatch):
+    disk = SimpleNamespace(disk_usage=lambda path: SimpleNamespace(free=30 * 10**9))
+    monkeypatch.setattr(supervisor, "shutil", disk)
+    reached(compute(), "ready")
+    s = agent_settings.load(link.agent_config(home))
+    assert (s.resume_max_gb, s.matching_max_gb, s.keep_free_gb) == (3.0, 3.0, 5)
+    assert s.battery_when_alone and not s.on_battery

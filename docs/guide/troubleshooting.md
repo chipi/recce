@@ -47,7 +47,7 @@ Messages are grouped by where you meet them.
 
 | Message | What it means and what to do |
 | --- | --- |
-| **waiting: … is resting (on battery)** | Plug that computer in, or see [a node on a laptop](render-nodes.md#a-node-on-a-laptop) |
+| **waiting: … is resting (on battery)** | Plug that computer in: it is under 40% charge, set to rest, or another node is to do the work. See [a node on a laptop](render-nodes.md#a-node-on-a-laptop) |
 | **waiting: … is resting (short of memory)** | Its own programs use most of its memory. Close some, or use another node |
 | **… needs about … GB for … photographs; the largest node here has … GB** | No node can ever run it. Add a larger node, or give a node more with `--max-memory-gb`. Where the message says the cameras alone fit, use the workflow **Cameras only** |
 | **The dense mesh was made at a reduced size (… px in place of … px) … to fit this node's memory** | The mesh is made, with less detail. For the full size, run it on a node with more memory |

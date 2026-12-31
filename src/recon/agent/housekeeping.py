@@ -175,7 +175,12 @@ def keep_diagnosis(data: Path, source: Path, task_id: str) -> int | None:
     return total
 
 
-def prune_work(data: Path, room: int | None = None, but: Iterable[str] = ()) -> None:
+def prune_work(
+    data: Path,
+    room: int | None = None,
+    but: Iterable[str] = (),
+    matching_room: int | None = None,
+) -> None:
     """Remove kept steps and matching databases past their time, then the oldest of each until
     the rest is within its cap; `room` is the steps' cap, and 0 removes all of both but the
     folders named in `but`."""
@@ -190,7 +195,8 @@ def prune_work(data: Path, room: int | None = None, but: Iterable[str] = ()) -> 
     steps = [p for p in found if p not in matching]
     room = RESUME_MAX_BYTES if room is None else room
     _prune(data, steps, RESUME_KEPT_H, room, room)
-    _prune(data, matching, MATCHING_KEPT_H, MATCHING_MAX_BYTES, MATCHING_MAX_BYTES)
+    cap = MATCHING_MAX_BYTES if matching_room is None else matching_room
+    _prune(data, matching, MATCHING_KEPT_H, cap, cap)
 
 
 def _record_of(folder: Path) -> dict:
@@ -211,7 +217,9 @@ def matching_of(data: Path, pictures: str) -> set[str]:
     return {p.name for p in entries(root) if _record_of(p).get("pictures") == pictures}
 
 
-def keep_matching(data: Path, task_folder: Path) -> int | None:
+def keep_matching(
+    data: Path, task_folder: Path, cap: int | None = None, steps_room: int | None = None
+) -> int | None:
     """Move what a camera solve left to be kept to `resume/<step key>/`; its bytes, or None when
     nothing new is kept. A database that was used again starts its time anew; a pass from scratch
     that made none removes another task's for its key."""
@@ -226,12 +234,12 @@ def keep_matching(data: Path, task_folder: Path) -> int | None:
     if not database.is_symlink() and database.is_file():
         size = size_of(outbox)
         remove(data, target)
-        if size > MATCHING_MAX_BYTES:
+        if size > (MATCHING_MAX_BYTES if cap is None else cap):
             return None
         root.mkdir(exist_ok=True)
         os.replace(outbox, target)
         os.utime(target)  # its time starts now
-        prune_work(data)
+        prune_work(data, steps_room, matching_room=cap)
         return size
     if said.get("reused"):
         if target.is_dir() and not target.is_symlink():
@@ -246,7 +254,9 @@ def drop_work(data: Path, key: str) -> None:
         remove(data, owned(data, data / RESUME_DIR) / key)
 
 
-def keep_work(data: Path, task_folder: Path) -> int | None:
+def keep_work(
+    data: Path, task_folder: Path, room: int | None = None, matching_room: int | None = None
+) -> int | None:
     """Move the finished steps of a task that did not end well to `resume/<key>/`, with what they
     were made from (the task's WORK_NOTE); their bytes, or None when there is nothing to keep."""
     note = task_folder / WORK_NOTE
@@ -268,7 +278,7 @@ def keep_work(data: Path, task_folder: Path) -> int | None:
             remove(data, path)
     size = size_of(source)
     drop_work(data, key)
-    if size > RESUME_MAX_BYTES:
+    if size > (RESUME_MAX_BYTES if room is None else room):
         return None
     root = owned(data, data / RESUME_DIR)
     root.mkdir(exist_ok=True)
@@ -277,7 +287,7 @@ def keep_work(data: Path, task_folder: Path) -> int | None:
     (target / _RECORD).write_text(json.dumps(said))
     os.replace(source, target / _WORK)
     os.utime(target)  # its time starts now
-    prune_work(data)
+    prune_work(data, room, matching_room=matching_room)
     return size
 
 

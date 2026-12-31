@@ -30,6 +30,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from recon import limits
 from recon import workflows as wf
 from recon.agent.capabilities import total_memory_gb
 from recon.coach import COACH_VERSION
@@ -600,6 +601,13 @@ def add_routes(  # noqa: C901 - one closure holds the route table
         link = servers.find(links.home, address)
         return marked(link["label"]) if link else None
 
+    def condition_of(job: dict, stage: dict) -> str | None:
+        """What a stage says of the computer it needs: the server's fixed words and no others.
+        A job that is no longer followed keeps its last stages, so only a live one says it."""
+        said = stage.get("condition")
+        live = job["state"] in ("queued", "running")
+        return said if live and said in limits.CONDITIONS else None
+
     def job_row(job: dict) -> dict:
         stages = [s for s in job.get("stages") or [] if isinstance(s, dict)]
         waiting = [
@@ -616,6 +624,7 @@ def add_routes(  # noqa: C901 - one closure holds the route table
             "server": server_label(job.get("server")),
             "error": marked(job.get("error"), LONG_CHARS),
             "waiting": waiting,
+            "condition": next(filter(None, (condition_of(job, s) for s in stages)), None),
         }
 
     @api.get("/agent-view/projects/{project_id}", dependencies=reader)
@@ -656,6 +665,7 @@ def add_routes(  # noqa: C901 - one closure holds the route table
                 "warnings": [marked(w, LONG_CHARS) for w in found["warnings"][:MOST_LISTED]],
                 "stages": [
                     safe({k: s[k] for k in kept if k in s})
+                    | ({"condition": said} if (said := condition_of(found, s)) else {})
                     for s in found["stages"]
                     if isinstance(s, dict)
                 ],

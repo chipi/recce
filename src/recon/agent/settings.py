@@ -40,6 +40,13 @@ class Settings:
     node_id: str = ""
     # Take work on battery too, and keep a running task at any charge (ADR-0039).
     on_battery: bool = False
+    # On battery, take the work no other node of the server can do (ADR-0045).
+    battery_when_alone: bool = True
+    # The most kept of failed tasks' finished steps, and of matching databases.
+    resume_max_gb: float = 20
+    matching_max_gb: float = 20
+    # Left free on the disk beyond what a task needs.
+    keep_free_gb: float = 1
 
 
 def node_id(settings: Settings) -> str:

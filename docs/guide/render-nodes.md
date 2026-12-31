@@ -47,7 +47,7 @@ server** and enter the address `https://127.0.0.1:8711`, the code and the pin.
    and starts it as a service.
 
 The code works once, for a few minutes; the page says how long. Options go at the end of the line:
-`--name`, `--max-memory-gb`, `--threads`, `--stages`, `--on-battery`. To move a node to the Studio's current
+`--name`, `--max-memory-gb`, `--threads`, `--stages`, `--on-battery`, `--no-battery-when-alone`. To move a node to the Studio's current
 build, run the line again.
 
 The install line does not include OpenMVS or Brush: see
@@ -64,11 +64,13 @@ You need to set nothing. A node on a machine with a battery:
 - uses at most half the memory and half the cores, so that the other half stays yours. On a laptop
   with 16 GB the node plans its work within about 8 GB;
 - runs behind your own programs;
-- rests, taking no new work, while your programs leave little memory free, and may rest while the
-  computer runs on battery;
-- keeps the computer from falling asleep from idleness while it works on mains power. The screen
-  may still go dark, and closing the lid may still put it to sleep. A task interrupted that way
-  goes on when you open it, unless another node has taken it meanwhile.
+- rests, taking no new work, while your programs leave little memory free;
+- takes work on battery only when no other node of the server can do it, and at 40% charge or more;
+- finishes a running task on battery down to 40% charge, then hands it back;
+- keeps the computer from falling asleep from idleness while it works on mains power, or on battery
+  as the only node that can do the task. The screen may still go dark, and closing the lid may
+  still put it to sleep. A task interrupted that way goes on when you open it, unless another node
+  has taken it meanwhile.
 
 A machine without a battery leaves 2 GB or a tenth of its memory, whichever is more, to the system.
 
@@ -81,7 +83,8 @@ To choose for yourself, add to the install line:
 | Option | Effect |
 | --- | --- |
 | `--max-memory-gb N`, `--threads N` | The node's own limits, in place of the defaults |
-| `--on-battery` | It works on battery too (`--no-on-battery` to undo) |
+| `--on-battery` | It takes any work on battery, at any charge (`--no-on-battery` to undo) |
+| `--no-battery-when-alone` | It rests on battery even when it is the only node that can do the work |
 
 A laptop with 8 GB cannot make a dense mesh with these defaults, and one with 16 GB cannot do the
 thorough (guided) matching. An 8 GB laptop can still place the cameras, which is what **Cameras

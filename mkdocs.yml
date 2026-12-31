@@ -140,6 +140,7 @@ nav:
       - ADR-0042 A pass records everything that was chosen: adr/ADR-0042-a-pass-records-everything-that-was-chosen.md
       - ADR-0043 The Studio runs its own server and node: adr/ADR-0043-the-studio-runs-its-own-server-and-node.md
       - ADR-0044 Two programs are fetched from their makers: adr/ADR-0044-two-programs-are-fetched-from-their-makers.md
+      - ADR-0045 The only computer works on battery: adr/ADR-0045-the-only-computer-works-on-battery.md
       - ADR-0046 Native programs, the point distance and the program's name: adr/ADR-0046-native-programs-are-run-as-they-are-and-named.md
       - RFCs:
           - rfc/index.md

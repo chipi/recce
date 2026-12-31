@@ -41,6 +41,11 @@ def _limits(p: argparse.ArgumentParser) -> None:
         action=argparse.BooleanOptionalAction,
         help="take work on battery too (default: no)",
     )
+    p.add_argument(
+        "--battery-when-alone",
+        action=argparse.BooleanOptionalAction,
+        help="on battery, take the work no other node can do (default: yes)",
+    )
 
 
 def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.Settings:
@@ -60,6 +65,8 @@ def _apply(s: settings_mod.Settings, args: argparse.Namespace) -> settings_mod.S
         s.docker_context = args.docker_context
     if args.on_battery is not None:
         s.on_battery = args.on_battery
+    if args.battery_when_alone is not None:
+        s.battery_when_alone = args.battery_when_alone
     return s
 
 
@@ -128,7 +135,14 @@ def run(s: settings_mod.Settings) -> None:
         cache_max_days=s.cache_max_days,
         on_limits=_keep_limits,
         probe=lambda: probe(memory_gb),
-        conditions=Conditions(total_memory_gb(), on_battery_allowed=s.on_battery),
+        conditions=Conditions(
+            total_memory_gb(),
+            on_battery_allowed=s.on_battery,
+            battery_when_alone=s.battery_when_alone,
+        ),
+        resume_max_gb=s.resume_max_gb,
+        matching_max_gb=s.matching_max_gb,
+        keep_free_gb=s.keep_free_gb,
         defaults=defaults,
         beat_client=lambda: _client(s.server, s.pin, s.token),
     )

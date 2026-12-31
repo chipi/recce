@@ -8,6 +8,7 @@ import logging
 import os
 import platform
 import random
+import shutil
 import socket
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import httpx
 
+from ..agent import housekeeping
 from ..agent import settings as agent_settings
 from ..agent.__main__ import _still_paired
 from ..agent.runner import busy_with
@@ -41,6 +43,12 @@ LEFT_S = 45.0
 # room for the inputs and results of one set of a few hundred photographs, for a week.
 NODE_CACHE_GB = 5
 NODE_CACHE_DAYS = 7
+# What it keeps of failed tasks and camera solves only saves time, and lies on the same disk: at
+# most this share of the free room for the steps and as much for the matching databases, and no
+# more than a set of a few hundred photographs is thought to need. A choice, not measured.
+NODE_KEPT_SHARE, NODE_KEPT_MAX_GB = 0.1, 5.0
+# Left free for the person and for the server's own reserve (limits.FREE_RESERVE_BYTES) beside it.
+NODE_KEEP_FREE_GB = 5
 _TICK_S = 0.3
 _WHO = {"server": "The server of this computer", "node": "The render node of this computer"}
 
@@ -58,6 +66,10 @@ def installed_node(home: Path) -> Path | None:
     found = agent_settings.config_path()
     ours = link.agent_config(home)
     return found if found.is_file() and found.resolve() != ours.resolve() else None
+
+
+def node_kept_gb(free_bytes: int) -> float:
+    return round(min(free_bytes * NODE_KEPT_SHARE / 1e9, NODE_KEPT_MAX_GB), 1)
 
 
 def _free(port: int) -> bool:
@@ -413,6 +425,10 @@ class LocalCompute:
         s = agent_settings.load(path)
         if not path.is_file():
             s.cache_max_gb, s.cache_max_days = NODE_CACHE_GB, NODE_CACHE_DAYS
+            held = housekeeping.size_of(link.node_dir(self.home) / housekeeping.RESUME_DIR)
+            kept = node_kept_gb(shutil.disk_usage(link.folder(self.home)).free + held)
+            s.resume_max_gb = s.matching_max_gb = kept
+            s.keep_free_gb = NODE_KEEP_FREE_GB
         paired = s.server == server and s.pin == pin and s.token
         if not (paired and _still_paired(server, pin, s.token)):
             name = f"{LABEL} ({platform.node()})"

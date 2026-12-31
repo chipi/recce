@@ -70,7 +70,7 @@ def _sent(agent):
 
 @pytest.mark.parametrize(
     ("power", "free", "why"),
-    [(BATTERY, 8.0, "on battery"), (MAINS, 1.0, "short of memory")],
+    [(LOW, 8.0, "on battery"), (MAINS, 1.0, "short of memory")],
 )
 def test_a_resting_node_is_given_no_task_and_says_why(
     app, studio, tmp_path, machine, power, free, why, monkeypatch
@@ -137,7 +137,7 @@ def test_an_older_server_is_not_asked_while_the_node_rests(app, studio, tmp_path
 
 
 def test_a_server_updated_under_a_resting_node_is_noticed(app, studio, tmp_path, machine):
-    machine.power = BATTERY
+    machine.power = LOW
     agent = _agent(app, tmp_path)
     agent.register()
     agent.features = frozenset()
