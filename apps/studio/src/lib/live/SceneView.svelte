@@ -33,7 +33,7 @@
   import MeasureLayer from './MeasureLayer.svelte';
   import CheckMarks from '../CheckMarks.svelte';
   import CheckLegend from '../CheckLegend.svelte';
-  import type { CheckPoints } from '../checkPoints.ts';
+  import { placing, type CheckPoints } from '../checkPoints.ts';
   import { drawnRows, viewOf } from '../checkViews.ts';
   import Crosshair from 'phosphor-svelte/lib/CrosshairIcon';
   import Ruler from 'phosphor-svelte/lib/RulerIcon';
@@ -107,7 +107,7 @@
   const bare = $derived(camerasOnly(store.datasheet, store.pass));
 
   /** Whether z is up in the frame on screen: the shown pass's own, else the preview's. */
-  const upKnown = () => (store.ownPass ? store.ownPass.frame.up !== null : store.s.frameName.endsWith(' up'));
+  const upKnown = () => placedUp !== null || (store.ownPass ? store.ownPass.frame.up !== null : store.s.frameName.endsWith(' up'));
 
   export function fit() {
     const key = shownProduct === 'splat' && shownPhoto ? fitPhoto(store.pass, store.cam(picked), picked, shownPhoto) : shownPhoto;
@@ -479,6 +479,9 @@
   });
   const offeredPlan = $derived(plan?.block && planAvailable(plan.block) ? plan.block : null);
   const planBlock = $derived(plan && planOn(plan.choice, bare, plan.block) ? plan.block : null);
+  // On the pass the points place, up is theirs; the plan keeps the pass's own vertical.
+  const placedUp = $derived(onItsPass && !planBlock ? (checks?.placement?.up ?? null) : null);
+  $effect(() => scene?.setVertical(placedUp));
   const planCameras = $derived(
     new Map(store.drawnCams.flatMap((c) => (c.position ? [[camKey(c), [c.position.x, c.position.y, c.position.z] as V3] as const] : [])))
   );
@@ -622,7 +625,7 @@
       {/if}
       {#if judged && onchecks}
         <div class="seg" role="group" aria-label="Check points">
-          <button aria-pressed={!planBlock && checksOn} onclick={() => ((planBlock ? (plan!.choice = false) : null), onchecks(planBlock ? true : !checksOn))} title="The surveyed check points and the error at each, on the model"><Icon of={Crosshair} on={!planBlock && checksOn} /><span>Check points</span></button>
+          <button aria-pressed={!planBlock && checksOn} onclick={() => ((planBlock ? (plan!.choice = false) : null), onchecks(planBlock ? true : !checksOn))} title="The surveyed points and the error at them, on the model"><Icon of={Crosshair} on={!planBlock && checksOn} /><span>{placing(judged) ? 'Survey points' : 'Check points'}</span></button>
         </div>
       {/if}
       {#if offeredPlan && plan}

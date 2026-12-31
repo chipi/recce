@@ -333,7 +333,7 @@
     <PassesPanel {info} {store} oncompare3d={(pair, back) => (comparing = { pair, back })} />
     {#if !earlier}
       <SharePanel bind:this={sharePanel} {store} />
-      <ExportPanel {store} />
+      <ExportPanel {store} placed={!info.pass && checks?.placement?.state === 'placed'} />
     {/if}
     <DatasheetPanel {store} />
     {#if !earlier}<ProtectPanel {info} />{/if}

@@ -1,7 +1,7 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
-import type { CheckPoints, Unit } from './checkPoints.ts';
+import type { CheckPoints, Role, Unit } from './checkPoints.ts';
 import type { Region, SheetLook, Sightings } from './checkViews.ts';
 import type { BackupChoice, BackupContents, BackupStatus, Brought } from './backup.ts';
 import type { Holds, NodeCommand } from './care.ts';
@@ -1025,6 +1025,8 @@ export const api = {
   checkPoints: (id: string, signal?: AbortSignal, pass: string | null = null) => request<CheckPoints>(`/projects/${id}/check-points${ofPass(pass)}`, { signal }),
   giveCheckPoints: (id: string, body: { points?: string; observations?: string; unit: Unit }) =>
     request<CheckPoints>(`/projects/${id}/check-points`, { method: 'PUT', body: JSON.stringify(body) }),
+  putCheckRoles: (id: string, body: { placed: boolean; roles?: Record<string, Role> | null }) =>
+    request<CheckPoints>(`/projects/${id}/check-points/roles`, { method: 'PUT', body: JSON.stringify(body) }),
   removeCheckPoints: (id: string) => send(`/projects/${id}/check-points`, { method: 'DELETE' }),
   checkSightings: (id: string, point: string, signal?: AbortSignal, pass: string | null = null) =>
     request<Sightings>(`/projects/${id}/check-points/photographs?point=${encodeURIComponent(point)}${pass ? `&reconstruction=${encodeURIComponent(pass)}` : ''}`, { signal }),

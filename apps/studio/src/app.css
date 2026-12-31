@@ -163,3 +163,6 @@ label.field { display: grid; gap: var(--sp-1); color: var(--text-dim); font-size
 .checkmark.above { background: var(--plan-weak); border-radius: 2px; }
 .checkmark.far { background: var(--error); border: 0; width: 18px; height: 18px; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 .checkmark.none { border-radius: 50%; }
+/* Roles, over the colour of the error: a control point is a triangle, as on a survey's plan. */
+.checkmark.control { border: 0; border-radius: 0; width: 18px; height: 16px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.checkmark.aside { border-style: dashed; border-color: var(--text); background: transparent; }

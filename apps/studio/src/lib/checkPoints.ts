@@ -1,6 +1,7 @@
-// Surveyed check points and the error at them (GET /projects/{id}/check-points, ADR-0048): the
-// words the report says of the service's figures. The figure shown is the error at each point from
-// a fit that left that point out; the error left over at the points a fit used is not shown.
+// Surveyed points, control and check, and the error at them (GET /projects/{id}/check-points,
+// ADR-0048, ADR-0049): the words the report says of the service's figures. A figure is the error
+// at points a fit did not use; the error left over at the points a fit used is not shown. Where the
+// points place the model, the service words the first line itself, as the datasheet carries it.
 
 export type Unit = 'm' | 'mm' | 'ft' | 'unknown';
 export const UNITS: { value: Unit; label: string }[] = [
@@ -26,6 +27,36 @@ export interface CheckRow {
   survey_at: [number, number, number] | null;
   /** How far the point falls from where it was seen, in pixels of its photographs. */
   pixels: number | null;
+  /** Set where the points place the model. */
+  role?: Role | null;
+  far?: boolean;
+}
+
+export type Role = 'control' | 'check' | 'aside';
+export const ROLES: { value: Role; label: string }[] = [
+  { value: 'control', label: 'Control' },
+  { value: 'check', label: 'Check' },
+  { value: 'aside', label: 'Set aside' }
+];
+
+export interface Placement {
+  state: 'off' | 'placed' | 'size-only' | 'not-placed';
+  why: string | null;
+  checked: boolean;
+  controls: { given: number; used: number };
+  checks: { given: number; used: number };
+  aside: string[];
+  /** The survey's up in the model's frame; null where the points give none. */
+  up: [number, number, number] | null;
+  /** survey = origin + scale * rotation * model + translation; the Studio's owner alone has it. */
+  fit: { scale: number; rotation: number[][] | null; translation: number[] | null } | null;
+  origin: number[] | null;
+  chosen: 'default' | 'person';
+  moved: Record<string, Role>;
+  changed: string[];
+  /** The report's first line, where the points place the model. */
+  line: string | null;
+  notes: string[];
 }
 
 export interface CheckResult {
@@ -50,9 +81,27 @@ export interface CheckPoints {
   result: CheckResult | null;
   /** The line the datasheet carries in place of "No accuracy check". */
   limit: string | null;
+  /** Each point's role; where the model is not placed, what placing it would use. */
+  roles: Record<string, Role>;
+  placement: Placement | null;
 }
 
 export const NOT_USED = 'These points only check the model: they do not size, move or turn it.';
+export const PLACE_SAID =
+  'Places the model: most points give it its size, up and place. From 11 points, about a third are held back to check it.';
+export const CONSEQUENCES = [
+  'Downloaded files keep the model\'s own frame, not the survey\'s; an exported model carries placement.json beside them.',
+  'The plan, the rough surface and the advice keep the pass\'s own vertical.',
+  'A figure at check points says nothing of places far from them.'
+];
+
+/** Whether the points place the model, whatever came of it. */
+export const placing = (found: Pick<CheckPoints, 'placement'> | null | undefined) => !!found?.placement && found.placement.state !== 'off';
+
+/** The change that holds no point back: every check point becomes a control point. */
+export function holdNone(roles: Record<string, Role>): Record<string, Role> {
+  return Object.fromEntries(Object.entries(roles).filter(([, role]) => role === 'check').map(([label]) => [label, 'control' as const]));
+}
 
 /** Two figures, never in powers of ten. */
 export function two(value: number): string {
@@ -62,6 +111,14 @@ export function two(value: number): string {
 }
 
 export const length = (value: number, unit: Unit) => `${two(value)} ${unit === 'unknown' ? 'units of the points' : unit}`;
+
+/** A length as the report's lines of a placed model say it: metres become mm, cm or m. */
+export function near(value: number, unit: Unit): string {
+  if (unit === 'unknown' || unit === 'ft') return length(value, unit);
+  const metres = unit === 'mm' ? value / 1000 : value;
+  if (metres < 0.1) return `${two(metres * 1000)} mm`;
+  return metres < 1 ? `${two(metres * 100)} cm` : `${two(metres)} m`;
+}
 
 const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
@@ -84,6 +141,8 @@ export function errorLine(r: CheckResult, unit: Unit): string {
 
 /** The labels of the points that stand far out. None is dropped from the figures. */
 export function farOut(r: CheckResult): Set<string> {
+  // A placed model's service judges each point against its own role.
+  if (r.points.some((p) => p.far !== undefined)) return new Set(r.points.filter((p) => p.far).map((p) => p.label));
   const limit = r.error ? Math.max(FAR_OUT * r.error.median, 1e-6) : Infinity;
   return new Set(r.points.filter((p) => p.error !== null && p.error > limit).map((p) => p.label));
 }
@@ -101,9 +160,16 @@ export function sorted(rows: CheckRow[]): CheckRow[] {
   return [...rows].sort((a, b) => (b.error ?? -1) - (a.error ?? -1) || by(a, b));
 }
 
+/** Rows by label: a role changed by hand does not move its row from under the hand. */
+export function byLabel(rows: CheckRow[]): CheckRow[] {
+  return [...rows].sort((a, b) => a.label.localeCompare(b.label, 'en', { numeric: true }));
+}
+
 /** What a row says beside its error. */
 export function rowNote(row: CheckRow, far: Set<string>): string {
-  if (far.has(row.label)) return 'far from the rest';
+  if (far.has(row.label)) return row.role ? 'stands out' : 'far from the rest';
   if (row.why) return row.why;
+  if (row.role === 'control') return 'places the model';
+  if (row.role === 'aside') return 'set aside, not used';
   return row.error === null ? 'no independent figure' : '';
 }
