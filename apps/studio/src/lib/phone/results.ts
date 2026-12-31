@@ -137,6 +137,7 @@ export function sizeWords(state: string | undefined, checked = false, gps = fals
   if (state === 'scaled-by-markers') return 'sized from markers';
   if (checked || state === 'metric-checked') return 'size checked';
   if (state === 'from-reference') return 'size from a given distance';
+  if (state === 'from-bars') return 'size from scale bars';
   if (state === 'from-points') return 'size from control points';
   if (state === 'metric-from-priors') return gps ? "size from the photographs' GPS" : "size from the phone's positions";
   return 'size unknown';

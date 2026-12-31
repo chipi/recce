@@ -267,6 +267,22 @@ def _note_scale(project: Project, rec_id: str, folder: Path) -> None:
         log.warning("the record of %s was not updated", rec_id, exc_info=True)
 
 
+def note_bars(project: Project, rec_id: str, bars: dict | None) -> None:
+    """The scale bars given to the project and what they say of the pass (ADR-0051); None where
+    there are none."""
+    if (folder := project.reconstruction(rec_id)) is None:
+        return
+    with _record_lock(folder):
+        if (found := read(folder)) is None:
+            return
+        said = {k: v for k, v in _dict(found.get("scale")).items() if k != "bars"}
+        found["scale"] = said if bars is None else said | {"bars": bars}
+        try:
+            atomic_write(folder / NAME, json.dumps(found).encode())
+        except OSError:  # the bars are kept; the record is behind
+            log.warning("the record of %s was not updated", rec_id, exc_info=True)
+
+
 def note_points(project: Project, rec_id: str, points: dict | None) -> None:
     """What places the pass now (ADR-0049); None where the points do not."""
     if (folder := project.reconstruction(rec_id)) is not None:

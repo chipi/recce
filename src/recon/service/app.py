@@ -82,6 +82,7 @@ from recon.service import (
     adding,
     agent_view,
     backup_api,
+    bars_api,
     browse,
     catalogs_api,
     check_points,
@@ -4680,7 +4681,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         own = str((sheet.get("scale") or {}).get("statement") or "")
         if said := share_mod.scale_sentence(found, own):
             sheet = {**sheet, "scale": {"statement": said}}
-            if found["state"] in ("from-reference", "from-points"):
+            if found["state"] in ("from-reference", "from-bars", "from-points"):
                 sheet["limits"] = measure_api.sized_limits(sheet.get("limits"))
         sheet = check_points.in_sheet(project, rec, sheet)
         try:
@@ -5077,6 +5078,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     sheet_look.add_routes(protected, project_of, named_pass, owner)
     photo_views.add_routes(protected, project_of, named_pass)
     marks_api.add_routes(protected, project_of, runtime, owner, named_pass)
+    bars_api.add_routes(protected, project_of, runtime, owner, named_pass)
     passes_of_phones = phone_passes.Studio(
         home=catalogs.home,
         project_of=project_of,

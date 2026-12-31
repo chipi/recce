@@ -287,5 +287,6 @@ def add_routes(
         sized = measure_api.Scales(project).effective(folder.name, serve=False)["state"] in (
             "from-reference",
             "from-points",
+            "from-bars",
         )
         return head | {"state": "ready"} | view(found, sized, solve_version(folder))

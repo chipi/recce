@@ -58,6 +58,7 @@ says so.
 | A laser scan or reference cameras to compare with | Built, command line only (`src/recon/ruler/`) |
 | Known lengths between points of the model, as a file | Built, command line only (`src/recon/ruler/scale.py`) |
 | Marking a point by hand, with the other photographs offered ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)) | Built |
+| A bar given by its two marked ends, several in one scene ([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)) | Built (server; no Studio page) |
 | Any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |
 
 ## The data sets this is built on
@@ -146,7 +147,7 @@ Each piece is usable alone and is proven on a named set before the next begins.
 | 1 | Check points in the Studio: the two files the accuracy tool reads, and the error at them in the report. **Built 2026-12-31** ([ADR-0048](../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) | HovoPhoto40, 2018 |
 | 2 | Control and check points: some place the model, the rest are held back. **Built 2026-12-31** ([ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)); run on 2018 only | HovoPhoto40, all five years |
 | 3 | Marking a point by hand, with Recce offering it in the other photographs. **Built 2026-12-31** ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)); not run on Iuvanum | Iuvanum |
-| 4 | A bar by its two marked ends; several bars | Soneva |
+| 4 | A bar by its two marked ends; several bars. **Server built 2026-12-31** ([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)): no Studio page yet; not run on Soneva | Soneva |
 | 5 | More printed markings found by themselves: a coded board first | AquaMVS; then MANATEE |
 | 6 | Measuring on the model: height, path, area, volume, angle, section | A set whose true figures are known; to be chosen |
 | 7 | Points and GPS inside the camera solve, not after it | HovoPhoto40 and a drone set with RTK |

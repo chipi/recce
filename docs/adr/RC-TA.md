@@ -256,6 +256,13 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `PUT /projects/{id}/check-points/marks?reconstruction=` | `{"label", "run_id", "photo_id", "x", "y"}` | The point's view; `404` for an unknown point or photograph, `422` outside the frame or not finite or past 2,000 marks, `409` where `marks.json` cannot be read; the Studio's own token only |
 | `DELETE /projects/{id}/check-points/marks?label=&run_id=&photo_id=&reconstruction=` | | The point's view, or the overview for a label gone from the points file; `404` where there is no such hand mark; the Studio's own token only |
 | `GET /projects/{id}/check-points/observations.csv` | | File and hand marks merged, by source name; `X-Recce-Marks-Left-Out` counts hand marks that are unused or whose name two photographs share; the Studio's own token only |
+| `GET /projects/{id}/bars?reconstruction=` | | `{"reconstruction", "bars": [{id, name, length, unit, sigma, aside, ends: {a: {marks, usable}, b}, sized: {length_units, factor, uncertainty} or null, why, others: {length, unit, apart_percent} or null, disagrees}], "state", "error"}`; `state` is the scale answer's `bars`; the Studio's own token only ([ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)) |
+| `POST /projects/{id}/bars` | `{"name"?, "length", "unit", "sigma"?}`: `length` as typed, `unit` `mm`, `cm`, `m`, `in` or `ft` | `201` and the list; `422` for a length that is none or a 51st bar; `409` where `bars.json` cannot be read; the Studio's own token only |
+| `PATCH /projects/{id}/bars/{bar_id}` | any of `name`, `length`, `unit`, `sigma` (null: by its last digit), `aside` | The list; `404`, `409`, `422` as above; the Studio's own token only |
+| `DELETE /projects/{id}/bars/{bar_id}` | | The list; `404` for an unknown bar; the Studio's own token only |
+| `GET /projects/{id}/bars/{bar_id}/ends/{a or b}?reconstruction=` | | The shape of the point's view above, with `bar` and `end`; `by` is `hand`, `shown` null and `after_figure` false; `404` for an unknown bar or end; the Studio's own token only |
+| `PUT /projects/{id}/bars/{bar_id}/ends/{end}?reconstruction=` | `{"run_id", "photo_id", "x", "y"}` | The end's view; `404` for an unknown bar, end or photograph, `422` outside the frame, not finite or past 2,000 marks; the Studio's own token only |
+| `DELETE /projects/{id}/bars/{bar_id}/ends/{end}?run_id=&photo_id=&reconstruction=` | | The end's view; `404` where there is no such mark; the Studio's own token only |
 | `GET /projects/{id}/check-points/photographs?point={label}&reconstruction={id}` | | `{"label", "reconstruction", "photographs"}`: for each placed photograph that sees the point, `run_id`, `photo_id`, `name`, `width`, `height`, `given`, `model` and `survey` as pixels of the full size (`model` null behind the camera or far outside the picture, `survey` null without a fit that left the point out), `offset_px`, `in_front`, `inside`; `404` for an unknown point or none given; phones may read, the newest pass only ([ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md)) |
 | `GET /projects/{id}/marker-sheet?reconstruction={id}` | | A fresh look for the printed scale sheet in the photographs of a pass that found it, at most 40 of them: `{"state", "why", "looked_in", "could_look_in", "unreadable", "sized_by_markers", "markers", "lengths"}`, each marker with its corners in each photograph and their reprojection offset in full-size pixels; `state` `none` where the pass found no sheet; `404` without a full pass; nothing of the pass is changed; the Studio's own token only |
 | `GET /projects/{id}/photos?run=&flag=&status=&q=&sort=&offset=&limit=` | | [The photograph list](#the-library): `{"total", "counts", "filtered", "unplaced", "runs", "photos"}`; phones may read |
@@ -548,7 +555,9 @@ While control points place the pass, `scale.points` holds `{roles, chosen, files
 unit, state, similarity, origin, figures}` ([ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md)):
 written when a pass finishes and when the roles or the files change, and removed with them; after a
 change the shown pass's is written before the answer and the others' after it. It holds `covers` too
-in a pass with two frames. An export without
+in a pass with two frames. While a project has scale bars, `scale.bars` holds `{sha256` (of the bars
+file), `chosen` (each bar's id, name, length, unit, sigma and aside), `used, factor, uncertainty}`
+([ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)): written when a pass finishes and after each change of a bar. An export without
 results and a lean backup hold the records and no result. No route serves it whole; it is a file of
 the project. The server's `made_by`, which a node copies into the datasheet's provenance, has
 beside `stages` a `versions` object: per stage, `stage_version`, `recce` and `build`.
@@ -1352,12 +1361,18 @@ person types after "±": the page halves it, and the API's `sigma` and the store
 standard deviation.
 
 The **scale in force** of a reconstruction is `{"reconstruction", "state", "factor" (metres per
-model unit, or null), "uncertainty" (a fraction), "references", "agreement", "disagreement",
+model unit, or null), "uncertainty" (a fraction), "references", "bars", "agreement", "disagreement",
 "trust", "model_state", "gps", "checked", "statement", "current", "earlier"}`. A model already in metres
 keeps its own scale and the distances check it, unless the person trusts them; a model without a
 size takes theirs, with the state `from-reference`. A model sized by the files' GPS is one already
 in metres: `factor` 1, state `metric-from-priors`, `gps` true, and `uncertainty` the datasheet's
 `scale.gps.uncertainty_rel`.
+
+**Scale bars** ([ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)) stand with the typed distances, one estimate a bar, and the
+state is `from-bars` wherever a bar is part of the size in force. `bars` is null where the project
+has none, else `{given, used, aside, spread, agree, disagreeing, notes}`: counts, bars' names and
+sentences, which a phone may read. A pass whose fused surface is not in the cameras' frame takes no
+size from bars.
 
 **Control points come first** ([ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md)).
 Where surveyed points place a full pass and their unit is known, the state is `from-points`,
@@ -1368,8 +1383,8 @@ what the points' size is compared with. An exported model of a placed pass holds
 except for a phone's request. In a pass whose fused surface is not in the cameras' frame the points
 give no size, and only an export of a dense product, not at true size, holds `placement.json`.
 
-Where the Studio serves a datasheet, `scale` is the file's block with `source` (`points`, `reference` or
-`model`), `factor`, `uncertainty` and `model` (the file's own block); a distance given replaces the
+Where the Studio serves a datasheet, `scale` is the file's block with `source` (`points`, `bars`,
+`reference` or `model`), `factor`, `uncertainty` and `model` (the file's own block); a distance given replaces the
 `statement`, and for `from-reference` and `from-points` the `state`. The file is the engine's and is not changed. A
 share's card states the size as it stands when it is published, "from a distance its author gave";
 a share published before stays as it was.
@@ -2948,6 +2963,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0048](ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio.md) | Check points are given to a project and judged in the Studio | Accepted; built, run on one surveyed set outside the Studio, not tried by a person in a browser; "check points only" superseded by ADR-0049 |
 | [ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md) | Control points place a model when it is read | Accepted; built, run on one surveyed set outside the Studio, not tried by a person; roles superseded in part by ADR-0050 |
 | [ADR-0050](ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md) | Points are marked by hand, and nothing of the survey guides the hand | Accepted; the server and the Studio's panel are built; run on made scenes only |
+| [ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md) | Scale bars are given by their two marked ends | Accepted; server built, no Studio page; run on made scenes only |
 
 ### Decisions awaiting an ADR
 
@@ -3305,3 +3321,7 @@ ADR (no RFC) once the first build confirms it:
   .../marks/point` and `GET .../check-points/observations.csv`; `references/check_points/marks.json`;
   the observations file may be empty; every label has a role (ADR-0050; no schema, protocol or
   stage version changes; the phone's contract is unchanged).
+- **2026-12-31.** `GET`, `POST`, `PATCH` and `DELETE /projects/{id}/bars` and `GET`, `PUT` and
+  `DELETE .../bars/{bar_id}/ends/{end}`; `references/bars/bars.json`; `bars` in the scale answer,
+  the size state `from-bars` and `scale.bars` in a pass's record (ADR-0051; no schema, protocol or
+  stage version changes; the phone reads one new value of the size's state).
