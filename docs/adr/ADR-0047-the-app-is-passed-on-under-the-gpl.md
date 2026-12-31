@@ -7,8 +7,9 @@
 ## Context
 
 The packages of the desktop app are the first binaries the project gives out. Each carries
-pycolmap 4.2.1's wheel from PyPI. Its compiled module holds two pieces of SuiteSparse, CHOLMOD's
-supernodal module and SuiteSparseQR, both GPL-2.0-or-later; Ceres uses them. Found by reading the
+pycolmap 4.2.1's wheel from PyPI. Its compiled module holds three pieces of SuiteSparse 7.13.0 that
+are GPL-2.0-or-later: CHOLMOD's Supernodal and MatrixOps modules, and SuiteSparseQR. Ceres uses
+them. CHOLMOD's other modules, LGPL, are linked in beside them. Found by reading the
 compiled file on 2026-12-31. A package that carries GPL code is a combined work and is passed on
 under the GPL as a whole. The engine imports pycolmap in its own process, so the rule that copyleft
 tools run only as separate programs ([LICENSING](../LICENSING.md), rule 1) was never kept for it.
@@ -29,7 +30,8 @@ GPL version 3 and not with version 2.
   (`src/recon/licences.py`). `third-party.json` holds the same with `package:
   "GPL-3.0-or-later"`.
 - **The source of a release is its tag.** Every other part is carried unchanged, and its source is
-  its maker's at the version the list names.
+  its maker's at the version the list names. The parts inside pycolmap are named with the version
+  read from its compiled module.
 - **Rule 1 has one named exception**: pycolmap is imported. No other copyleft program or library is
   imported or vendored, and OpenMVS stays a separate program a person fetches
   ([ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md)).
@@ -39,7 +41,8 @@ GPL version 3 and not with version 2.
 
 ## Alternatives considered
 
-- **Build pycolmap without the two pieces.** The package stays permissive. It needs our own wheels
+- **Build pycolmap without the GPL pieces.** The package is then not GPL; CHOLMOD's LGPL modules
+  stay linked in, which brings its own duty. It needs our own wheels
   for two systems, kept in step with every pycolmap release, and the camera solve loses the sparse
   solvers it was measured with. Open for later: nothing here prevents it.
 - **Have the app fetch the wheel, as it fetches OpenMVS.** The first model then needs a download
@@ -55,10 +58,11 @@ GPL version 3 and not with version 2.
 - Anyone may use the app for any purpose. What a person makes with it is theirs.
 - Anyone who passes the app on does so under the GPL, with its source. A closed product cannot
   carry the packaged app. It can be built from the MIT source with a pycolmap that holds no GPL
-  part.
+  part; the LGPL modules linked into it remain.
 - The app is not published in the Mac App Store, whose terms add limits the GPL does not allow.
 - The server-only build (`dist/server`) carries no pycolmap and is not touched.
 - A release page states both terms. None is published yet.
-- Not settled, and listed in the inventory: whether the project keeps the other parts' source
+- Not settled, and listed in the inventory: the render-node build carries neither the GPL text
+  nor the list yet; whether the project keeps the other parts' source
   archives beside each release; how a signed Mac app lets a person replace an LGPL library; whether
   fetching AGPL OpenMVS on a click carries a duty. No lawyer has read any of it.

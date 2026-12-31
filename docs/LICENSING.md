@@ -3,7 +3,7 @@
 *What is open, what is not, and how the project stays MIT while standing on tools that are not.*
 
 The source is MIT. The packaged desktop app is passed on under GPL-3.0-or-later, because of one
-part it carries ([ADR-0047](adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md)). Every part, its
+part it carries ([ADR-0047](adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md)). What it carries, each
 licence and what follows for a user or a redistributor: [Licence inventory](reference/licence-inventory.md).
 
 The project is open source from its first commit under the MIT licence (see `LICENSE`), like its
@@ -103,17 +103,19 @@ licence text stays where its package puts it. The GPL text is `COPYING` and Recc
 | libgfortran, libgcc, libquadmath, libgomp | SciPy's and others' wheels | GPL-3.0 with the GCC runtime exception; LGPL |
 | certifi | Python package | MPL-2.0 |
 | IBM Plex | the web UI | OFL-1.1 |
-| **SuiteSparse: CHOLMOD's supernodal module and SuiteSparseQR** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
+| CHOLMOD's Check, Cholesky, Partition and Utility modules | inside pycolmap's compiled module | LGPL-2.1-or-later, linked statically |
+| **SuiteSparse: CHOLMOD's Supernodal and MatrixOps modules, and SuiteSparseQR** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
 
 The last one decides the package's terms. pycolmap 4.2.1's wheel from PyPI, on macOS and on Linux,
 holds the paths of the source files it was compiled from, among them
-`CHOLMOD/Supernodal/cholmod_super_numeric.c` and `SuiteSparseQR.cpp`: both parts of SuiteSparse are
-GPL-2.0-or-later, and Ceres uses them. Its licence file gives COLMAP's BSD terms and says that
+`CHOLMOD/Supernodal/cholmod_super_numeric.c`, `CHOLMOD/MatrixOps/cholmod_sdmult.c` and
+`SuiteSparseQR.cpp`: these three parts of SuiteSparse 7.13.0 are GPL-2.0-or-later, and Ceres uses
+them. CHOLMOD's other modules, LGPL-2.1-or-later, are linked into the same file. Its licence file gives COLMAP's BSD terms and says that
 building with other dependencies may change the licence. Found by reading the compiled file on
 2026-12-31, not from its build recipe. A package that carries this wheel is a combined work under
 the GPL, and the owner decided to distribute it so: GPL-3.0-or-later, the version the Apache-2.0
 parts go with. The source of Recce stays MIT, which the GPL allows. The other routes (a pycolmap
-built without those two parts, a wheel the app fetches, a camera solve in its own program) are in
+built without the GPL parts, a wheel the app fetches, a camera solve in its own program) are in
 ADR-0047. No package has been published yet.
 
 What is not settled is in the [inventory](reference/licence-inventory.md#what-is-not-settled):

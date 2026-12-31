@@ -101,11 +101,23 @@ LIBRARIES = {
     "lib3mf": "BSD-2-Clause",
 }
 # What is linked inside a package's own compiled code, where no file name shows it.
+# Read from pycolmap 4.2.1's compiled module, which holds the paths of the sources it was built
+# from, and from SuiteSparse's own CHOLMOD/Doc/License.txt. Other libraries are linked in there
+# too, all permissive, and are not listed.
 _UNLISTED = "its names are in the compiled module; the wheel's licence file does not list it"
+_SUITESPARSE = "7.13.0"
 INSIDE = {
     "pycolmap": [
-        ("SuiteSparse CHOLMOD, supernodal module", "GPL-2.0-or-later", _UNLISTED),
-        ("SuiteSparseQR", "GPL-2.0-or-later", _UNLISTED),
+        ("SuiteSparse CHOLMOD, Supernodal module", _SUITESPARSE, "GPL-2.0-or-later", _UNLISTED),
+        ("SuiteSparse CHOLMOD, MatrixOps module", _SUITESPARSE, "GPL-2.0-or-later", _UNLISTED),
+        ("SuiteSparseQR", _SUITESPARSE, "GPL-2.0-or-later", _UNLISTED),
+        (
+            "SuiteSparse CHOLMOD: Check, Cholesky, Partition and Utility modules",
+            _SUITESPARSE,
+            "LGPL-2.1-or-later",
+            _UNLISTED,
+        ),
+        ("Ceres Solver", "commit fa3e134b01", "BSD-3-Clause", "it calls SuiteSparse"),
     ],
 }
 # Terms a project states in words of its own, or gives no field for.
@@ -191,7 +203,7 @@ def _family(said: str) -> str:
     if re.search(r"\bLGPL|Lesser General|Library General", said, re.IGNORECASE):
         return "library copyleft"
     if re.search(r"\bGPL|GNU General Public", said, re.IGNORECASE):
-        exception = re.search(r"runtime exception", said, re.IGNORECASE)
+        exception = re.search(r"runtime exception|GCC-exception", said, re.IGNORECASE)
         return "copyleft with a runtime exception" if exception else "program copyleft"
     if re.search(r"\bMPL|Mozilla Public", said, re.IGNORECASE):
         return "file copyleft"
@@ -286,10 +298,14 @@ def families(parts: list[dict]) -> list[dict]:
 def inventory(studio: Path | None = None) -> dict:
     """What this Studio carries. A run from source passes nothing on, so it names no terms for a
     package."""
+    said, found = "environment", None
     if packaged():
-        said, found = "package", json.loads(shipped().read_text())
-    else:
-        said = "environment"
+        try:
+            found = json.loads(shipped().read_text())
+            said = "package" if {"package", "components"} <= found.keys() else said
+        except (OSError, ValueError, AttributeError):
+            found = None
+    if said == "environment":
         found = {"package": None, "components": components(_site(), studio, None)}
     return {
         "from": said,
@@ -318,7 +334,8 @@ def components(site: Path, studio: Path | None, electron: str | None) -> list[di
     for name, parts in INSIDE.items():
         if any(e["name"] == name for e in found):
             found += [
-                _other(part, "", said, "linked inside", [name, why]) for part, said, why in parts
+                _other(part, version, said, "linked inside", [name, why])
+                for part, version, said, why in parts
             ]
     found += libraries(site)
     found.append(_other("CPython", platform.python_version(), "PSF-2.0", "interpreter", []))
@@ -375,11 +392,12 @@ def _terms(version: str | None) -> str:
         "This package is distributed under the GNU General Public License, version 3 or any later"
         " version (`COPYING`). You may use it for any purpose, change it and pass it on, under the"
         " same licence and with its source. It comes with no warranty.\n\n"
-        "The reason is one part: pycolmap's compiled module holds two parts of SuiteSparse that are"
+        "The reason is one part: pycolmap's compiled module holds parts of SuiteSparse that are"
         " GPL-2.0-or-later, and a package that carries them is passed on under the GPL as a whole."
         " Version 3 is the one that every other part's terms allow.\n\n"
         f"Recce's own source is MIT (`LICENSE-MIT-recce-source.txt`) and stays so: {SOURCE}{at}."
-        " The source of every other part is its maker's, at the version this list names. Each"
+        " The source of every other part is its maker's, at the version this list names,"
+        " where it names one. Each"
         " part's licence text is in its `.dist-info` folder or beside its code under `engine/`,"
         " Electron's in `electron-licenses/`, the web UI's in `studio-ui/licenses/`.\n\n"
         "What you make with the app, the models and the measurements, is yours: no licence here"

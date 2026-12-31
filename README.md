@@ -77,7 +77,7 @@ The documentation is published at **<https://chipi.github.io/recce/>**.
 | [Tools overview](docs/reference/tools-overview.md) | Libraries, models, formats and products, with licences and platform support |
 | [Public datasets](docs/reference/public-datasets.md) | Datasets for development, with ground truth and licences |
 | [Licensing](docs/LICENSING.md) | MIT, and the rules that keep it honest |
-| [Licence inventory](docs/reference/licence-inventory.md) | Every part the app carries, its licence, and what that means for you |
+| [Licence inventory](docs/reference/licence-inventory.md) | What the app carries, each part's licence, and what that means for you |
 
 Working notes and dated plans live in [`docs/wip/`](docs/wip/index.md); they may be superseded.
 

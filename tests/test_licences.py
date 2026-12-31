@@ -92,6 +92,9 @@ def test_the_kind_of_terms_takes_the_lighter_of_a_choice_and_the_heavier_of_a_su
     assert licences.family("MIT AND GPL-2.0-or-later") == "program copyleft"
     assert licences.family("Apache-2.0 with the LLVM exception") == "permissive"
     assert licences.family("AGPL-3.0") == "network copyleft"
+    assert licences.family("GPL-3.0-or-later WITH GCC-exception-3.1") == (
+        "copyleft with a runtime exception"
+    )
     assert licences.family("Mozilla Public License 2.0 (MPL 2.0)") == "file copyleft"
     assert licences.family("OFL-1.1") == "font licence"
     assert licences.family("") == "not determined"

@@ -41,7 +41,7 @@
     <div class="body">
       <p>Recce is free to use for anything. What you make with it, the models and the measurements, is yours.</p>
       <p>The packaged app is passed on under GPL-3.0-or-later; the source is MIT.</p>
-      <p><a href="/about/licences">Licences</a> lists every part and what its licence asks.</p>
+      <p><a href="/about/licences">Licences</a> lists what Recce carries and what each licence asks.</p>
     </div>
   </Panel>
 

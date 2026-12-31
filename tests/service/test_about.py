@@ -47,6 +47,21 @@ def test_a_run_from_source_lists_its_environment_once(tmp_path, monkeypatch, loo
     assert len(said["components"]) == 3
 
 
+def test_a_damaged_list_in_the_packaged_app_is_answered_from_what_runs(
+    tmp_path, monkeypatch, looked
+):
+    built = tmp_path / "resources"
+    (built / "engine").mkdir(parents=True)
+    (built / "licenses").mkdir()
+    (built / "licenses" / "third-party.json").write_text('{"package": "GPL-3.0-or-la')
+    monkeypatch.setattr(licences.sys, "prefix", str(built / "engine"))
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        said = client.get(f"{API}/licences")
+        about = client.get(f"{API}/about")
+    assert said.status_code == 200 and about.status_code == 200
+    assert said.json()["from"] == "environment" and len(said.json()["components"]) == 3
+
+
 def test_the_packaged_app_serves_the_file_its_build_wrote(tmp_path, monkeypatch, looked):
     built = tmp_path / "resources"
     (built / "engine").mkdir(parents=True)
