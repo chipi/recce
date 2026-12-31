@@ -85,7 +85,7 @@ removes points chooses again, unless you chose.
   nothing is marked yet.
 - **Marked by hand**, and how many came from the file, says who placed the marks behind the figure.
   **Marked again after their error could be seen** means a check point's mark was added, moved or
-  removed when its error could already be read, so that figure is less independent. **With the
+  removed after the Studio had shown its error, so that figure is less independent. **With the
   point's place from earlier marks shown** means later marks had a line or a ring to follow.
 
 **What stays in the model's frame.** Files you download keep the model's own frame, not the

@@ -2,8 +2,8 @@
 
 **Status:** Accepted
 **Date:** 2026-12-31
-**Superseded in part:** [ADR-0050](ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md) gives a role to every label, seen or not,
-and chooses the default afresh when the points file, not the observations, changes its labels.
+**Superseded in part:** [ADR-0050](ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md) gives a role to every label where points are
+given with no observations or are marked by hand; a project of files keeps the rules below.
 **TA anchor:** [RC-TA §contracts/engine-api](RC-TA.md#contractsengine-api)
 
 ## Context
