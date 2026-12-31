@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import threading
 from pathlib import Path
 
 from recon import __version__
@@ -234,10 +235,25 @@ def read(folder: Path) -> dict | None:
     return found
 
 
+_noting: dict[str, threading.Lock] = {}
+_noting_lock = threading.Lock()
+
+
+def _record_lock(folder: Path) -> threading.Lock:
+    """One per record: each note reads the file, changes it and writes it back."""
+    with _noting_lock:
+        return _noting.setdefault(str(folder / NAME), threading.Lock())
+
+
 def note_scale(project: Project, rec_id: str) -> None:
     """A distance given after the pass changes the size it is shown at, so the record follows."""
-    folder = project.reconstruction(rec_id)
-    if folder is None or (found := read(folder)) is None:
+    if (folder := project.reconstruction(rec_id)) is not None:
+        with _record_lock(folder):
+            _note_scale(project, rec_id, folder)
+
+
+def _note_scale(project: Project, rec_id: str, folder: Path) -> None:
+    if (found := read(folder)) is None:
         return
     keys = ("a", "b", "distance_m", "sigma_m", "typed", "note", "frame")
     references = [{k: r.get(k) for k in keys} for r in measure.references(project, rec_id)]
@@ -248,4 +264,25 @@ def note_scale(project: Project, rec_id: str) -> None:
     try:
         atomic_write(folder / NAME, json.dumps(found).encode())
     except OSError:  # the catalog has the reference; the record is behind
+        log.warning("the record of %s was not updated", rec_id, exc_info=True)
+
+
+def note_points(project: Project, rec_id: str, points: dict | None) -> None:
+    """What places the pass now (ADR-0049); None where the points do not."""
+    if (folder := project.reconstruction(rec_id)) is not None:
+        with _record_lock(folder):
+            _note_points(rec_id, folder, points)
+
+
+def _note_points(rec_id: str, folder: Path, points: dict | None) -> None:
+    if (found := read(folder)) is None:
+        return
+    said = _dict(found.get("scale"))
+    if points == said.get("points"):
+        return
+    said = {k: v for k, v in said.items() if k != "points"}
+    found["scale"] = said if points is None else said | {"points": points}
+    try:
+        atomic_write(folder / NAME, json.dumps(found).encode())
+    except OSError:  # the catalog has the roles; the record is behind
         log.warning("the record of %s was not updated", rec_id, exc_info=True)

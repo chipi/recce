@@ -449,9 +449,11 @@ def export(
     spec: PrintSpec | None = None,
     up: str = "y",
     also: dict | None = None,
+    placement: dict | None = None,
 ) -> tuple[bytes, dict]:
     """A zip of the asked formats from a GLB whose up axis is `up`, and a report. A print that
-    does not close is left out, with the reason in the report's `print.error`."""
+    does not close is left out, with the reason in the report's `print.error`. `placement` goes
+    in as `placement.json`: the way from the files' own frame to a survey's (ADR-0049)."""
     data = glb.read_bytes() if isinstance(glb, Path) else glb
     meshes = load(data, up)
     factor = spec.mm_per_unit if spec else None
@@ -478,12 +480,18 @@ def export(
                     files[f"print/{name}{suffix}.stl"] = p.export(file_type="stl")
             if "3mf" in formats:
                 files[f"print/{name}.3mf"] = write_3mf(parts, name)
+    return _zipped(files, report, placement), report
+
+
+def _zipped(files: dict[str, bytes], report: dict, placement: dict | None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
         for path, data in files.items():
             z.writestr(path, data)
         z.writestr("report.json", json.dumps(report, indent=1))
-    return buf.getvalue(), report
+        if placement:
+            z.writestr("placement.json", json.dumps(placement, indent=1))
+    return buf.getvalue()
 
 
 def add_cloud(archive: Path, src: Path, name: str, mm_per_unit: float | None = None) -> None:

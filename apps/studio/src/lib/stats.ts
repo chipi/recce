@@ -28,7 +28,7 @@ export function median(v: number[]): number | null {
 }
 
 export function isMetric(scaleState: string) {
-  return scaleState.startsWith('metric') || ['scaled-by-markers', 'from-markers', 'from-reference'].includes(scaleState);
+  return scaleState.startsWith('metric') || ['scaled-by-markers', 'from-markers', 'from-reference', 'from-points'].includes(scaleState);
 }
 
 /** Whether a `metric-from-priors` size is the files' GPS: the scale answer says, else the datasheet. */
@@ -41,6 +41,7 @@ export function scaleShort(scaleState: string, gps = false) {
   if (scaleState === 'metric-from-priors') return gps ? "Size from the photographs' GPS" : "Size from the phone's positions";
   if (scaleState === 'scaled-by-markers' || scaleState === 'from-markers') return 'Sized from markers';
   if (scaleState === 'from-reference') return 'From your distance';
+  if (scaleState === 'from-points') return 'From control points';
   if (scaleState.startsWith('metric')) return 'In metres';
   if (scaleState === 'unknown') return 'Scale not read yet';
   return 'Size unknown';

@@ -528,9 +528,17 @@ _REFERENCE = {
         ),
         "leave_one_out": _f(
             "survey units",
-            "fit without one point, that point's error, for every point: the headline figure, as"
-            " `residual` is left over after a fit to the points it judges; four usable points"
-            " or more",
+            "least-squares fit without that one point, its error, for every point: the headline"
+            " figure where no role is given, as `residual` is left over after a fit to the points"
+            " it judges; four usable points or more",
+        ),
+        "placement": _f(
+            "survey units",
+            "with `--point-roles`: a least-squares similarity onto every usable control point,"
+            " none dropped; `errors` at the check points, which it did not use, and `left_out`"
+            f" at each control point from the others; a point more than {control_points.FAR_OUT:g}"
+            " times its role's median is named in `far`, and one whose others lie nearly on a line"
+            " in `unjudged`. With roles the fit of all points and its figures are left out",
         ),
         "to_mesh": _f(
             "survey units",

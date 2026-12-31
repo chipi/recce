@@ -1,12 +1,14 @@
-"""Part 5, against check points: surveyed points that are seen in the photographs and that the
-pass did not use. Each is
-triangulated from the pass's cameras, the triangulated points are fitted to the surveyed ones,
-and what is left over is stated."""
+"""Part 5, against surveyed points: points that are seen in the photographs and that the pass did
+not use. Each is triangulated from the pass's cameras, the triangulated points are fitted to the
+surveyed ones, and what is left over is stated. Given roles (ADR-0049), the control points place
+the model and the error is stated at the check points, which did not."""
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import json
 import re
 from pathlib import Path
 
@@ -37,6 +39,27 @@ _NUMBER = re.compile(
 # With fewer points than this the three of a triple are more than half of them: the robust fit's
 # median is nought for every triple, and which three it keeps is chance. All are fitted instead.
 ROBUST_LEAST = 6
+
+ROLES = ("control", "check", "aside")
+CHOSEN = ("default", "person")
+# Up to this many candidates all of them place the model; from one more, a third is held back.
+ALL_CONTROL = 10
+LEAST_TO_PLACE = 3
+# Leaving one control point out of this many still leaves a fit of three.
+LEAST_LEFT_OUT = 4
+# The second axis of the points' spread as a share of the first, under which they are nearly a line.
+NEAR_LINE = 0.05
+# A mirror image of the model fits instead of the model when it leaves under half as much, and
+# the model itself leaves over this share of the points' spread: noise on flat ground does not.
+_MIRROR = np.array([1.0, 1.0, -1.0])
+_MIRROR_BETTER = 0.5
+_MIRROR_LEAST = 0.01
+# A point is named when its error is more than this many times the typical one of its role.
+FAR_OUT = 3.0
+_FAR_FLOOR = 1e-6
+# Farthest-point distances closer than this share are a tie, which the label settles.
+_TIE = 1e-9
+MOST_LABELS = 10_000
 
 
 def _number(value: str) -> float | None:
@@ -167,7 +190,11 @@ def triangulate(views: list[View]) -> tuple[np.ndarray, float] | str:
         return "its rays are nearly parallel"
     across = np.eye(3)[None] - rays[:, :, None] * rays[:, None, :]
     centres = np.array([v.camera.position for v in views])
-    start = np.linalg.solve(across.sum(axis=0), np.einsum("nij,nj->i", across, centres))
+    try:
+        # Rays along one line, the cameras facing each other, leave nothing to solve for.
+        start = np.linalg.solve(across.sum(axis=0), np.einsum("nij,nj->i", across, centres))
+    except np.linalg.LinAlgError:
+        return "its rays are nearly parallel"
     try:
         solved = least_squares(lambda p: np.concatenate([v.off(p) for v in views]), start)
     except (ValueError, ArithmeticError):  # positions no lens gives
@@ -248,6 +275,10 @@ def _share(rms: float, theirs: np.ndarray) -> float:
 def _fit(mine: np.ndarray, theirs: np.ndarray) -> tuple[Fit, dict] | None:
     if len(mine) >= ROBUST_LEAST:
         return alignment.robust(mine, theirs)
+    return _plain_fit(mine, theirs)
+
+
+def _plain_fit(mine: np.ndarray, theirs: np.ndarray) -> tuple[Fit, dict] | None:
     found = _plain(mine, theirs)
     if found is None or _share(found[1], theirs) > MAX_RMS_SHARE:
         return None
@@ -267,14 +298,26 @@ def _unfitted(mine: np.ndarray, theirs: np.ndarray) -> dict:
 
 
 def left_out_fits(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> dict[str, Fit]:
-    """For each point the fit of all the others; none below four points, or where the others
-    give no fit."""
+    """For each point the least-squares fit of all the others, so that only that point is left
+    out; none below four points, or where the others give no fit or lie nearly on a line."""
     found: dict[str, Fit] = {}
+    on_a_line = unjudged(labels, theirs)
     for i, label in enumerate(labels):
         rest = np.arange(len(labels)) != i
-        if len(labels) >= 4 and (fit := _fit(mine[rest], theirs[rest])):
+        if len(labels) < LEAST_LEFT_OUT or label in on_a_line:
+            continue
+        if fit := _plain_fit(mine[rest], theirs[rest]):
             found[label] = fit[0]
     return found
+
+
+def unjudged(labels: list[str], theirs: np.ndarray) -> list[str]:
+    """The points that cannot be judged left out: without one, the surveyed others lie nearly on
+    a line, and a fit to them says nothing of a place off it."""
+    if len(labels) < LEAST_LEFT_OUT:
+        return []
+    every = np.arange(len(labels))
+    return [label for i, label in enumerate(labels) if _on_a_line(theirs[every != i])]
 
 
 def _left_one_out(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> dict:
@@ -291,6 +334,217 @@ def _left_one_out(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> di
     return _summed(list(errors.values())) | {"per_point": errors}
 
 
+def candidates(surveyed: dict, seen: list) -> list[str]:
+    """The points that can have a position: seen in two or more photographs by the observations
+    file. By label."""
+    photographs: dict[str, set[str]] = {}
+    for name, label, _pixel in seen:
+        photographs.setdefault(label, set()).add(name.casefold())
+    return sorted(label for label in surveyed if len(photographs.get(label, ())) >= 2)
+
+
+def _farthest_first(surveyed: dict, labels: list[str]) -> list[str]:
+    """`labels` (sorted) by farthest-point sampling, starting farthest from the points' middle."""
+    if not labels:
+        return []
+    at = np.array([surveyed[n] for n in labels])
+    at = at - at.mean(axis=0)
+    away = np.linalg.norm(at, axis=1)
+    order: list[int] = []
+    left = np.ones(len(labels), bool)
+    nearest = np.full(len(labels), np.inf)
+    for _ in labels:
+        wanted = np.where(left, away if not order else nearest, -np.inf)
+        most = wanted.max()
+        chosen = int(np.argmax(wanted >= most - _TIE * abs(most)))  # the first of the ties
+        order.append(chosen)
+        left[chosen] = False
+        nearest = np.minimum(nearest, np.linalg.norm(at - at[chosen], axis=1))
+    return [labels[i] for i in order]
+
+
+def default_roles(
+    surveyed: dict, seen: list, kept: dict[str, str] | None = None, hold: bool = True
+) -> dict[str, str]:
+    """Each candidate's role, from the surveyed coordinates and the labels only: no model and no
+    error has a say. A role in `kept` stays; only labels without one are assigned, so that about a
+    third of the candidates are check points once there are more than `ALL_CONTROL`. `hold` false
+    assigns no check point."""
+    found = candidates(surveyed, seen)
+    roles = {label: role for label, role in (kept or {}).items() if label in surveyed}
+    new = [label for label in found if label not in roles]
+    if new:
+        order = _farthest_first(surveyed, found)
+        # From nothing the four farthest apart are control points; the held ones are taken from
+        # the rest at even steps.
+        pool = [n for n in order if n in new] if roles else order[4:]
+        held = sum(1 for label in found if roles.get(label) == "check")
+        wanted = round(len(found) / 3) if hold and len(found) > ALL_CONTROL else 0
+        take = max(0, min(wanted - held, len(pool)))
+        checks = {pool[(2 * i + 1) * len(pool) // (2 * take)] for i in range(take)}
+        roles |= {label: "check" if label in checks else "control" for label in new}
+    return dict(sorted(roles.items()))
+
+
+def coordinates_hash(point: np.ndarray) -> str:
+    return hashlib.sha256(json.dumps([float(v) for v in point]).encode()).hexdigest()[:16]
+
+
+def parse_roles(text: str, source: str) -> dict:
+    """A kept `roles.json`, read as data from someone else; ValueError when it is not one."""
+    wrong = ValueError(f"{source}: not a file of point roles")
+    try:
+        said = json.loads(text)
+    except (ValueError, RecursionError):
+        raise wrong from None
+    known = {"format", "placed", "chosen", "roles", "coords", "by_hand"}
+    if not isinstance(said, dict) or set(said) - known:
+        raise wrong
+    roles, coords = said.get("roles"), said.get("coords", {})
+    by_hand = said.get("by_hand", {})
+    if (
+        type(said.get("format")) is not int
+        or said["format"] != 1
+        or type(said.get("placed")) is not bool
+        or said.get("chosen", "default") not in CHOSEN
+        or not isinstance(roles, dict)
+        or not isinstance(coords, dict)
+        or not isinstance(by_hand, dict)
+        or max(len(roles), len(coords), len(by_hand)) > MOST_LABELS
+    ):
+        raise wrong
+    for label, role in [*roles.items(), *by_hand.items()]:
+        if not 0 < len(label) <= MOST_LABEL or role not in ROLES:
+            raise wrong
+    for label, value in coords.items():
+        if not 0 < len(label) <= MOST_LABEL or not isinstance(value, str) or len(value) > 64:
+            raise wrong
+    return {
+        "placed": said["placed"],
+        "chosen": said.get("chosen", "default"),
+        "roles": dict(roles),
+        "coords": dict(coords),
+        "by_hand": dict(by_hand),
+    }
+
+
+def cameras_up(cameras: list[Camera]) -> np.ndarray | None:
+    """Up as the cameras say it: the mean of each picture's own up and of the way back along its
+    view. The first is up for a level photograph, the second for one straight down."""
+    if not cameras:
+        return None
+    total = sum(-(c.rotation[:, 1] + c.rotation[:, 2]) for c in cameras)
+    length = float(np.linalg.norm(total))
+    return total / length if length > 0 else None
+
+
+def _on_a_line(points: np.ndarray) -> bool:
+    axes = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
+    return bool(axes[1] < NEAR_LINE * axes[0])
+
+
+def _far(errors: dict[str, float]) -> list[str]:
+    if not errors:
+        return []
+    limit = max(FAR_OUT * float(np.median(list(errors.values()))), _FAR_FLOOR)
+    return [label for label, value in errors.items() if value > limit]
+
+
+def _over(fit: Fit, labels: list[str], positions: dict, surveyed: dict) -> dict[str, float]:
+    return {n: float(np.linalg.norm(fit(positions[n]) - surveyed[n])) for n in labels}
+
+
+def placed(
+    surveyed: dict[str, np.ndarray],
+    positions: dict[str, np.ndarray],
+    roles: dict[str, str],
+    up: np.ndarray | None = None,
+) -> dict:
+    """The model placed on its control points, and the error at its check points (ADR-0049).
+
+    `positions` are the triangulated points, `up` the cameras' own up in the model. The fit is the
+    least-squares similarity onto every usable control point; none is dropped. `state` is
+    `placed`, `size-only` (the control points lie nearly on a line, or fit only as a mirror
+    image, which keeps the size) or `not-placed`, with `why`."""
+    given_ = {role: sorted(n for n in surveyed if roles.get(n) == role) for role in ROLES}
+    used = {role: [n for n in given_[role] if n in positions] for role in ROLES}
+    out = {
+        "state": "not-placed",
+        "why": None,
+        "given": given_,
+        "used": used,
+        "fit": None,
+        "up": None,
+        "flipped": False,
+        "checked": False,
+        "errors": {},
+        "aside_errors": {},
+        "left_out": {},
+        "error": None,
+        "far": [],
+        "unjudged": [],
+        "fits": {},
+        "misfit": None,
+    }
+    control = used["control"]
+    if len(control) < LEAST_TO_PLACE:
+        return out | {"why": "few"}
+    mine = np.array([positions[n] for n in control])
+    theirs = np.array([surveyed[n] for n in control])
+    if not spread(theirs) > 0 or not spread(mine) > 0:
+        return out | {"why": "one-place"}
+    middle = theirs.mean(axis=0)
+    scale, turn, shift = umeyama(mine, theirs - middle)
+    if not (np.isfinite(scale) and scale > 0):
+        return out | {"why": "one-place"}
+    fit = Fit(scale, turn, shift + middle)
+    rms = float(np.sqrt(((fit(mine) - theirs) ** 2).sum(axis=1).mean()))
+    # The same fit to the model's mirror image: what a survey with its columns in another order
+    # or a sign turned fits.
+    other_scale, other_turn, other_shift = umeyama(mine * _MIRROR, theirs - middle)
+    other = Fit(other_scale, other_turn, other_shift + middle)
+    other_rms = float(np.sqrt(((other(mine * _MIRROR) - theirs) ** 2).sum(axis=1).mean()))
+    if (share := _share(min(rms, other_rms), theirs)) > MAX_RMS_SHARE:
+        return out | {"why": "misfit", "misfit": {"rms": min(rms, other_rms), "share": share}}
+    out["fit"] = fit
+    if _on_a_line(theirs):
+        return out | {"state": "size-only", "why": "line"}
+    survey_up = turn.T @ np.array([0.0, 0.0, 1.0])
+    out["flipped"] = up is not None and bool(survey_up @ up < 0)
+    mirrored = other_rms < _MIRROR_BETTER * rms and _share(rms, theirs) > _MIRROR_LEAST
+    if out["flipped"] or mirrored:
+        # The size is the same under a mirror; the turn and the place are not to be had.
+        if other_rms < rms:
+            out["fit"] = Fit(other_scale, turn, fit.shift)
+        return out | {"state": "size-only", "why": "mirror"}
+    out["up"] = survey_up
+    errors = _over(fit, used["check"], positions, surveyed)
+    fits = left_out_fits(control, mine, theirs)
+    left = {
+        n: float(np.linalg.norm(f(positions[n]) - surveyed[n])) for n, f in fits.items()
+    }  # fmt: skip
+    shown = errors if given_["check"] else left
+    error = None
+    if shown:
+        values = list(shown.values())
+        error = {
+            "median": float(np.median(values)),
+            "max": float(max(values)),
+            "points": len(values),
+        }
+    return out | {
+        "state": "placed",
+        "checked": bool(errors),
+        "errors": errors,
+        "aside_errors": _over(fit, used["aside"], positions, surveyed),
+        "left_out": left,
+        "unjudged": unjudged(control, theirs),
+        "error": error,
+        "far": sorted(_far(left) + _far(errors)),
+        "fits": dict.fromkeys(used["check"] + used["aside"], fit) | fits,
+    }
+
+
 def _why_none(given: int, placed: int, found: str) -> str:
     """Why a point has no position, told apart by what was given and what the pass placed."""
     if given >= 2 and placed < 2:
@@ -304,10 +558,15 @@ def judged(
     sheet: dict,
     cameras: list[Camera],
     runs: Runs,
+    roles: dict[str, str] | None = None,
 ) -> tuple[dict, Fit | None, dict[str, np.ndarray], dict[str, list[View]], dict[str, np.ndarray]]:
     """What the pass's cameras say of the surveyed points: the figures, the fit of the
     triangulated points onto the surveyed ones, each surveyed point moved into the model by it,
-    the observations used, and the triangulated points. The ruler and the Studio both read this."""
+    the observations used, and the triangulated points. The ruler and the Studio both read this.
+
+    With `roles`, what is said is the model placed on its control points, under `placement`: no
+    figure of a fit to every point stands beside it, and the fit and the moved points returned are
+    the placement's, none where it does not place."""
     names = sorted({name for name, _, _ in seen})
     pairs, twice = matched(names, given(sheet, runs, cameras), runs)
     views, left_out = _views(seen, pairs, cameras, photo.Photographs(runs, sheet))
@@ -334,6 +593,14 @@ def judged(
         "observations_left_out": left_out,
         "ambiguous_names": twice,
     }
+    if roles is not None:
+        chosen = placed(surveyed, positions, roles, cameras_up(cameras))
+        head |= {"placement": _stated(chosen), "per_point": per_point}
+        fit = chosen["fit"] if chosen["state"] == "placed" else None
+        if fit is None:
+            return head, None, {}, views, positions
+        head |= {"fit": fit.stated(), "reference_units_per_model_unit": fit.scale}
+        return head, fit, {n: fit.back(surveyed[n]) for n in positions}, views, positions
     labels = list(solved)
     mine = np.array([solved[n][0] for n in labels]).reshape(-1, 3)
     theirs = np.array([surveyed[n] for n in labels]).reshape(-1, 3)
@@ -362,6 +629,20 @@ def judged(
     return said, fit, in_model, views, positions
 
 
+def _stated(found: dict) -> dict:
+    """`placed` as a scorecard holds it."""
+    fit, up = found["fit"], found["up"]
+    keys = ("state", "why", "flipped", "checked", "errors", "aside_errors", "left_out", "error",
+            "far", "unjudged", "misfit")  # fmt: skip
+    return {k: found[k] for k in keys} | {
+        "given": {role: len(n) for role, n in found["given"].items()},
+        "used": {role: len(n) for role, n in found["used"].items()},
+        "roles": {n: role for role, labels in found["given"].items() for n in labels},
+        "fit": None if fit is None else fit.stated(),
+        "up": None if up is None else up.tolist(),
+    }
+
+
 class ControlPoints:
     def __init__(
         self,
@@ -371,9 +652,12 @@ class ControlPoints:
         cameras: list[Camera] | None,
         why: str,
         runs: Runs | None,
+        roles: Path | None = None,
     ) -> None:
+        """`roles` is a kept `roles.json`, or the path `default` for the default split."""
         self.fit: Fit | None = None
         self.in_model: dict[str, np.ndarray] = {}
+        self.roles = roles
         self.said = self._measure(points, observations, sheet, cameras, why, runs)
 
     def _measure(self, points, observations, sheet, cameras, why, runs) -> dict:
@@ -382,7 +666,13 @@ class ControlPoints:
             return not_measured(why)
         if runs is None:
             return not_measured("no --runs-dir: the photographs' names and sizes are there")
-        said, self.fit, self.in_model, _, _ = judged(surveyed, seen, sheet, cameras, runs)
+        roles = None
+        if self.roles is not None:
+            kept = None
+            if str(self.roles) != "default":
+                kept = parse_roles(_text(self.roles), self.roles.name)["roles"]
+            roles = default_roles(surveyed, seen, kept)
+        said, self.fit, self.in_model, _, _ = judged(surveyed, seen, sheet, cameras, runs, roles)
         return said
 
     def to_mesh(self, scene: Scene) -> dict:

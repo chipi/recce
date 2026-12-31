@@ -111,13 +111,19 @@ def pid(client):
     return client.post(f"{API}/projects", json={"name": "Summit"}).json()["id"]
 
 
-def give(client, pid, points=None, observations=None, unit="m"):
+def give(client, pid, points=None, observations=None, unit="m", place=False):
+    """Gives the files and, unless `place`, leaves the points as check points only, as a project
+    that had them before ADR-0049 does; test_control_points.py covers the placing."""
     body = {"unit": unit}
     if points is not None:
         body["points"] = points
     if observations is not None:
         body["observations"] = observations
-    return client.put(f"{API}/projects/{pid}/check-points", json=body)
+    got = client.put(f"{API}/projects/{pid}/check-points", json=body)
+    if got.status_code == 200 and not place:
+        url = f"{API}/projects/{pid}/check-points/roles"
+        got = client.put(url, json={"placed": False})
+    return got
 
 
 def read(client, pid):
@@ -139,6 +145,8 @@ def test_nothing_given_leaves_the_datasheets_line(client, app, pid):
         "reconstruction": read(client, pid)["reconstruction"],
         "result": None,
         "limit": None,
+        "roles": {},
+        "placement": None,
     }
     assert UNCHECKED in limits(client, pid)
 

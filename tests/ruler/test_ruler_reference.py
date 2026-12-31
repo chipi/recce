@@ -363,14 +363,43 @@ def test_the_command_and_compare_of_two_references(tmp_path, capsys):
     row = next(r for r in found["figures"] if r["figure"] == "reference_camera_position_median")
     assert any("different references" in n for n in row["notes"])
     half = ["ruler", "measure", "--reconstruction", str(rec), "--out", str(tmp_path / "x")]
-    assert cli.main([*half, "--control-points", str(truth)]) == 2
+    assert cli.main([*half, "--check-points", str(truth)]) == 2
 
 
 @pytest.mark.parametrize("kind", ["points", "observations"])
-def test_the_check_point_options_keep_their_old_names(kind):
+def test_no_option_named_for_control_points_means_check_points(kind):
     parser = argparse.ArgumentParser()
     ruler_cli.configure(parser)
     base = ["measure", "--reconstruction", "r", "--out", "o"]
-    for name in (f"--check-{kind}", f"--control-{kind}"):
-        said = parser.parse_args([*base, name, "a.csv"])
-        assert getattr(said, f"control_{kind}") == Path("a.csv")
+    said = parser.parse_args([*base, f"--check-{kind}", "a.csv", "--point-roles", "default"])
+    assert getattr(said, f"control_{kind}") == Path("a.csv") and said.point_roles == Path("default")
+    with pytest.raises(SystemExit):
+        parser.parse_args([*base, f"--control-{kind}", "a.csv"])
+
+
+def test_roles_given_to_the_ruler_reproduce_the_placement(tmp_path):
+    inputs = _survey(tmp_path, wrong=2)
+    split = _measure(tmp_path, "a", **inputs, point_roles=Path("default"))
+    said = split["reference"]["control_points"]["placement"]
+    assert said["state"] == "placed" and said["given"] == {"control": 6, "check": 0, "aside": 0}
+    assert said["left_out"]["P2"] == pytest.approx(0.2, abs=0.01)
+    roles = {f"P{i}": "check" if i == 2 else "control" for i in range(6)}
+    path = tmp_path / "roles.json"
+    path.write_text(json.dumps({"format": 1, "placed": True, "roles": roles}))
+    held = _measure(tmp_path, "b", **inputs, point_roles=path)
+    said = held["reference"]["control_points"]["placement"]
+    assert said["checked"] and said["errors"]["P2"] == pytest.approx(0.2, abs=1e-6)
+    assert said["error"]["points"] == 1
+
+
+def test_with_roles_no_figure_of_a_fit_to_every_point_stands_beside_the_placement(tmp_path):
+    inputs = _survey(tmp_path, wrong=2)
+    roles = {f"P{i}": "check" if i == 2 else "control" for i in range(6)}
+    path = tmp_path / "roles.json"
+    path.write_text(json.dumps({"format": 1, "placed": True, "roles": roles}))
+    said = _measure(tmp_path, "a", **inputs, point_roles=path)["reference"]["control_points"]
+    for key in ("residual", "leave_one_out", "surveyed_reprojection_px"):
+        assert key not in said
+    assert all("residual" not in found for found in said["per_point"].values())
+    assert said["fit"]["scale"] == said["placement"]["fit"]["scale"]
+    assert all(len(found["per_point"]) == 6 for found in said["to_mesh"].values())

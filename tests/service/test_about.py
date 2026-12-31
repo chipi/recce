@@ -4,6 +4,7 @@ wrote, from source what the environment holds; to the Studio's own window only."
 from __future__ import annotations
 
 import json
+import platform
 import socket
 
 import pytest
@@ -122,6 +123,42 @@ def test_about_says_what_a_bug_report_needs_and_names_no_one(tmp_path, monkeypat
     assert socket.gethostname() not in answer.text and str(tmp_path) not in answer.text
 
 
+@pytest.mark.parametrize(
+    ("system", "release", "kernel"),
+    [
+        ("Darwin", "15.1", "6.8.0"),
+        ("Linux", "ubuntu 24.04", "6.8.0"),
+        ("Windows", "10.0.22631", ""),
+    ],
+)
+def test_no_word_the_machine_chose_is_told(tmp_path, monkeypatch, system, release, kernel):
+    monkeypatch.setattr(licences, "shipped", lambda: tmp_path / "none" / "third-party.json")
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        monkeypatch.setattr(socket, "gethostname", lambda: "bluebox")
+        monkeypatch.setattr(platform, "system", lambda: system)
+        monkeypatch.setattr(platform, "release", lambda: "6.8.0-45-generic-bluebox")
+        monkeypatch.setattr(platform, "version", lambda: "10.0.22631-bluebox")
+        mac = "15.1" if system == "Darwin" else ""  # empty anywhere but on a Mac
+        monkeypatch.setattr(platform, "mac_ver", lambda: (mac, ("", "", ""), ""))
+        os_release = {"ID": "ubuntu", "VERSION_ID": "24.04", "PRETTY_NAME": "bluebox OS"}
+        monkeypatch.setattr(platform, "freedesktop_os_release", lambda: os_release)
+        answer = client.get(f"{API}/about")
+    assert "bluebox" not in answer.text
+    assert (answer.json()["release"], answer.json()["kernel"]) == (release, kernel)
+
+
+def test_a_linux_that_does_not_say_its_distribution_is_answered(tmp_path, monkeypatch):
+    def unreadable():
+        raise OSError("no os-release")
+
+    monkeypatch.setattr(licences, "shipped", lambda: tmp_path / "none" / "third-party.json")
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        monkeypatch.setattr(platform, "system", lambda: "Linux")
+        monkeypatch.setattr(platform, "freedesktop_os_release", unreadable)
+        answer = client.get(f"{API}/about")
+    assert answer.status_code == 200 and answer.json()["release"] == ""
+
+
 def test_about_names_the_programs_that_are_installed(tmp_path, monkeypatch):
     def state(home, **_):
         return {
@@ -146,3 +183,13 @@ def test_only_the_studio_itself_is_told(tmp_path, route):
         phone = app.state.auth.pair(app.state.auth.start_pairing(), "a phone", "test")
         headers = {"Authorization": f"Bearer {phone}"}
         assert client.get(f"{API}/{route}", headers=headers).status_code == 403
+
+
+def test_a_linux_identity_that_is_free_text_is_not_told(tmp_path, monkeypatch):
+    os_release = {"ID": "bluebox custom image", "VERSION_ID": "x" * 33}
+    monkeypatch.setattr(licences, "shipped", lambda: tmp_path / "none" / "third-party.json")
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        monkeypatch.setattr(platform, "system", lambda: "Linux")
+        monkeypatch.setattr(platform, "freedesktop_os_release", lambda: os_release)
+        answer = client.get(f"{API}/about")
+    assert answer.json()["release"] == "" and "bluebox" not in answer.text

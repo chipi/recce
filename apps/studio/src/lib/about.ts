@@ -13,6 +13,11 @@ const COMPUTER: Record<ThisComputer['state'], string> = {
   other_node: 'another render node is installed'
 };
 
+function systemLine(a: About): string {
+  const name = [SYSTEMS[a.system] ?? a.system, a.release].filter(Boolean).join(' ');
+  return [name, a.kernel && `kernel ${a.kernel}`, a.machine].filter(Boolean).join(', ');
+}
+
 /** What a bug report needs, as the page shows it and as "Copy details" copies it. */
 export function versionRows(a: About): [string, string][] {
   return [
@@ -20,7 +25,7 @@ export function versionRows(a: About): [string, string][] {
     // A built copy notes no build id of its own: its version names it.
     ['Build', a.build ?? (a.packaged || a.installed ? 'not noted' : 'none (a checkout)')],
     ['Runs', a.packaged ? 'the packaged app' : a.installed ? 'an installation' : 'from source'],
-    ['System', `${SYSTEMS[a.system] ?? a.system} ${a.release}, ${a.machine}`],
+    ['System', systemLine(a)],
     ['Python', a.python],
     ['Phone API', `${a.api}, apps from ${a.min_app_api}`],
     ['Server and node here', COMPUTER[a.this_computer.state] ?? a.this_computer.state],

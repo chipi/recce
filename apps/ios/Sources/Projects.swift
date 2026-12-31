@@ -317,6 +317,7 @@ struct SizeState: Decodable, Equatable {
         if state == "scaled-by-markers" { return "sized from markers" }
         if checked == true || state == "metric-checked" { return "size checked" }
         if state == "from-reference" { return "size from a given distance" }
+        if state == "from-points" { return "size from control points" }
         if state == "metric-from-priors" {
             return gps == true ? "size from the photographs' GPS" : "size from the phone's positions"
         }

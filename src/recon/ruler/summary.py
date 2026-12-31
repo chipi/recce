@@ -124,6 +124,8 @@ def _dig(at: dict, *path: str) -> object:
     for step in path:
         if "not_measured" in at:
             break
+        if step not in at:  # with point roles, no fit of every point is said (ADR-0049)
+            return not_measured("not said of points that have roles")
         at = at[step]
     if isinstance(at, dict) and "not_measured" in at:
         return not_measured(at["not_measured"])

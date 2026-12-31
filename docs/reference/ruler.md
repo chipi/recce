@@ -1,9 +1,10 @@
 # The ruler: how a reconstruction is measured
 
-**Ruler version 0.6** (2026-12-31). Status: sixth build; 0.6 changes how check points are read and
-fitted, and 0.5 added the measurement against a reference. 0.2 followed an independent review of
-the first build, 0.3 added how many cameras see the surface, and 0.4 follows an independent
-review of the first baseline (five sets, three runs each). Not yet frozen.
+**Ruler version 0.7** (2026-12-31). Status: seventh build; 0.7 leaves out only the point it judges
+and can take each point's role, 0.6 changes how check points are read and fitted, and 0.5 added the
+measurement against a reference. 0.2 followed an independent review of the first build, 0.3 added
+how many cameras see the surface, and 0.4 follows an independent review of the first baseline (five
+sets, three runs each). Not yet frozen.
 
 The ruler is one fixed procedure that measures a finished reconstruction. Two sets, or one set
 before and after a change, are compared by the same stick. It gives figures and pictures, never a
@@ -256,17 +257,24 @@ truth.
   and 10 times the reference's point spacing, with the F-score at each, in the convention of
   Tanks and Temples. Mesh points beyond 30 spacings from any reference point are outside what
   the reference covers and are counted apart, not as errors.
-- **Check points** (`--check-points`, `--check-observations`; the old names
-  `--control-points` and `--control-observations` work too): surveyed points and their pixel
+- **Check points** (`--check-points`, `--check-observations`): surveyed points and their pixel
   positions in named photographs, which the pass did not use. Each point seen in two or more
   placed photographs is triangulated from the pass's cameras, and a similarity is fitted to the
   surveyed coordinates: by least squares to all of fewer than six points, else robustly. A model
   that stays more than 20% of the points' spread from them is said not to fit them. A point in one
-  photograph under two names counts once. The headline figure leaves each point out of the fit that judges it, and
-  gives its error in the survey's units. The residual per point after a fit to all of them, with
-  its median, rms and largest, is given beside it and reads better than it is. A scorecard stores
-  this part under `control_points`, and its figures as `reference_control_*`; the printed table
-  calls them `reference_check_point_*`.
+  photograph under two names counts once. The headline figure leaves each point out of a
+  least-squares fit of all the others, and gives its error in the survey's units. The residual per
+  point after a fit to all of them, with its median, rms and largest, is given beside it and reads
+  better than it is. A scorecard stores this part under `control_points`, and its figures as
+  `reference_control_*`; the printed table calls them `reference_check_point_*`.
+- **Roles** (`--point-roles`, a project's `references/check_points/roles.json`, or the word
+  `default`): some points place the model and the rest check it, as in the Studio
+  ([ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md)). The scorecard
+  adds `control_points.placement`: the roles, the least-squares similarity onto every usable
+  control point, the error at each check point, and each control point's error from a fit that
+  left it out. With roles given, the scorecard holds no residual and no figure of a fit to every
+  point, and `to_mesh` uses the placement's fit, where the placement places. The default split is made from the labels and surveyed coordinates alone: with ten
+  points or fewer seen in two photographs all place the model; from eleven, a third are held back.
 
 Seen on the first sets it ran on: on a 31-photograph room with reference cameras, the reference
 named the run with a badly placed camera (4.6% of the scene, 6 degrees), which the repeat check

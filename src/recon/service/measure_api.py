@@ -19,7 +19,7 @@ from recon import gps as gps_words
 from recon.project import Project, measure, new_id, scale
 from recon.project.store import now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
-from recon.service import pass_record
+from recon.service import check_points, pass_record
 from recon.service.runtime import ProjectRuntime
 
 log = logging.getLogger("recon.service")
@@ -143,17 +143,18 @@ def presented(sheet: dict, found: dict) -> dict:
     own kept as `scale.model`. `found` is `Scales.effective` of the sheet's reconstruction."""
     own = sheet.get("scale") if isinstance(sheet.get("scale"), dict) else {}
     by_reference = found["state"] == "from-reference"
+    by_points = found["state"] == "from-points"
     scale_block = {
         **own,
-        "source": "reference" if by_reference else "model",
+        "source": "points" if by_points else "reference" if by_reference else "model",
         "factor": found["factor"],
         "uncertainty": found["uncertainty"],
         "model": own,
     }
-    if found["references"]:
+    if found["references"] or by_points:
         scale_block["statement"] = found["statement"]
     out = {**sheet, "scale": scale_block}
-    if by_reference:
+    if by_reference or by_points:
         scale_block["state"] = found["state"]
         out["limits"] = sized_limits(sheet.get("limits"))
     if sheet.get("kind") == "full" and "limits" in out:
@@ -252,12 +253,23 @@ class Scales:
             for r in references
         ]
 
+    def pass_scale(self, rec: str) -> float | None:
+        """Metres a unit of the model by the pass alone, without control points and without a
+        person's distances: what the points' size is compared with. None where it has none."""
+        return 1.0 if scale.has_size(self.base(rec)[0]) else None
+
     def effective(self, rec: str) -> dict:
         state, relative, _ = self.base(rec)
         found = self.estimates(measure.references(self.project, rec))
         trust = measure.trust(self.project, rec)
         answer = scale.effective(
-            state, relative, found, trust, gps=rec in self._gps, said=self._said.get(rec)
+            state,
+            relative,
+            found,
+            trust,
+            gps=rec in self._gps,
+            said=self._said.get(rec),
+            points=check_points.points_scale(self.project, rec),
         )
         return {"reconstruction": rec, **answer}
 
