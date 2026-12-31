@@ -115,7 +115,8 @@ def test_a_set_that_fits_is_made_as_asked(tmp_path, monkeypatch):
     assert _flag(cmds, "ReconstructMesh", "--min-point-distance") == ["1.5"]
     assert _flag(cmds, "TextureMesh", "--decimate") == [None]
     said = json.loads(made["mesh_dense_stats"].read_text())
-    assert set(said) == {"plan", "steps"}  # nothing given up, nothing to warn of
+    # Nothing given up, nothing to warn of; the stand-ins leave no cloud to check "up" by.
+    assert set(said) == {"plan", "steps", "point_distance", "up_checked"}
 
 
 def test_a_mesh_too_large_to_texture_is_reduced_and_says_so(tmp_path, monkeypatch):
@@ -193,7 +194,7 @@ def test_each_steps_peak_is_recorded(tmp_path, monkeypatch):
     made, _ = _run(tmp_path, monkeypatch, 22, photos=3, peaks={"TextureMesh": 21_800_000_000})
     said = json.loads(made["mesh_dense_stats"].read_text())
     assert said["step_peak_bytes"] == {"TextureMesh": 21_800_000_000}
-    assert set(said) == {"plan", "steps", "step_peak_bytes"}
+    assert set(said) == {"plan", "steps", "step_peak_bytes", "point_distance", "up_checked"}
 
 
 def test_a_killed_container_says_what_it_held(tmp_path, monkeypatch):

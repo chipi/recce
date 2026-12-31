@@ -48,6 +48,12 @@ def _surface(inputs: dict[str, Path]) -> mesh_size.Size:
     return mesh_size.Size()
 
 
+UP_NOT_CHECKED = (
+    "Whether the dense mesh stands the right way up was not checked: there was no point cloud to"
+    " hold it against."
+)
+
+
 def _scale_and_limits(
     from_photos: bool, sfm: dict, snapshot: dict, surface: bool = True
 ) -> tuple[str, list[str]]:
@@ -331,6 +337,8 @@ def _working(
         found["sfm"] = {k: sfm[k] for k in ("image_long_side", "features")}
     if "mesh_dense_glb" in inputs and "dense" in sfm:
         found["mesh_dense"] = sfm["dense"]["mesh_dense"] | dense.get("mesh_dense", {})
+    if "mesh_dense_glb" in inputs and (apart := _point_distance(inputs)) is not None:
+        found["mesh_dense"] = found.get("mesh_dense", {}) | {"point_distance": apart}
     if "splat_ply" in inputs and "image_long_side" in sfm:
         own = dense.get("splat", {})
         asked = own.get("splat_resolution", memory.SPLAT_RESOLUTION)
@@ -497,13 +505,21 @@ def _made_from(snapshot: dict) -> dict:
     return {"inputs": {"photos": listed.get("photos", []), "omitted": listed.get("omitted", [])}}
 
 
+SEAMS_OFF = (
+    "Seam levelling is off: this release paints black patches with it. Patches of the texture may"
+    " differ a little in brightness at their borders."
+)
+
+
 def _program(inputs: dict[str, Path], product: str, stats: str) -> dict:
     """The program that made `product`, from its stage's statistics, which come from another
-    node: {name, version, source}; {} where they do not say."""
+    node: {name, version, source}, with `switched_off` where part of it was; {} where they do not
+    say."""
     if product not in inputs or stats not in inputs:
         return {}
     try:
-        said = json.loads(inputs[stats].read_text())["tool"]
+        stated = json.loads(inputs[stats].read_text())
+        said = stated["tool"]
         name, version, source = said["name"], said["version"], said["source"]
     except (ValueError, KeyError, TypeError, RecursionError):
         return {}
@@ -515,7 +531,9 @@ def _program(inputs: dict[str, Path], product: str, stats: str) -> dict:
         return {}
     if source not in ("tools", "path", "image"):
         return {}
-    return {"name": name, "version": version, "source": source}
+    found = {"name": name, "version": version, "source": source}
+    # The words are Recce's own: none of a node's reach the reader here.
+    return found | ({"switched_off": SEAMS_OFF} if "switched_off" in stated else {})
 
 
 def _provenance(params: dict, working: dict, sfm: dict, programs: list[dict]) -> dict:
@@ -558,6 +576,26 @@ def _outcome(sheet: dict, sfm: dict) -> None:
     led = sheet["limits"][0].startswith(pass_outcome.PARTIAL_LEAD)
     if found["state"] == pass_outcome.PARTIAL and not led:
         sheet["limits"].insert(0, pass_outcome.said(found))
+
+
+def _point_distance(inputs: dict[str, Path]) -> float | None:
+    """The `--min-point-distance` the dense mesh was built with, where its stage said it."""
+    try:
+        apart = json.loads(inputs["mesh_dense_stats"].read_text())["point_distance"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return apart if type(apart) in (int, float) and 0 < apart < 1000 else None
+
+
+def _say_up_not_checked(inputs: dict[str, Path], limits: list[str]) -> None:
+    if "mesh_dense_glb" not in inputs or "mesh_dense_stats" not in inputs:
+        return
+    try:
+        checked = json.loads(inputs["mesh_dense_stats"].read_text())["up_checked"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return
+    if checked is False:
+        limits.append(UP_NOT_CHECKED)
 
 
 def _dense_reduced(inputs: dict[str, Path]) -> dict:
@@ -751,6 +789,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
         )
     working = _working(snapshot, inputs, sfm, texture, params.get("dense_params") or {})
     _say_dense_reduced(inputs, sheet["limits"], working)
+    _say_up_not_checked(inputs, sheet["limits"])
     _say_dense_cut(inputs, sheet["limits"])
     if provenance := _provenance(params, working, sfm, [openmvs, brush]):
         sheet["provenance"] = provenance

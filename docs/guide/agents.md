@@ -20,6 +20,10 @@ start, change or delete anything.
 | `list_nodes` | Your servers and render nodes, and what is queued |
 | `coach_analysis` | The coach's analysis of the latest full pass: a plan of what to run differently or measure, each step with the number that should change, and the findings behind it. It is computed on request and may answer "being computed" first |
 
+How sure the size is, is given as one standard deviation (`uncertainty_rel`), and the answer says
+so beside the figure. A "±" that the Studio shows is twice it: the truth is within that 19 times in
+20. Ask your agent to double the figure before it writes a "±".
+
 The gap list is the live preview's, not one computed from a full pass. A gap's viewpoints are
 candidates: Recce does not know where a person or a robot can stand. When the size of a model is
 unknown, the answer says that lengths are not metres.

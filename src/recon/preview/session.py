@@ -19,6 +19,7 @@ model, refresh, surface, state; a reader takes model, so it waits for the match 
 """
 
 import dataclasses
+import logging
 import math
 import threading
 import time
@@ -38,7 +39,9 @@ from recon.capture_set import CaptureSetError
 from recon.model import Pose
 from recon.preview import compute, device_model
 from recon.preview.types import Event, PhotoMeta, RunHeader
+from recon.service.stopping import PREVIEW_S
 
+log = logging.getLogger("recon.preview")
 register_heif_opener()
 pycolmap.logging.minloglevel = 2  # COLMAP logs INFO per photo; the preview reports by events
 
@@ -335,8 +338,14 @@ class PreviewSession:
         """Let go of the fused surface, for a Studio that stops. Open3D ends a process with exit
         code 1 when a tensor grid is alive as it ends, and a thread frozen at that moment can
         hold this session."""
-        with self._surface_lock:
+        held = self._surface_lock.acquire(timeout=PREVIEW_S)
+        try:
+            if not held:
+                log.warning("the surface is still in use after %s s: let go anyway", PREVIEW_S)
             self._surface = None
+        finally:
+            if held:
+                self._surface_lock.release()
 
     def surface_due(self) -> bool:
         with self._surface_lock:

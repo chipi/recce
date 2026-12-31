@@ -1,6 +1,7 @@
 """What a full pass left out is said: its warnings on the job, and the photographs not placed."""
 
 import json
+import time
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from svc_helpers import AUTH, HEADER, make_app, upload
 from test_fullpass import DATASHEET, FakeServer, start, wait_for
 
 from recon import pass_outcome
+from recon.project import Project
 
 API = "/api/v1"
 SAID = "2 of 3 photographs were not placed"
@@ -239,3 +241,24 @@ def test_a_stored_outcome_is_shown_as_it_is(client, pid, fake, where):
     wait_for(client, pid, start(client, pid))
     (job,) = client.get(f"{API}/projects/{pid}/jobs").json()
     assert job["outcome"] == {"state": "partial", "poor": False, "reasons": ["a split model"]}
+
+
+def test_a_job_that_cannot_be_stored_as_done_rings_no_done_bell(client, pid, monkeypatch):
+    real = Project.update_job
+
+    def full_disk(self, job_id, state, *args, **kwargs):
+        if state == "done":
+            raise OSError("no space left on device")
+        return real(self, job_id, state, *args, **kwargs)
+
+    monkeypatch.setattr(Project, "update_job", full_disk)
+    job_id = start(client, pid)
+    wait_for(client, pid, job_id)
+
+    def kinds() -> set[str]:
+        return {n["kind"] for n in client.get(f"{API}/notifications").json()["notices"]}
+
+    deadline = time.monotonic() + 20
+    while "job_failed" not in kinds() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert kinds() & {"job_done", "job_warning", "job_failed"} == {"job_failed"}

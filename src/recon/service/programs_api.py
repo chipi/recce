@@ -21,6 +21,7 @@ from recon import local, tools
 from recon.service import products, servers
 from recon.service.fullpass import ServerError, job_products, pass_size
 from recon.service.import_api import is_local
+from recon.service.stopping import PROGRAMS_S as CLOSE_S
 from recon.stages import STAGES
 
 if TYPE_CHECKING:
@@ -63,6 +64,10 @@ OPEN_ON_COMPUTER = (
     " before it downloads anything."
 )
 IN_USE = "A model is being made on this computer: remove the program when that is done."
+PASSES_UNKNOWN = (
+    "Recce cannot tell just now whether a model is being made on this computer: try again in a"
+    " moment."
+)
 STILL_DOWNLOADING = "It is being downloaded: cancel that first."
 _FINAL = (
     tools.NotOfferedError,
@@ -377,8 +382,12 @@ class Programs:
         with self._lock:
             if (job := self._jobs.get(name)) and job.running and job.phase != "starting":
                 raise HTTPException(409, STILL_DOWNLOADING)
-        if (compute := local.active(self.home)) and compute.passes():
-            raise HTTPException(409, IN_USE)
+        if compute := local.active(self.home):
+            running = compute.passes()
+            if running is None:
+                raise HTTPException(409, PASSES_UNKNOWN)
+            if running:
+                raise HTTPException(409, IN_USE)
         try:
             tools.remove(name, self.home)
         except tools.ProgramError as exc:
@@ -394,9 +403,10 @@ class Programs:
             jobs = list(self._jobs.values())
         for job in jobs:
             job.cancel.set()
+        deadline = time.monotonic() + CLOSE_S
         for job in jobs:
             if job.thread:
-                job.thread.join(5)
+                job.thread.join(max(deadline - time.monotonic(), 0))
 
     def _say(self, name: str, job: _Job, state: str) -> None:
         said = {"name": name, "state": state} | self._progress(job)

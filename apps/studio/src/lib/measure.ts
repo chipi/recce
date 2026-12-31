@@ -36,6 +36,13 @@ export interface Scale {
 /** A "±" is this many standard deviations: the truth is within it 19 times in 20. As scale.py's. */
 const SHOWN_SIGMAS = 2;
 
+/** What is typed after "±", as the one standard deviation the API takes; undefined where nothing
+    usable is typed. */
+export function sigmaOfTyped(text: string): number | undefined {
+  const said = Number(text.trim().replace(',', '.'));
+  return said > 0 ? said / SHOWN_SIGMAS : undefined;
+}
+
 /** A relative standard uncertainty as a person reads it. */
 export const plusMinus = (relative: number) => `± ${(relative * SHOWN_SIGMAS * 100).toFixed(1)}%`;
 
@@ -123,11 +130,17 @@ export function lengthText(m: { length_units: number; length_m: number | null; u
 }
 
 /** What the "±" of the lengths listed covers, or why there is none; '' where no length is in metres. */
-export function lengthNote(list: { length_m: number | null; uncertainty_m: number | null }[]): string {
+export function lengthNote(
+  list: { length_m: number | null; uncertainty_m: number | null }[],
+  scale?: { state: string; gps?: boolean; trust: Scale['trust'] } | null
+): string {
   const metric = list.filter((m) => m.length_m !== null);
   if (!metric.length) return '';
-  return metric.some((m) => m.uncertainty_m !== null)
-    ? '± covers your two clicks and the size, 19 times in 20. A bend in the model itself is not in it.'
+  if (metric.some((m) => m.uncertainty_m !== null))
+    return '± covers your two clicks and the size, 19 times in 20. A bend in the model itself is not in it.';
+  // `trust` is set only where a distance was given to a model that has a size of its own.
+  return scale?.gps && scale.state === 'metric-from-priors' && scale.trust === 'model'
+    ? 'No ±: the distance you gave checks the GPS size. Choose “Your distance” under “Which scale to use” for lengths with a ±.'
     : 'No ±: how sure the size is, is not known. Give a distance you measured.';
 }
 

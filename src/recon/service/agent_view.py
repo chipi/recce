@@ -440,6 +440,13 @@ def _page(total: int, cursor: int, got: int) -> dict:
     return {"total": total, "cursor": cursor, "next_cursor": after if after < total else None}
 
 
+# The Studio shows a "±" of two standard deviations (recon.project.scale.SHOWN_SIGMAS).
+_UNCERTAINTY_IS = (
+    "one standard deviation, as a fraction of a length; a ± that the Studio shows is twice it;"
+    " null: not known"
+)
+
+
 def _scale(found: dict | None) -> dict:
     """What a length of this answer is worth. `found` is `Scales.effective`."""
     found = found or {}
@@ -456,6 +463,7 @@ def _scale(found: dict | None) -> dict:
         "metres_per_model_unit": factor,
         # GPS's figure is how far positions and model disagree, not the error of the size.
         "uncertainty_rel": None if by_gps else found.get("uncertainty"),
+        "uncertainty_rel_is": _UNCERTAINTY_IS,
         "lengths": lengths,
     }
 

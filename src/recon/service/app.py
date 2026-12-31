@@ -793,16 +793,32 @@ def _check_one_frame(rec: Path, source: str, with_cloud: bool) -> None:
             raise HTTPException(409, f"{why}, so it cannot be exported at a scale of 1:N")
 
 
-def _tell_warnings(notices: Notices, project: Project, job_id: str) -> None:
-    """A finished pass that fell short of its purpose says so in the bell."""
+def _tell_warnings(notices: Notices, project: Project, job_id: str) -> str | None:
+    """A finished pass that fell short of its purpose says so in the bell: the notice's id."""
     if warnings := project.job(job_id)["warnings"]:
-        notices.add(
+        told = notices.add(
             "job_warning",
             "warning",
             f"Full pass of {project.name}: {warnings[0]}",
             " ".join(warnings[1:])[:300],
             f"/projects/{project.id}/jobs",
         )
+        return told["id"]
+    return None
+
+
+@contextmanager
+def _done_bell(notices: Notices, project: Project, job_id: str, detail: str):
+    """Rings before the job is stored as done, so that whoever sees it done and looks at the bell
+    finds what it says; takes it back where the job ends failed after all."""
+    title = f"Full pass of {project.name} is done"
+    rung = [notices.add("job_done", "success", title, detail, f"/projects/{project.id}")["id"]]
+    try:
+        rung.append(_tell_warnings(notices, project, job_id))
+        yield
+    except BaseException:
+        notices.withdraw(rung)
+        raise
 
 
 def _unshared(passed: bool) -> str:
@@ -1372,6 +1388,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # By project folder, not id: two catalogs may hold copies of one project.
     runtimes: dict[str, ProjectRuntime] = {}
     runtimes_lock = threading.Lock()
+    previews_shut = threading.Event()  # set under runtimes_lock: none is opened after it
     # Held while the open catalog changes and while work that pins it starts.
     switch_lock = threading.RLock()
     # The catalogs this Studio imports into, and whether it is shutting down.
@@ -1395,6 +1412,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     async def lifespan(_: FastAPI):
         spool.start()
         closing.clear()
+        previews_shut.clear()
         end_streams_on_stop(bus, studio_bus)
         if compute:
             compute.start()
@@ -1414,10 +1432,15 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         """Every open project's preview is shut: its surface is let go of, and a Studio started
         again in this process opens its projects anew."""
         with runtimes_lock:
+            previews_shut.set()
             open_now = list(runtimes.values())
             runtimes.clear()
-        for rt in open_now:
-            rt.shutdown()
+        # Side by side: each may wait PREVIEW_S, and the stop allows that once.
+        threads = [threading.Thread(target=rt.shutdown, daemon=True) for rt in open_now]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
     def importing_still() -> bool:
         me = threading.current_thread()
@@ -1517,6 +1540,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         key = str(project.path)
         with runtimes_lock:
             if key not in runtimes:
+                # A preview opened now would never be shut (tests/service/test_stop_releases_*).
+                if previews_shut.is_set():
+                    raise HTTPException(
+                        503, "the Studio is stopping: try again", headers={"Retry-After": "10"}
+                    )
                 runtimes[key] = ProjectRuntime(project, factory, bus, workflow_record)
             return runtimes[key]
 
@@ -2031,6 +2059,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 header["pose_convention"] = normalize_convention(header["pose_convention"])
             except (TypeError, AttributeError, cs.CaptureSetError) as exc:
                 raise HTTPException(422, f"pose_convention: {exc}") from exc
+        rt = runtime(project)  # before the run is made: a Studio that is stopping makes none
         run_id = project.create_run(body.kind, body.device, header)
         conv = header.get("pose_convention")
         project.log(
@@ -2040,7 +2069,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             else f"started run {run_id}; no pose convention declared, poses are refused",
             client=body.device,
         )
-        runtime(project).submit_start(run_id, header)
+        rt.submit_start(run_id, header)
         return {"run_id": run_id, "catalog": open_catalog_id()}
 
     def _room_for(
@@ -2084,12 +2113,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             said = parse_meta(meta)
             statuses = integrity.check_declared(said, parts, hashes)
             up = parse_upload(said, parts, hashes["image"], run["pose_convention"])
-            # Before it is stored: a project that holds photographs has its workflow.
+            photo, new = store_upload(project, rt, run_id, up[0], up, statuses=statuses)
+            # Once it is stored, so that a refused one settles nothing; before the preview has it.
             captured = "depth" in parts or run["pose_convention"] is not None
             name = image.filename or ""
             if wf.choose_first(project, workflows, [name], captured):
                 rt.follow_workflow()
-            photo, new = store_upload(project, rt, run_id, up[0], up, statuses=statuses)
         except OSError as exc:
             if exc.errno != errno.ENOSPC:
                 raise
@@ -4113,17 +4142,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             kinds = ("mesh_textured", "mesh_dense", "points", "splat")
             made = [k for k in kinds if result.get(k)]
             none = "mesh" if result.get("mesh") else "the cameras and their points"
-            # The bell first: whoever sees the job done and looks there finds what it says.
-            notices.add(
-                "job_done",
-                "success",
-                f"Full pass of {project.name} is done",
-                "Products: " + (", ".join(made) or none),
-                f"/projects/{project.id}",
-            )
-            _tell_warnings(notices, project, job_id)
-            publish("done", 1.0, result)
-            project.log(f"full pass {job_id} done: {result['reconstruction']}")
+            with _done_bell(notices, project, job_id, "Products: " + (", ".join(made) or none)):
+                publish("done", 1.0, result)
+                project.log(f"full pass {job_id} done: {result['reconstruction']}")
         except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
                 ValueError, LocationError) as exc:  # fmt: skip
             with control.lock:

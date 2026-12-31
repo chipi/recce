@@ -205,7 +205,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /this-computer` | | [This computer's state](#contractslocal-compute), without asking any server; the Studio's own token only |
 | `GET /programs` | | [The programs](#contractsprograms) as this computer has them; the Studio's own token, from this computer, with `--local-compute` (`409` without it, `403` from another computer) |
 | `POST /programs/{name}/download`, `DELETE /programs/{name}/download` | | Start the download, one at a time for each program, or stop it; the same list; the same refusals; `409` with the line when this computer cannot use the program |
-| `DELETE /programs/{name}` | | Every version and unfinished download of it; `409` while it is downloaded or a pass runs on this computer |
+| `DELETE /programs/{name}` | | Every version and unfinished download of it; `409` while it is downloaded, while a pass runs on this computer, or while its server cannot be asked whether one does |
 | `POST /this-computer/retry`, `POST /this-computer/enable` | | Try the local server and node again; add them where another server is linked or the link was removed. The state; the Studio's own token only; `409` without `--local-compute` |
 | `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build", "this_computer": [the local pair's state](#contractslocal-compute)}`, asked of every server at once with a short limit each; phones may read; a Studio that computes adds `programs`: per stage `{"program", "state": "installed", "download", "unsuitable" or "unavailable", "why"}` of this computer |
 | `POST /nodes/{node_id}/pause` or `resume`, `DELETE /nodes/{node_id}`, `POST /nodes/pair-code`, each `?server=<id>` | | On that server, else the default; the owner's link only (`409`) |
@@ -241,7 +241,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `DELETE /projects/{id}/measurements/{mid}` | | `{"deleted"}`; `404` for an unknown one; the Studio's own token only |
 | `GET /projects/{id}/scale?reconstruction=` | | The [scale in force](#measurements-and-scale); phones may read, and are answered `403` when they name a reconstruction; a name is that of a finished full pass of the project, else `404` |
 | `PUT /projects/{id}/scale` | `{"reconstruction", "trust": "model" or "reference"}` | As `GET`; the Studio's own token only |
-| `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"?, "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
+| `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"? (one standard deviation, in that unit or in metres), "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
 | `GET /projects/{id}/scale-references` | | `{"references": [..]}`, each with its `factor` and `uncertainty`; phones may read |
 | `DELETE /projects/{id}/scale-references/{rid}` | | Removes a distance; `404` for an unknown one; the Studio's own token only |
 | `GET /projects/{id}/photos?run=&flag=&status=&q=&sort=&offset=&limit=` | | [The photograph list](#the-library): `{"total", "counts", "filtered", "unplaced", "runs", "photos"}`; phones may read |
@@ -517,7 +517,9 @@ pass holds, under `format: 1`, everything that was chosen for it; the ADR lists 
 `service/pass_record.py` writes it: `begin` when the job starts (the workflow and every step as
 resolved, the runs and their develop recipes), `finish` when the pass is stored (the photographs
 sent and left out, the job's parameters, every stage's version and parameters, the working size,
-the scale, what was carried). A distance given or removed rewrites its `scale`. An export without
+the scale, what was carried). A distance given or removed rewrites its `scale`.
+`stages["mesh/openmvs"].params.min_point_distance` is the distance the node built the mesh with,
+`from` `node`, the finest one included; a node that does not say it leaves no such key. An export without
 results and a lean backup hold the records and no result. No route serves it whole; it is a file of
 the project. The server's `made_by`, which a node copies into the datasheet's provenance, has
 beside `stages` a `versions` object: per stage, `stage_version`, `recce` and `build`.
@@ -600,7 +602,8 @@ In every `/agent-view` answer a string that may hold words from a file, a person
 machine is `{"untrusted_text": "..."}`, cut to 200 characters (500 for sentences, 255 for a
 photograph's id) with `"truncated": true`, without control characters. `about` names the project
 and the reconstruction and gives `scale`: `{"state", "metres_per_model_unit", "uncertainty_rel",
-"lengths"}`. A project's log names a login that reads it, once a day per login and project (the
+"uncertainty_rel_is", "lengths"}`; `uncertainty_rel` is one standard deviation, which
+`uncertainty_rel_is` says in words, and a "±" the Studio shows is twice it. A project's log names a login that reads it, once a day per login and project (the
 project list is not noted).
 
 **The gate.** `src/recon/service/gate.py` stands in front of every route and acts before a body is
@@ -698,8 +701,8 @@ other: it is listed as unreadable, and an import from it is refused (`422`).
 A project made without a workflow has `"workflow": null` in `recce/project.json`. A record without
 the key is a project from before workflows, and reads as `iphone`; an older Recce reads the null the
 same way. `recon.workflows.choose_first` writes the choice, once, as the first photographs arrive:
-at an import or an upload's finish before its runs are made, and at a run's first photograph before
-it is stored. A workflow the import names is written as it is. Without one, `recon.workflows.suggest`
+at an import or an upload's finish before its runs are made, and at a run's first photograph once
+it is stored: a photograph that is refused chooses nothing. A workflow the import names is written as it is. Without one, `recon.workflows.suggest`
 decides: depth or a pose convention gives `iphone`, only videos `action`, only RAW files `dslr`, and
 anything else `camera`. A project that holds photographs and still has the null got them from an
 older Recce: it is written as `iphone` when it is opened.
@@ -1311,7 +1314,9 @@ named `preview`. A measurement is `{"id", "reconstruction", "frame", "a", "b", "
 two null while the size is unknown. `uncertainty_m` is one standard deviation, from the two picks and
 the size in force; the model's own shape is not in it. It is null where the size's error is not known:
 the phone's tracking, and GPS, whose figure is how far positions and model disagree. What a person
-reads after "±" is two of them (`scale.SHOWN_SIGMAS`, `measure.ts`).
+reads after "±" is two of them (`scale.SHOWN_SIGMAS`, `measure.ts`). The same holds for what a
+person types after "±": the page halves it, and the API's `sigma` and the stored `sigma_m` are one
+standard deviation.
 
 The **scale in force** of a reconstruction is `{"reconstruction", "state", "factor" (metres per
 model unit, or null), "uncertainty" (a fraction), "references", "agreement", "disagreement",
@@ -2589,7 +2594,10 @@ The server leases by the largest of these at 640 px, 6 px and 1,000,000 faces, a
 that holds the asked size. What was given up is in `mesh_dense_stats`, the job's `warning` and a
 datasheet limit. Each step fills 0.85 of the container's limit, and 0.70 on the retry after a kill.
 
-`mesh_dense_stats` also holds `plan` (`usable_share`, `after_out_of_memory`) and `steps`: for every
+`mesh_dense_stats` also holds `point_distance`, the `--min-point-distance` passed, whether or not it
+is the finest (`datasheet/full` states it under `provenance.working.mesh_dense`;
+`min_point_distance` is there only when it is coarser than the finest, and counts as a reduced
+mesh), `plan` (`usable_share`, `after_out_of_memory`) and `steps`: for every
 step that ran, `step`, `drivers` (photographs, picture pixels, depth pixels, dense points and point
 distance, or faces, as known when it started), `limit_bytes`, `peak_bytes` (null where not
 measured), `seconds` and `ended` (`ok`, `failed`, `oom`, `killed`). A failed attempt sends the same
@@ -2599,6 +2607,16 @@ records with its failure ([ADR-0020](ADR-0020-a-memory-failure-takes-evidence-an
 it) and `source` (`tools`, `path`, `image`). `datasheet/full` states it on the product and under
 `provenance.programs`, and `made_with.json` as `programs`.
 
+**What a release is told to leave off.** For an OpenMVS whose version is 2.4.0, from any source
+that says it, `TextureMesh` is given `--global-seam-leveling 0` and `--local-seam-leveling 0`: with
+its defaults it paints black patches (on one set of 30 photographs, measured 2026-12-31, the share
+of the used texture that is pure black: 0.47 with the defaults, 0.47 with local off, 0.26 with
+global off, 0.002 with both off; Recce's image gives 0.001 with its defaults). Any other version and
+the image keep their defaults. `mesh_dense_stats.switched_off` holds `options` and `why`, and the
+datasheet's `tool` gains `switched_off`, one sentence. For every build, where more than a tenth of
+a sample of the used texture pixels is pure black (OpenMVS's empty colour, 16744231, is not used),
+`mesh_dense_stats.warning` says that the texture has black patches.
+
 ##### Where a stage's programs come from
 
 [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md). `recon.agent.capabilities`
@@ -2607,7 +2625,10 @@ takes the folder `RECCE_TOOLS_DIR` names (`<program>/<version>/`, with `installe
 `$RECCE_DATA_DIR/tools`. Without the variable the folder is not looked at. A file runs natively, with
 `--max-threads` from the node's thread limit; the agent's watch of the process tree is its memory
 limit and ends it when the task is cancelled. `mesh/openmvs` turns a GLB written in the model's own
-frame y up.
+frame y up, by holding it against the dense cloud; with no cloud nothing is turned,
+`mesh_dense_stats` holds `up_checked: false` and the datasheet says so in `limits`. An install in the
+tools folder counts only as `recon.tools` counts it (`bin_dir_in`): the listed version, platform and
+archive, and every recorded file at its size.
 
 ##### The dense mesh's cut
 
@@ -2693,7 +2714,9 @@ computer finds what it installed in the folder `RECCE_TOOLS_DIR` names.
 | `install(name, home, progress, cancel)` | The folder of the programs. `progress(phase, done, total)` with `downloading`, `checking`, `installing`; `cancel` is a `threading.Event` |
 | `bin_dir(name, home)`, `remove(name, home)` | The folder, or none; every version and unfinished download Recce put there |
 
-Each failure is a `ProgramError` whose text is one sentence for a person. One process at a time
+A redirect is followed only over https, with no port or login in the address, to the listed host
+itself or its asset host, five at most. Each failure is a `ProgramError` whose text is one sentence
+for a person. One process at a time
 installs or removes a program.
 
 **Over it, the Studio.** Only one that computes (`--local-compute`) downloads, and only when asked
@@ -2730,11 +2753,17 @@ a phone's offers count it as this computer's.
 | `this_computer` | `{"state": "off", "starting", "ready", "failed" or "other_node", "reason": null, "not_requested", "other_server", "removed" or "unsupported", "detail": one sentence or null, "server_id"}` |
 | `local.programs_changed()` | A program was installed or removed: the node is drained and started again once idle |
 
+A child that ends by itself is started again three times within five minutes, and a server that does
+not answer within 90 s of its start is stopped and started again three times; the fourth of either
+makes the state `failed` with a sentence, which "Try again" starts over.
+
 A full pass on the local link is refused (`409`, with the sentence) when the pair has failed or no
 Studio runs it. Stop order: the node, which hands its task back (15 s), then the server (8 s).
 
 A stop of the Studio takes at most the sum of the limits in `recon/service/stopping.py`: open
-requests 3 s, the supervisor's thread 10 s, node 15 s, server 8 s, the coach 30 s, imports 10 s.
+requests 3 s, the program downloads 5 s together, the supervisor's thread 10 s, node 15 s, server
+8 s, the coach 30 s, imports 10 s, the previews 5 s together. Once the previews are shut, a request
+that needs one is answered `503` with `Retry-After` until the Studio is started again.
 The desktop shell kills it after 100 s (`apps/desktop/lib/limits.mjs`), and a Studio whose shell was
 killed ends itself 10 s after its worst case; a test holds them in order. Every Python the app
 starts, stages included, runs isolated as the Studio's does (`recon.supervised.interpreter`).

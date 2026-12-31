@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.36 · 2026-12-30
+> Status · v0.37 · 2026-12-31
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -213,7 +213,10 @@ before it. Without a mesh the button is off and its title says why.
 The outliner holds two sections of the tool:
 
 - **Measurements:** each with its name and length; show, hide, rename, delete, bring into view, and
-  "Set the size from this". One line says what the "±" covers, or why there is none.
+  "Set the size from this". One line says what the "±" covers, or why there is none; on a model sized
+  by GPS with a distance given but not chosen, it says that the distance checks the GPS size and that
+  "Your distance" under "Which scale to use" gives the lengths their "±". A tolerance typed after "±"
+  means what a shown "±" means.
 - **Size:** what the size rests on and its uncertainty, the distances a person has given, each
   removable, and, for a model that has a scale of its own, one choice between that and the
   distances.
@@ -642,8 +645,10 @@ on a narrow window.
 The summary lists each step as done, skipped or not yet, with the place that changes it.
 
 **Where the Studio computes itself** (`--local-compute`), the Rendering and Render nodes steps are
-not shown: one line, "This computer makes your models.", stands on the Catalog step and the
-summary, and the line of a failure on every step. See [this computer](#this-computer).
+not shown while it computes or is getting ready: one line, "This computer makes your models.", stands
+on the Catalog step and the summary. Where it cannot (the pair has failed, or the computer has a
+render node of its own), the two steps are shown, and the line that says why stands on every step.
+See [this computer](#this-computer).
 
 ## This computer
 
@@ -828,6 +833,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.37, 2026-12-31.** A typed "±" means what a shown one does; a GPS-sized model says where its
+  lengths' "±" comes from; the setup offers a server and nodes where this computer cannot compute.
 - **v0.36, 2026-12-30.** A new project's workflow is chosen from the first photographs that
   arrive, and a person's own choice comes first (owner).
 - **v0.35, 2026-12-30.** The "±" of a length counts its two clicks and holds 19 times in 20; a line

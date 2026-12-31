@@ -4,7 +4,8 @@ Brush runs as an external process on the node's GPU (Metal on a Mac, Vulkan or C
 Inputs: `sfm_tar`; Brush trains on its look photographs when it has them. Params:
 `splat_resolution` (default 1,920 px, never above the photographs' long side) and `splat_steps`
 (default 15,000). Outputs `splat_ply` and `splat_stats`, which names the Brush that ran. The desk
-trained in about 11 minutes at 15,000 steps on a MacBook (overnight plan, phase 3). A splat is sharp
+trained in about 11 minutes at 15,000 steps on a laptop with Apple silicon (overnight plan, phase
+3). A splat is sharp
 near where the camera stood and hazy elsewhere.
 """
 

@@ -152,6 +152,9 @@ def _stage_params(name: str, sent: dict, made: dict, working: dict) -> dict:
             out[key] = {"value": by_node[key], "from": "node"}
         else:
             out[key] = {"value": default, "from": "stage"}
+    # Not a setting a job can send: the node chooses it, and an older one does not say it.
+    if name == "mesh/openmvs" and "point_distance" in by_node:
+        out["min_point_distance"] = {"value": by_node["point_distance"], "from": "node"}
     return out
 
 

@@ -123,8 +123,11 @@ def _stop(proc: subprocess.Popen | None, grace_s: float) -> None:
 
 
 class LocalCompute:
-    def __init__(self, home: Path, client_name: str, clock=time.monotonic) -> None:
+    def __init__(
+        self, home: Path, client_name: str, clock=time.monotonic, start_s: float = START_S
+    ) -> None:
         self.home, self.client_name, self.clock = home, client_name, clock
+        self.start_s = start_s
         self._thread: threading.Thread | None = None
         self._stopping, self._wake = threading.Event(), threading.Event()
         self._retry, self._enable, self._reprobe = (
@@ -181,8 +184,9 @@ class LocalCompute:
     def pids(self) -> dict[str, int]:
         return {name: p.pid for name, p in list(self._procs.items()) if p.poll() is None}
 
-    def passes(self) -> list[tuple[str, float]]:
-        """(server job, progress) of the passes this computer is working at."""
+    def passes(self) -> list[tuple[str, float]] | None:
+        """(server job, progress) of the passes this computer is working at; None where the server
+        cannot be asked, which is not the same as none."""
         entry = servers.get(self.home, link.read(self.home).get("server_id") or "")
         node = self._procs.get("node")
         if entry is None or node is None or node.poll() is not None:
@@ -197,6 +201,7 @@ class LocalCompute:
                     found.append((job["job_id"], float(one.json().get("progress") or 0.0)))
         except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError) as exc:
             log.warning("the passes of this computer cannot be asked: %s", exc)
+            return None
         return found
 
     # the thread
@@ -358,7 +363,9 @@ class LocalCompute:
     def _ensure_server(self) -> tuple[str, str]:
         """The running server's address and pin, once it answers over that pin."""
         folder = link.server_dir(self.home)
-        deadline = time.monotonic() + START_S
+        deadline = time.monotonic() + self.start_s
+        # Starts that ran out of time; counted here, as four of them outlast WINDOW_S.
+        silent = 0
         while True:
             self._check_stopping()
             proc = self._procs.get("server")
@@ -369,7 +376,7 @@ class LocalCompute:
                 self._left_over("server")
                 args = ["--dir", str(folder), "--port", str(self._port())]
                 self._spawn("server", args, {})
-                deadline = time.monotonic() + START_S
+                deadline = time.monotonic() + self.start_s
             server = link.address(link.read(self.home)["port"])
             cert = folder / "tls" / "cert.pem"
             try:
@@ -381,7 +388,20 @@ class LocalCompute:
                 pass  # not up yet
             if time.monotonic() >= deadline:
                 self._end("server", 0)
+                silent += 1
+                if silent > RESTARTS:
+                    self._give_up_silent(silent)
+                log.warning("%s does not answer: started again", _WHO["server"])
             self._stopping.wait(0.1)
+
+    def _give_up_silent(self, times: int) -> None:
+        said = self._last_line("server")
+        sentence = (
+            f"{_WHO['server']} did not answer within {self.start_s:g} s of starting, {times} times,"
+            " and is not started again" + (f": {said}" if said else ".")
+        )
+        self._gave_up["server"] = sentence
+        raise _FailedError(sentence)
 
     def _pair(self, server: str, pin: str, role: str, name: str, replaces: str) -> str:
         """A token, through the pairing routes every Studio and node uses."""

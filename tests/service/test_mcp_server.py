@@ -128,3 +128,16 @@ def test_the_token_is_never_an_argument_and_plain_http_stays_here(tmp_path, monk
     assert "plain HTTP is for this computer only" in capsys.readouterr().err
     (tmp_path / "lock").write_text(json.dumps({"pid": 1, "port": 8799}))
     assert mcp_server._default_address(tmp_path) == "http://127.0.0.1:8799"
+
+
+def test_the_tools_say_that_an_uncertainty_is_one_standard_deviation():
+    server = mcp_server.build(mcp_server.Studio("http://127.0.0.1:1", "t"))
+
+    async def said() -> dict:
+        async with Client(server) as client:
+            return {t.name: t.description for t in (await client.list_tools()).tools}
+
+    descriptions = asyncio.run(said())
+    for name in ("project_state", "quality_report"):
+        assert "one standard deviation" in " ".join(descriptions[name].split()), name
+    assert "one standard deviation" in mcp_server.INSTRUCTIONS

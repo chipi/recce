@@ -7,7 +7,7 @@
   import { after, before, shownSteps, startAt, summaryLines, TITLES, stateWord, type At } from '../setup.ts';
   import { setup } from '../setup.svelte.ts';
   import { computer } from '../programs.svelte.ts';
-  import { computesHere } from '../programs.ts';
+  import { makesModelsHere } from '../programs.ts';
   import ThisComputer from '../ThisComputer.svelte';
   import Icon from '../Icon.svelte';
   import Archive from 'phosphor-svelte/lib/ArchiveIcon';
@@ -29,8 +29,9 @@
   const marks = { done: CheckCircle, skipped: MinusCircle, todo: CircleDashed, not_applicable: MinusCircle };
 
   const view = $derived(setup.view!);
-  const here = $derived(computesHere(computer.view));
-  let at = $state<At>(untrack(() => startAt(setup.view!, setup.again, computesHere(computer.view))));
+  const here = $derived(makesModelsHere(computer.view));
+  const cannot = $derived(computer.view?.state === 'failed' || computer.view?.state === 'other_node');
+  let at = $state<At>(untrack(() => startAt(setup.view!, setup.again, makesModelsHere(computer.view))));
   let error = $state('');
   let heading = $state<HTMLElement>();
 
@@ -107,7 +108,7 @@
         {at === 'summary' ? 'Ready' : { catalog: 'Where your projects live', permissions: 'Let the Studio read your photographs', rendering: 'Rendering', nodes: 'Render nodes', phone: 'Pair a phone' }[at]}
       </h1>
       {#if error}<p class="note err" role="alert">{error}</p>{/if}
-      {#if here && (at === 'catalog' || at === 'summary' || computer.view?.state === 'failed')}<ThisComputer />{/if}
+      {#if cannot || (here && (at === 'catalog' || at === 'summary'))}<ThisComputer />{/if}
       {#if at === 'catalog'}
         <CatalogStep done={() => record('catalog', 'done')} />
       {:else if at === 'permissions'}

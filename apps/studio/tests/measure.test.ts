@@ -17,7 +17,8 @@ import {
   type Pick,
   type Tool,
   ownScale,
-  sizeMeta
+  sizeMeta,
+  sigmaOfTyped
 } from '../src/lib/measure.ts';
 import { isMetric, scaleShort } from '../src/lib/stats.ts';
 import { stamps } from '../src/lib/readiness.ts';
@@ -165,4 +166,24 @@ test('the list says what its ± covers, or why there is none', () => {
   assert.equal(lengthNote([{ length_m: null, uncertainty_m: null }]), '');
   assert.match(lengthNote([{ length_m: 1, uncertainty_m: 0.01 }]), /two clicks.*not in it/);
   assert.match(lengthNote([{ length_m: 1, uncertainty_m: null }]), /^No ±/);
+});
+
+
+test('what is typed after ± means what a shown ± means: two standard deviations', () => {
+  assert.equal(sigmaOfTyped('0.005'), 0.0025);
+  assert.equal(sigmaOfTyped(' 0,01 '), 0.005);
+  assert.equal(sigmaOfTyped(''), undefined);
+  assert.equal(sigmaOfTyped('0'), undefined);
+  assert.equal(sigmaOfTyped('abc'), undefined);
+});
+
+
+test('a GPS model with a distance given and not trusted says where the ± comes from', () => {
+  const bare = [{ length_m: 1, uncertainty_m: null }];
+  const gps = { state: 'metric-from-priors', gps: true, trust: 'model' as const };
+  assert.match(lengthNote(bare, gps), /^No ±: the distance you gave checks the GPS size\./);
+  assert.match(lengthNote(bare, gps), /“Your distance” under “Which scale to use”/);
+  assert.match(lengthNote(bare, { ...gps, trust: null }), /Give a distance you measured/);
+  assert.match(lengthNote(bare, { ...gps, gps: false }), /Give a distance you measured/);
+  assert.match(lengthNote([{ length_m: 1, uncertainty_m: 0.01 }], gps), /two clicks/);
 });

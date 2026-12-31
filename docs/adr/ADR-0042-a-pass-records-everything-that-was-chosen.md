@@ -57,6 +57,9 @@ whole-number `format`, and uses nothing in it as a path.
   build stand for them.
 - A stage version from a server before this one is null.
 - The preview's own settings are not in it: the preview is not a pass.
+- 2026-12-31: the first line above is out of date. Where a result says which program made it
+  ([ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md)), the record holds it under
+  `programs`; the version is null where nothing says it.
 
 ## Alternatives considered
 

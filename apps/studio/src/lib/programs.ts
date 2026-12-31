@@ -67,6 +67,10 @@ export function hereFor(view: NodesView | null, named: string | null | undefined
 /** Whether this Studio computes on its own computer, so that no server or node is set up by hand. */
 export const computesHere = (c: ThisComputer | null) => !!c && c.state !== 'off';
 
+/** Whether this computer makes the models, or is about to: where it cannot, the setup still offers
+    a server and nodes. */
+export const makesModelsHere = (c: ThisComputer | null) => c?.state === 'starting' || c?.state === 'ready';
+
 /** What is said of this computer; null where there is nothing to say (no local compute). */
 export function computerWords(c: ThisComputer | null): { tone: 'info' | 'warn' | 'err'; text: string; action: 'retry' | 'enable' | null } | null {
   if (!c) return null;
