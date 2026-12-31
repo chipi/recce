@@ -4,6 +4,7 @@ its licence (ADR-0047). Nothing here names a host, an address or a person."""
 from __future__ import annotations
 
 import platform
+import re
 import threading
 from contextlib import suppress
 from pathlib import Path
@@ -24,6 +25,27 @@ def _programs(home: Path) -> list[dict]:
             if p.installed
         ]
     return []
+
+
+def _numbers(text: str) -> str:
+    found = re.match(r"\d+(\.\d+){0,2}", text)
+    return found[0] if found else ""
+
+
+def _system() -> dict:
+    """The system and its versions, never the kernel build's own words: a build can end in the
+    machine's name."""
+    system = platform.system()
+    release, kernel = "", _numbers(platform.release())
+    if system == "Darwin":
+        release = platform.mac_ver()[0]
+    elif system == "Linux":
+        with suppress(OSError):
+            said = platform.freedesktop_os_release()
+            release = " ".join(said[k] for k in ("ID", "VERSION_ID") if said.get(k))
+    elif system == "Windows":
+        release, kernel = _numbers(platform.version()), ""  # its version is its kernel's
+    return {"system": system, "release": release, "kernel": kernel}
 
 
 def add_routes(api: APIRouter, home: Path, owner: list, ui_dir: Path | None) -> None:
@@ -48,8 +70,7 @@ def add_routes(api: APIRouter, home: Path, owner: list, ui_dir: Path | None) -> 
             "packaged": packaged,
             "installed": listed is not None and not packaged,
             "python": platform.python_version(),
-            "system": platform.system(),
-            "release": platform.mac_ver()[0] or platform.release(),
+            **_system(),
             "machine": platform.machine(),
             "licence": {
                 # As the build wrote it: a server's holds no part under the GPL and says none.

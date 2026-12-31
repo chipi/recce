@@ -130,6 +130,7 @@ export type About = {
   python: string;
   system: string;
   release: string;
+  kernel: string;
   machine: string;
   licence: { package: string | null; source: string };
   api: number;

@@ -11,6 +11,7 @@ const about: About = {
   python: '3.12.8',
   system: 'Darwin',
   release: '15.1',
+  kernel: '25.2.0',
   machine: 'arm64',
   licence: { package: null, source: 'MIT' },
   api: 1,
@@ -26,7 +27,7 @@ const parts = [part('zlib', 'permissive', 'Zlib'), part('Alpha', 'permissive', '
 test('the copied details say what a bug report needs', () => {
   assert.equal(
     detailsText(about),
-    'Recce Studio\nRecce: 0.1.0\nBuild: none (a checkout)\nRuns: from source\nSystem: macOS 15.1, arm64\nPython: 3.12.8\nPhone API: 1, apps from 1\nServer and node here: not run by this Studio\nBrush: 0.3.0'
+    'Recce Studio\nRecce: 0.1.0\nBuild: none (a checkout)\nRuns: from source\nSystem: macOS 15.1, kernel 25.2.0, arm64\nPython: 3.12.8\nPhone API: 1, apps from 1\nServer and node here: not run by this Studio\nBrush: 0.3.0'
   );
 });
 
@@ -39,10 +40,14 @@ test('an installation is not called the packaged app, and its terms are as its b
 });
 
 test('the packaged app and another system are named as they are', () => {
-  const rows = new Map(versionRows({ ...about, packaged: true, build: 'abc123', system: 'Linux', release: '6.8.0', programs: [] }));
+  const rows = new Map(versionRows({ ...about, packaged: true, build: 'abc123', system: 'Linux', release: 'ubuntu 24.04', kernel: '6.8.0', programs: [] }));
   assert.equal(rows.get('Runs'), 'the packaged app');
   assert.equal(rows.get('Build'), 'abc123');
-  assert.equal(rows.get('System'), 'Linux 6.8.0, arm64');
+  assert.equal(rows.get('System'), 'Linux ubuntu 24.04, kernel 6.8.0, arm64');
+  // Windows says one version, and a Linux without its distribution's file says none.
+  const system = (over: Partial<About>) => new Map(versionRows({ ...about, ...over })).get('System');
+  assert.equal(system({ system: 'Windows', release: '10.0.22631', kernel: '' }), 'Windows 10.0.22631, arm64');
+  assert.equal(system({ system: 'Linux', release: '', kernel: '6.8.0' }), 'Linux, kernel 6.8.0, arm64');
   assert.equal(new Map(versionRows({ ...about, packaged: true })).get('Build'), 'not noted');
   assert.ok(!rows.has('Brush'));
 });
