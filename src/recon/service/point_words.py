@@ -35,11 +35,19 @@ def _many(n: int, what: str) -> str:
     return f"{n} {what}{'' if n == 1 else 's'}"
 
 
-def _listed(labels: list[str]) -> str:
+def listed(labels: list[str]) -> str:
     return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} and {labels[-1]}"
 
 
-def _not_turned(unit: str) -> str:
+_MIRRORED = (
+    "Not turned or placed: the surveyed points fit only as a mirror image. Check the order of the"
+    " columns."
+)
+
+
+def _not_turned(why: str | None, unit: str) -> str:
+    if why == "mirror":
+        return _MIRRORED
     if unit == "unknown":
         return (
             "Not turned or placed: the control points lie nearly on a line, and without their"
@@ -64,14 +72,18 @@ def _not_placed(placement: dict, why: str | None, misfit: str | None) -> str:
     return f"Not placed: {why or placement['why']}."
 
 
-def _at_checks(error: dict, unit: str, placed_on: str) -> str:
+def _at_checks(error: dict, checks: int, unit: str, placed_on: str) -> str:
+    """The figure at the check points, `checks` of them given: one or two are each said, as two
+    have no typical one."""
+    n = error["points"]
     median, largest = length(error["median"], unit), length(error["max"], unit)
-    if error["points"] == 1:
-        return f"At 1 check point: off by {median}. {placed_on}"
-    return (
-        f"At {error['points']} check points: {median} typical (median), {largest} largest."
-        f" {placed_on}"
-    )
+    at = f"At {_many(n, 'check point')}" if n >= checks else f"At {n} of {checks} check points"
+    if n == 1:
+        return f"{at}: off by {median}. {placed_on}"
+    if n == 2:
+        smaller = length(max(0.0, 2 * error["median"] - error["max"]), unit)
+        return f"{at}: off by {smaller} and {largest}. {placed_on}"
+    return f"{at}: {median} typical (median), {largest} largest. {placed_on}"
 
 
 def _not_checked(placement: dict, unit: str) -> str:
@@ -85,35 +97,41 @@ def _not_checked(placement: dict, unit: str) -> str:
         return f"Placed, not checked: {held} in this pass."
     first = f"Placed, not checked. {used} points place the model and none is held back."
     if (error := placement["error"]) is None:
-        least = control_points.LEAST_LEFT_OUT
-        return f"{first} With fewer than {least} there is no figure for them."
+        if used < (least := control_points.LEAST_LEFT_OUT):
+            return f"{first} With fewer than {least} there is no figure for them."
+        return f"{first} None can be judged left out: the others lie nearly on a line."
     typical = length(error["median"], unit)
+    if (judged := error["points"]) < used:
+        return (
+            f"{first} {judged} of {used} can be judged left out one at a time: off by {typical}"
+            " typical."
+        )
     return f"{first} Left out one at a time, each is off by {typical} typical."
 
 
 def line(placement: dict, unit: str, why: str | None, misfit: str | None) -> str:
     """The first line of the report's section."""
     if placement["state"] == "size-only":
-        return _not_turned(unit)
+        return _not_turned(placement.get("why"), unit)
     if placement["state"] == "not-placed":
         return _not_placed(placement, why, misfit)
     if not placement["checked"]:
         return _not_checked(placement, unit)
     placed_on = f"Placed on {_many(placement['controls']['used'], 'control point')}."
-    return _at_checks(placement["error"], unit, placed_on)
+    return _at_checks(placement["error"], placement["checks"]["given"], unit, placed_on)
 
 
 def _off(values: list[float], unit: str) -> str:
     said = [length(v, unit) for v in sorted(values)]
     if len(set(said)) == 1:
         return said[0]
-    return _listed(said) if len(said) == 2 else f"{said[0]} to {said[-1]}"
+    return listed(said) if len(said) == 2 else f"{said[0]} to {said[-1]}"
 
 
 def _stand_out(far: list[str], errors: dict[str, float], unit: str, check: bool) -> str:
     others = [v for n, v in errors.items() if n not in far]
     one = len(far) == 1
-    who = f"{'Check point' if check else 'Point'}{'' if one else 's'} {_listed(far)}"
+    who = f"{'Check point' if check else 'Point'}{'' if one else 's'} {listed(far)}"
     said = (
         f"{who} {'stands' if one else 'stand'} out: off by {_off([errors[n] for n in far], unit)}"
     )
@@ -157,7 +175,7 @@ def notes(
             for role in control_points.ROLES
         }
         said = "; ".join(
-            f"{_listed(labels)} {'set aside' if role == 'aside' else f'now {role}'}"
+            f"{listed(labels)} {'set aside' if role == 'aside' else f'now {role}'}"
             for role, labels in by_role.items()
             if labels
         )
@@ -165,7 +183,7 @@ def notes(
     if changed := placement["changed"]:
         what = "point" if len(changed) == 1 else "points"
         out.append(
-            f"The coordinates of {what} {_listed(changed)} changed since"
+            f"The coordinates of {what} {listed(changed)} changed since"
             f" {'its role was' if len(changed) == 1 else 'their roles were'} given."
         )
     return out
@@ -188,8 +206,10 @@ def limit(first: str, placement: dict, size: str) -> str:
         out.append("The choice of roles was changed by hand.")
     if placement["flipped"]:
         out.append(_FLIPPED)
+    if covers := placement.get("covers"):
+        out.append(covers)
     if placement["state"] != "not-placed" and size:
         out.append(size)
-    elif placement["state"] == "placed":
+    elif placement["state"] == "placed" and (not covers or _NO_UNIT in placement["notes"]):
         out.append(_NO_UNIT)
     return " ".join(out)

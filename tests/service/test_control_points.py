@@ -218,7 +218,13 @@ def test_a_mirrored_survey_is_said_and_does_not_turn_the_model_over(client, app,
     solved_pass(app, pid)
     said = give(client, pid, SCALE * (flat * [1, -1, 1]) + SHIFT)
     placement = said["placement"]
-    assert placement["state"] == "placed" and placement["up"] is None
+    assert placement["state"] == "size-only" and placement["up"] is None
+    assert placement["line"] == (
+        "Not turned or placed: the surveyed points fit only as a mirror image. Check the order of"
+        " the columns."
+    )
+    assert placement["fit"]["rotation"] is None and placement["origin"] is None
+    assert scale_of(client, pid)["factor"] == pytest.approx(SCALE)
     assert any(n.startswith("The survey's up points the opposite way") for n in placement["notes"])
     assert "points the opposite way" in said["limit"]
 
@@ -242,7 +248,8 @@ def test_the_size_is_compared_without_the_points_own_factor(client, app, pid):
     assert scale_of(client, pid)["factor"] == pytest.approx(SCALE)
     assert said["result"]["size"]["percent"] == pytest.approx(-50)
     assert said["result"]["size"]["words"] == (
-        "The size comes from the control points. The phone's positions say 50.0% shorter."
+        "The size comes from the control points. The phone's positions say 50.0% shorter. The"
+        " points' size differs from the phone's positions by 2 times: check the unit of the points."
     )
     # And for check points alone a typed distance is not taken for the model's own size.
     off = roles(client, pid, placed=False)
@@ -267,7 +274,8 @@ def test_points_win_over_markers_and_distances_which_are_stated(client, app, pid
     assert said["state"] == "from-points" and said["factor"] == pytest.approx(SCALE)
     assert said["statement"] == (
         "The size comes from the control points. The printed markers say 50.0% shorter. Your"
-        " distance says 5.0% longer."
+        " distance says 5.0% longer. The points' size differs from the printed markers by 2 times:"
+        " check the unit of the points."
     )
     sheet = client.get(f"{API}/projects/{pid}/datasheet").json()
     assert (sheet["scale"]["state"], sheet["scale"]["source"]) == ("from-points", "points")

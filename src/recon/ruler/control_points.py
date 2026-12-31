@@ -49,6 +49,11 @@ LEAST_TO_PLACE = 3
 LEAST_LEFT_OUT = 4
 # The second axis of the points' spread as a share of the first, under which they are nearly a line.
 NEAR_LINE = 0.05
+# A mirror image of the model fits instead of the model when it leaves under half as much, and
+# the model itself leaves over this share of the points' spread: noise on flat ground does not.
+_MIRROR = np.array([1.0, 1.0, -1.0])
+_MIRROR_BETTER = 0.5
+_MIRROR_LEAST = 0.01
 # A point is named when its error is more than this many times the typical one of its role.
 FAR_OUT = 3.0
 _FAR_FLOOR = 1e-6
@@ -185,7 +190,11 @@ def triangulate(views: list[View]) -> tuple[np.ndarray, float] | str:
         return "its rays are nearly parallel"
     across = np.eye(3)[None] - rays[:, :, None] * rays[:, None, :]
     centres = np.array([v.camera.position for v in views])
-    start = np.linalg.solve(across.sum(axis=0), np.einsum("nij,nj->i", across, centres))
+    try:
+        # Rays along one line, the cameras facing each other, leave nothing to solve for.
+        start = np.linalg.solve(across.sum(axis=0), np.einsum("nij,nj->i", across, centres))
+    except np.linalg.LinAlgError:
+        return "its rays are nearly parallel"
     try:
         solved = least_squares(lambda p: np.concatenate([v.off(p) for v in views]), start)
     except (ValueError, ArithmeticError):  # positions no lens gives
@@ -290,13 +299,25 @@ def _unfitted(mine: np.ndarray, theirs: np.ndarray) -> dict:
 
 def left_out_fits(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> dict[str, Fit]:
     """For each point the least-squares fit of all the others, so that only that point is left
-    out; none below four points, or where the others give no fit."""
+    out; none below four points, or where the others give no fit or lie nearly on a line."""
     found: dict[str, Fit] = {}
+    on_a_line = unjudged(labels, theirs)
     for i, label in enumerate(labels):
         rest = np.arange(len(labels)) != i
-        if len(labels) >= LEAST_LEFT_OUT and (fit := _plain_fit(mine[rest], theirs[rest])):
+        if len(labels) < LEAST_LEFT_OUT or label in on_a_line:
+            continue
+        if fit := _plain_fit(mine[rest], theirs[rest]):
             found[label] = fit[0]
     return found
+
+
+def unjudged(labels: list[str], theirs: np.ndarray) -> list[str]:
+    """The points that cannot be judged left out: without one, the surveyed others lie nearly on
+    a line, and a fit to them says nothing of a place off it."""
+    if len(labels) < LEAST_LEFT_OUT:
+        return []
+    every = np.arange(len(labels))
+    return [label for i, label in enumerate(labels) if _on_a_line(theirs[every != i])]
 
 
 def _left_one_out(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> dict:
@@ -376,9 +397,11 @@ def parse_roles(text: str, source: str) -> dict:
         said = json.loads(text)
     except (ValueError, RecursionError):
         raise wrong from None
-    if not isinstance(said, dict) or set(said) - {"format", "placed", "chosen", "roles", "coords"}:
+    known = {"format", "placed", "chosen", "roles", "coords", "by_hand"}
+    if not isinstance(said, dict) or set(said) - known:
         raise wrong
     roles, coords = said.get("roles"), said.get("coords", {})
+    by_hand = said.get("by_hand", {})
     if (
         type(said.get("format")) is not int
         or said["format"] != 1
@@ -386,10 +409,11 @@ def parse_roles(text: str, source: str) -> dict:
         or said.get("chosen", "default") not in CHOSEN
         or not isinstance(roles, dict)
         or not isinstance(coords, dict)
-        or max(len(roles), len(coords)) > MOST_LABELS
+        or not isinstance(by_hand, dict)
+        or max(len(roles), len(coords), len(by_hand)) > MOST_LABELS
     ):
         raise wrong
-    for label, role in roles.items():
+    for label, role in [*roles.items(), *by_hand.items()]:
         if not 0 < len(label) <= MOST_LABEL or role not in ROLES:
             raise wrong
     for label, value in coords.items():
@@ -400,6 +424,7 @@ def parse_roles(text: str, source: str) -> dict:
         "chosen": said.get("chosen", "default"),
         "roles": dict(roles),
         "coords": dict(coords),
+        "by_hand": dict(by_hand),
     }
 
 
@@ -439,7 +464,8 @@ def placed(
 
     `positions` are the triangulated points, `up` the cameras' own up in the model. The fit is the
     least-squares similarity onto every usable control point; none is dropped. `state` is
-    `placed`, `size-only` (the control points lie nearly on a line) or `not-placed`, with `why`."""
+    `placed`, `size-only` (the control points lie nearly on a line, or fit only as a mirror
+    image, which keeps the size) or `not-placed`, with `why`."""
     given_ = {role: sorted(n for n in surveyed if roles.get(n) == role) for role in ROLES}
     used = {role: [n for n in given_[role] if n in positions] for role in ROLES}
     out = {
@@ -456,6 +482,7 @@ def placed(
         "left_out": {},
         "error": None,
         "far": [],
+        "unjudged": [],
         "fits": {},
         "misfit": None,
     }
@@ -472,14 +499,25 @@ def placed(
         return out | {"why": "one-place"}
     fit = Fit(scale, turn, shift + middle)
     rms = float(np.sqrt(((fit(mine) - theirs) ** 2).sum(axis=1).mean()))
-    if (share := _share(rms, theirs)) > MAX_RMS_SHARE:
-        return out | {"why": "misfit", "misfit": {"rms": rms, "share": share}}
+    # The same fit to the model's mirror image: what a survey with its columns in another order
+    # or a sign turned fits.
+    other_scale, other_turn, other_shift = umeyama(mine * _MIRROR, theirs - middle)
+    other = Fit(other_scale, other_turn, other_shift + middle)
+    other_rms = float(np.sqrt(((other(mine * _MIRROR) - theirs) ** 2).sum(axis=1).mean()))
+    if (share := _share(min(rms, other_rms), theirs)) > MAX_RMS_SHARE:
+        return out | {"why": "misfit", "misfit": {"rms": min(rms, other_rms), "share": share}}
     out["fit"] = fit
     if _on_a_line(theirs):
         return out | {"state": "size-only", "why": "line"}
     survey_up = turn.T @ np.array([0.0, 0.0, 1.0])
     out["flipped"] = up is not None and bool(survey_up @ up < 0)
-    out["up"] = None if out["flipped"] else survey_up
+    mirrored = other_rms < _MIRROR_BETTER * rms and _share(rms, theirs) > _MIRROR_LEAST
+    if out["flipped"] or mirrored:
+        # The size is the same under a mirror; the turn and the place are not to be had.
+        if other_rms < rms:
+            out["fit"] = Fit(other_scale, turn, fit.shift)
+        return out | {"state": "size-only", "why": "mirror"}
+    out["up"] = survey_up
     errors = _over(fit, used["check"], positions, surveyed)
     fits = left_out_fits(control, mine, theirs)
     left = {
@@ -500,6 +538,7 @@ def placed(
         "errors": errors,
         "aside_errors": _over(fit, used["aside"], positions, surveyed),
         "left_out": left,
+        "unjudged": unjudged(control, theirs),
         "error": error,
         "far": sorted(_far(left) + _far(errors)),
         "fits": dict.fromkeys(used["check"] + used["aside"], fit) | fits,
@@ -525,8 +564,9 @@ def judged(
     triangulated points onto the surveyed ones, each surveyed point moved into the model by it,
     the observations used, and the triangulated points. The ruler and the Studio both read this.
 
-    With `roles`, the figures of the model placed on its control points are said as well, under
-    `placement`."""
+    With `roles`, what is said is the model placed on its control points, under `placement`: no
+    figure of a fit to every point stands beside it, and the fit and the moved points returned are
+    the placement's, none where it does not place."""
     names = sorted({name for name, _, _ in seen})
     pairs, twice = matched(names, given(sheet, runs, cameras), runs)
     views, left_out = _views(seen, pairs, cameras, photo.Photographs(runs, sheet))
@@ -554,7 +594,13 @@ def judged(
         "ambiguous_names": twice,
     }
     if roles is not None:
-        head["placement"] = _stated(placed(surveyed, positions, roles, cameras_up(cameras)))
+        chosen = placed(surveyed, positions, roles, cameras_up(cameras))
+        head |= {"placement": _stated(chosen), "per_point": per_point}
+        fit = chosen["fit"] if chosen["state"] == "placed" else None
+        if fit is None:
+            return head, None, {}, views, positions
+        head |= {"fit": fit.stated(), "reference_units_per_model_unit": fit.scale}
+        return head, fit, {n: fit.back(surveyed[n]) for n in positions}, views, positions
     labels = list(solved)
     mine = np.array([solved[n][0] for n in labels]).reshape(-1, 3)
     theirs = np.array([surveyed[n] for n in labels]).reshape(-1, 3)
@@ -587,7 +633,7 @@ def _stated(found: dict) -> dict:
     """`placed` as a scorecard holds it."""
     fit, up = found["fit"], found["up"]
     keys = ("state", "why", "flipped", "checked", "errors", "aside_errors", "left_out", "error",
-            "far", "misfit")  # fmt: skip
+            "far", "unjudged", "misfit")  # fmt: skip
     return {k: found[k] for k in keys} | {
         "given": {role: len(n) for role, n in found["given"].items()},
         "used": {role: len(n) for role, n in found["used"].items()},

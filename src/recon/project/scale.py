@@ -141,6 +141,20 @@ _OWN_SAYS = {
 }
 
 
+# Two sizes further apart than this are no matter of measuring: a unit is wrong.
+_UNIT_APART = 1.2
+
+
+def _unit_doubt(source: str, factor: float, points: float) -> str | None:
+    """Said when another source of size and the points' differ by more than measuring explains:
+    a fit absorbs a wrong unit, so nothing else tells."""
+    times = max(factor / points, points / factor)
+    if not times > _UNIT_APART:
+        return None
+    many = f"{times:.0f}" if times >= 10 else f"{times:.2g}"
+    return f"The points' size differs from {source} by {many} times: check the unit of the points."
+
+
 def has_size(base_state: str) -> bool:
     """Whether a reconstruction is in metres by itself."""
     return base_state in _METRIC
@@ -162,11 +176,18 @@ def _from_points(
     points: dict, named: str, own: str | None, found: Combined | None, references: int
 ) -> dict:
     said = ["The size comes from the control points."]
+    doubts = []
     if own is not None:
         said.append(_against(_OWN_SAYS[named], 1.0, points["factor"]))
+        source = "the exact poses" if named == "exact poses" else named
+        doubts.append(_unit_doubt(source, 1.0, points["factor"]))
     if found is not None:
-        who = "Your distance says" if references == 1 else "Your distances say"
+        one = references == 1
+        who = "Your distance says" if one else "Your distances say"
         said.append(_against(who, found.factor, points["factor"]))
+        source = "your distance" if one else "your distances"
+        doubts.append(_unit_doubt(source, found.factor, points["factor"]))
+    said += [d for d in doubts if d]
     return {
         "state": "from-points",
         "factor": points["factor"],

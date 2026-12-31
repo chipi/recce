@@ -1954,7 +1954,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             meshes = [f for f in asked if f != "points"]
             placing = None
             if phone_of(request) is None:  # where the survey is stays with the Studio's owner
-                placing = check_points.export_placement(project, rec.name, mm_per_unit)
+                kind = source.stem
+                placing = check_points.export_placement(project, rec.name, mm_per_unit, kind)
             data, report = model_export_mod.export(
                 source, project.path.name, meshes, spec, also=said, placement=placing
             )

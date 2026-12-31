@@ -56,22 +56,30 @@ The others are **held back**: they are the check points, and the error at them i
 is from the truth. An error at the points a model was fitted to is small by construction, so it is
 not shown as accuracy. With ten points or fewer seen in two photographs, all place the model. From
 eleven, about a third are held back, spread over the site. You can change each point's role, hold
-none back or set a point aside; the report says that you did.
+none back or set a point aside; the report says what you changed. A replaced file that adds or
+removes points chooses again, unless you chose.
 
 **Read it like this.**
 
-- The first line is the error at the check points: typical (median), largest and how many.
+- The first line is the error at the check points: typical (median), largest and how many. One or
+  two are each given. "At 3 of 5" means two could not be used in this pass.
 - **Placed, not checked** means no point is held back, or none of the held ones could be used. The
   model is where the points put it and nothing independent says how good that is. With four control
-  points or more, the report gives each one's error from a fit that left it out.
+  points or more, the report gives each one's error from a fit that left it out. A point cannot be
+  judged so where the others lie nearly on a line, and the report says it.
 - A point more than three times the typical error of its role is named. It is still used. Set it
   aside, or check its height and where it is marked.
 - **Sized from the points, not turned or placed** means the control points lie nearly on a line.
+- **The surveyed points fit only as a mirror image** means a column is in the wrong place (north
+  before east) or a sign is turned. The model gets its size and is not turned or placed.
 - **Not placed** means fewer than three control points could be used, or the model does not fit
   them however it is fitted. Check the unit and the coordinates, the labels, and where each point is
   seen.
 - The size comes from the control points. The report says how far the printed markers, your typed
-  distances, GPS or the phone differ from it.
+  distances, GPS or the phone differ from it. A difference over 20% comes with "check the unit of
+  the points": millimetres given as metres fit as well as metres do.
+- **The placement covers the dense mesh ... not the fused mesh** means the pass has two frames.
+  The files named second keep their own size, and get no `placement.json`.
 - Without a unit the points place the model and give it no metres.
 
 **What stays in the model's frame.** Files you download keep the model's own frame, not the

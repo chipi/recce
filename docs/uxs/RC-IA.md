@@ -163,11 +163,13 @@ the model the heading is **Control and check points**.
 - The form takes the two files and the unit of the points (metres, millimetres, feet, unknown).
   **Replace or change the unit** takes either file alone; **Remove…** asks first.
 - **Placed**, in this order: the first line (the error at the check points; "Placed, not checked"
-  with the reason; "Sized from the points, not turned or placed"; or "Not placed" with the reason);
-  what stands out, is set aside, was changed by hand or has new coordinates, naming the points; how
+  with the reason; "Sized from the points, not turned or placed"; "Not turned or placed: the
+  surveyed points fit only as a mirror image. Check the order of the columns."; or "Not placed" with
+  the reason); which products the placement covers, in a pass with two frames; what stands out, is
+  set aside, was changed by hand or has new coordinates, naming the points; how
   the size compares with the markers, the person's distances, GPS or the phone; the count; a table
-  by label with each point's role as a select, its photographs, its error where a fit left it out,
-  and its pixels off; what stays in the model's frame. **Hold none back**, **Default choice** (after
+  by label with each point's role as a select, its photographs, its error where a fit left it out
+  (or "cannot be judged: the other points lie nearly on a line"), and its pixels off; what stays in the model's frame. **Hold none back**, **Default choice** (after
   a change by hand) and **Do not place the model** follow.
 - **Not placed** (a project that had check points before, or placement turned off): how many were
   given and used; the error at points left out, typical and largest, or why there is none, a model
@@ -203,7 +205,7 @@ judged on, and not under the plan. On that model the view's up is the survey's, 
 which lies across the pass's own vertical, is not drawn where the two differ.
 
 The **Export** panel of a placed pass says that the files are in the model's own frame, with
-`placement.json` beside them.
+`placement.json` beside them, and in a pass with two frames which products the placement covers.
 
 ## Live view
 

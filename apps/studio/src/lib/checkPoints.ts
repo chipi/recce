@@ -54,6 +54,8 @@ export interface Placement {
   chosen: 'default' | 'person';
   moved: Record<string, Role>;
   changed: string[];
+  /** Which products the placement covers, in a pass with two frames. */
+  covers?: string;
   /** The report's first line, where the points place the model. */
   line: string | null;
   notes: string[];

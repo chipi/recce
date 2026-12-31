@@ -183,3 +183,13 @@ def test_only_the_studio_itself_is_told(tmp_path, route):
         phone = app.state.auth.pair(app.state.auth.start_pairing(), "a phone", "test")
         headers = {"Authorization": f"Bearer {phone}"}
         assert client.get(f"{API}/{route}", headers=headers).status_code == 403
+
+
+def test_a_linux_identity_that_is_free_text_is_not_told(tmp_path, monkeypatch):
+    os_release = {"ID": "bluebox custom image", "VERSION_ID": "x" * 33}
+    monkeypatch.setattr(licences, "shipped", lambda: tmp_path / "none" / "third-party.json")
+    with TestClient(make_app(tmp_path), headers=AUTH) as client:
+        monkeypatch.setattr(platform, "system", lambda: "Linux")
+        monkeypatch.setattr(platform, "freedesktop_os_release", lambda: os_release)
+        answer = client.get(f"{API}/about")
+    assert answer.json()["release"] == "" and "bluebox" not in answer.text
