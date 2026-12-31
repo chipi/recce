@@ -35,8 +35,8 @@ if behave.get("child") == name:
     code = (
         "import os, signal, sys, time\\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n"
-        "held = b'x' * int(sys.argv[2])\\n"
         "open(sys.argv[1], 'w').write(str(os.getpid()))\\n"
+        "held = b'x' * int(sys.argv[2])\\n"
         "time.sleep(60)\\n"
     )
     pid = os.path.join(here, "child.pid")
