@@ -671,7 +671,9 @@ code does.
   `detail` `{"code": "hash_mismatch"|"size_mismatch", "role", "expected", "got", "message"}`; a
   declaration that is not a hash or a size is `422 invalid_declaration` with a `message`. A
   photograph already held with other maps, or none, is `409` `{"code": "map_conflict", "role",
-  "message"}`. A refused photograph is recorded in the run's inventory.
+  "message"}`. A refused photograph is recorded in the run's inventory. Bytes the person has
+  deleted from the run are answered `duplicate`, with the deleted photograph's `photo_id`, and are
+  not stored again, so that a sender's retry brings nothing back.
 - **The end of a run.** `manifest.items` is the sender's ledger: `[{"id", "role", "sha256",
   "bytes"?, "status"?: "dropped"|"rejected", "reason"?}]`; only an item with a `status` may leave
   out `sha256`. While an item is missing or damaged, the run stays open and the answer is `409`
@@ -764,7 +766,8 @@ matches nothing until the file is read in full once. A file that may be a photog
 deleted, by its size and edge hash, is read in full before any run is made. A photograph a person
 deletes is kept
 by its hash, size and edge hash, and an import leaves it out until `include_deleted` asks for it; storing those bytes
-again, by any route, forgets the deletion.
+again, by any route, forgets the deletion. A capture's photograph sent again to the run it was
+deleted from is [not stored](#transfers-and-their-answers).
 
 **Repair.** A file added again, from a folder or by upload, whose hash is that of an original or
 video the inventory has as `missing` or `mismatch`, is written back in its place, read back, and

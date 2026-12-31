@@ -106,7 +106,7 @@ version 2 says so and the code cannot show it.
 | Findings of the advisor and scientific reviewer | From the reviews of 2026-12-24 | PARTLY | the open ones are rows here |
 | Library on the owner's projects, 20,000 photographs, Safari, Firefox | From the reviews | PARTLY | `UI/lib/library/`; no record |
 | Cameras of a full pass in the Live view, on a real pass | From the reviews | BUILT | notes 0.2 (cameras of a pass, 3D views from them) |
-| A culled photograph sent again is stored again, unflagged | From the reviews | OPEN | the culled list is read only at a run's end (`S/service/app.py`) |
+| A culled photograph sent again is stored again, unflagged | From the reviews | BUILT 2026-12-31 | a capture's retry was stored again; now answered as held (`S/service/app.py`, `store_upload`). An import already left it out; the phone's "Add photographs" takes it back on purpose |
 | Phone background send and ProRAW on the owner's phone | From the reviews | PARTLY | built, no record |
 | Datasheet memory fix, on the nodes | From the reviews | BUILT | v2 record, later builds on all nodes |
 | The desk's table top against a tape | From the reviews | OPEN | the owner; no record |

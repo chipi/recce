@@ -1158,7 +1158,8 @@ def store_upload(
     source: tuple[str, int] | None = None,
 ) -> tuple[dict, bool]:
     """Store one checked photograph in a run: (photo, new). Bytes the run already holds are
-    answered with the held photograph, as a phone's retry after a lost answer needs."""
+    answered with the held photograph, as a phone's retry after a lost answer needs; so are
+    a capture's bytes that the person has since deleted from the run."""
     _, data, fmt, sha, size, extras = up
     with rt.upload_lock:
         keys = project.photo_keys(run_id)
@@ -1166,6 +1167,9 @@ def store_upload(
             if held_sha == sha:
                 _check_same_maps(project, run_id, held_id, extras)
                 return {"photo_id": held_id, "sha256": sha}, False
+        # An import leaves out what was deleted before it gets here, unless it is asked back.
+        if scope == "run" and (gone := library.culled_photo(project, run_id, sha)):
+            return {"photo_id": gone, "sha256": sha}, False
         idx = record.get("index")
         if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0:
             used = max((k[0] for k in keys), default=0)
