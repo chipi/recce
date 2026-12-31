@@ -166,12 +166,14 @@ the model the heading is **Control and check points**.
 - **Marking by hand** ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)),
   for the Studio's owner on the newest pass: each row says how many marks a point has, by hand and
   from the file, and has **Mark**; a table of the points stands there before there are figures;
-  **Mark points** and **Download the marks** follow. A paired phone has the sentences only.
+  **Mark points** and **Download the marks** follow, then the unused marks with **Remove the unused
+  marks**. A paired phone has the sentences only, and none of the section's owner controls.
 - **Mark points** is a window-filling dialog. At the side: the point, its role, its marks with their
   residuals, flags and reasons for not being used, what the marks fix, **Previous point** and **Next
   point**, **Remove mark**, **Undo**, **Close**. Beside it: the photographs to offer as thumbnails in
   the service's order; the whole photograph, where a click only chooses where to zoom; and the zoomed
-  crop at four times, where a click stores the mark. The service's line or ring is drawn as a search
+  crop at four times, where a click or an arrow makes a pending mark that **Save mark** or Enter
+  stores and Escape discards; removing a stored mark asks once. The service's line or ring is drawn as a search
   aid, with nothing to accept. The dialog asks only the marking, photograph, region and thumbnail
   routes, and the figures are read again after it closes.
 - **Placed**, in this order: the first line (the error at the check points; "Placed, not checked"
