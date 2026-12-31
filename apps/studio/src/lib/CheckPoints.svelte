@@ -6,7 +6,9 @@
   import { withPass } from './passes.ts';
   import CheckPhotos from './CheckPhotos.svelte';
   import Dialog from './ui/Dialog.svelte';
-  import { api } from './api.ts';
+  import MarkPoint from './MarkPoint.svelte';
+  import { api, ApiError } from './api.ts';
+  import { marksCount, mayChange, type MarkPointRow, type MarksOverview } from './marking.ts';
   import { byLabel, CONSEQUENCES, countLine, errorLine, farOut, farOutLine, holdNone, length, MOST_BYTES, near, NOT_USED, PLACE_SAID, placing, ROLES, rowNote, sorted, two, UNITS, type CheckPoints, type CheckRow, type Role, type Unit } from './checkPoints.ts';
 
   let {
@@ -30,6 +32,16 @@
   let pointsFile = $state.raw<File | null>(null);
   let seenFile = $state.raw<File | null>(null);
   let unit = $state<Unit>('unknown');
+  let pasted = $state('');
+  // Null for a pass that is only read and for who may not mark (a phone): no marking controls.
+  let marking = $state.raw<MarksOverview | null>(null);
+  let marked = $state(false);
+  // False until the marking route says this role may change the points (a phone's may not).
+  let owner = $state(false);
+  let dropping = $state(false);
+  /** The label the panel opened at, '' for the first still to mark; null while it is closed. */
+  let at = $state<string | null>(null);
+  let downloadSaid = $state('');
   let section = $state<HTMLElement>();
   let opened = $state.raw<CheckRow | null>(null);
   const onModel = $derived(opened ? `${withPass(`/projects/${project}`, pass)}${pass ? '&' : '?'}check=${encodeURIComponent(opened.label)}` : '');
@@ -44,10 +56,65 @@
   const rows = $derived(result ? (placed ? byLabel(result.points) : sorted(result.points)) : []);
   const held = $derived(Object.values(found?.roles ?? {}).includes('check'));
 
+  const waiting = $derived(new Map((marking?.points ?? []).map((p) => [p.label, p])));
+  // Points with no row in the figures: all of them until something is marked.
+  const unmarked = $derived((marking?.points ?? []).filter((p) => !rows.some((r) => r.label === p.label)));
+  const anyMarks = $derived((marking?.points ?? []).some((p) => p.hand + p.file > 0));
+
   function took(answer: CheckPoints, changed: boolean) {
     found = answer;
     unit = answer.given?.unit ?? unit;
     onchange?.(answer, changed);
+    void overview();
+  }
+  async function overview() {
+    if (pass) return;
+    try {
+      const got = await api.marksOverview(project);
+      owner = true;
+      marking = found?.given && !found.given.error ? got : null;
+    } catch (e) {
+      marking = null;
+      owner = mayChange(e instanceof ApiError ? e.status : null);
+      if (found?.given && !(e instanceof ApiError && (e.status === 403 || e.status === 404))) refused = (e as Error).message;
+    }
+  }
+  /** The figures are read again only now: reading them while marking would say what was seen. */
+  async function closeMarking() {
+    at = null;
+    if (!marked) return;
+    marked = false;
+    try {
+      took(await api.checkPoints(project, undefined, pass), true);
+    } catch (e) {
+      failed = (e as Error).message;
+    }
+  }
+  async function dropUnused() {
+    refused = '';
+    busy = true;
+    try {
+      for (const u of marking?.unused ?? []) await api.removeMark(project, u.label, u.run_id, u.photo_id);
+      dropping = false;
+      took(await api.checkPoints(project, undefined, pass), true);
+    } catch (e) {
+      refused = (e as Error).message;
+      void overview();
+    } finally {
+      busy = false;
+    }
+  }
+  async function downloadMarks() {
+    downloadSaid = '';
+    try {
+      const { blob, leftOut } = await api.marksFile(project);
+      const url = URL.createObjectURL(blob);
+      Object.assign(document.createElement('a'), { href: url, download: 'observations.csv' }).click();
+      URL.revokeObjectURL(url);
+      if (leftOut) downloadSaid = `${leftOut} mark${leftOut === 1 ? '' : 's'} made by hand could not be written to the file.`;
+    } catch (e) {
+      downloadSaid = `The marks did not download: ${(e as Error).message}`;
+    }
   }
   async function load(signal?: AbortSignal) {
     failed = '';
@@ -70,6 +137,10 @@
   async function save(event: SubmitEvent) {
     event.preventDefault();
     refused = '';
+    if (pointsFile && pasted.trim()) {
+      refused = 'Choose a points file or paste the lines, not both.';
+      return;
+    }
     for (const [file, name] of [[pointsFile, 'points'], [seenFile, 'observations']] as const) {
       if (file && file.size > MOST_BYTES) {
         refused = `The ${name} file is larger than 1 MB.`;
@@ -78,11 +149,12 @@
     }
     busy = true;
     try {
-      const points = await pointsFile?.text();
+      const points = pasted.trim() ? pasted : await pointsFile?.text();
       const observations = await seenFile?.text();
       took(await api.giveCheckPoints(project, { points, observations, unit }), true);
       editing = false;
       pointsFile = seenFile = null;
+      pasted = '';
     } catch (e) {
       refused = (e as Error).message;
     } finally {
@@ -144,15 +216,15 @@
       {#if result.points.length}
         <p class="note">Open a point to see it on its photographs.</p>
         <div class="scroll"><table aria-label={placed ? 'Control and check points' : 'Check points'} aria-busy={busy}>
-          <thead><tr><th>Point</th>{#if placed}<th>Role</th>{/if}<th>Photographs</th><th>Error, left out</th><th>Pixels off in its photographs</th><th></th></tr></thead>
+          <thead><tr><th>Point</th>{#if placed}<th>Role</th>{/if}<th>Photographs</th><th>Error, left out</th><th>Pixels off in its photographs</th>{#if marking}<th>Marks</th>{/if}<th></th></tr></thead>
           <tbody>
             {#each rows as p (p.label)}
               <tr class={[far.has(p.label) && 'far']}>
                 <td><button type="button" class="point mono" onclick={() => (opened = p)} title="Point {p.label} on the photographs that see it">{p.label}</button></td>
                 {#if placed}
                   <td>
-                    {#if pass}
-                      {ROLES.find((r) => r.value === found?.roles[p.label])?.label ?? ''}
+                    {#if pass || !owner}
+                      <span class="name">{ROLES.find((r) => r.value === found?.roles[p.label])?.label ?? ''}</span>
                     {:else}
                       <select class="input role" aria-label="Role of point {p.label}" value={found?.roles[p.label] ?? ''} onchange={(e) => setRoles({ placed: true, roles: { [p.label]: e.currentTarget.value as Role } })}>
                         {#if !found?.roles[p.label]}<option value="" disabled>Not usable</option>{/if}
@@ -164,6 +236,7 @@
                 <td class="mono">{p.photographs ?? ''}</td>
                 <td class="mono">{p.error === null ? '' : (placed ? near : length)(p.error, kept)}</td>
                 <td class="mono">{p.pixels === null ? '' : two(p.pixels)}</td>
+                {#if marking}<td class="marks">{@render marksCell(waiting.get(p.label))}</td>{/if}
                 <td class="says">{rowNote(p, far)}</td>
               </tr>
             {/each}
@@ -185,11 +258,46 @@
       <p>Give surveyed points and where each is seen in the photographs. They place the model, and the report says how far it is from those held back.</p>
     {/if}
 
-    {#if !pass}
+    {#if marking}
+      {#if unmarked.length}
+        <div class="scroll"><table aria-label="Points to mark">
+          <thead><tr><th>Point</th><th>Role</th><th>Marks</th></tr></thead>
+          <tbody>
+            {#each unmarked as p (p.label)}
+              <tr><td class="mono">{p.label}</td><td>{ROLES.find((r) => r.value === p.role)?.label ?? ''}</td><td class="marks">{@render marksCell(p)}</td></tr>
+            {/each}
+          </tbody>
+        </table></div>
+      {/if}
+      {#if marking.error}<p class="err">{marking.error}</p>{/if}
+      <div class="acts">
+        <button class={['btn small', marking.points.some((p) => !p.usable) && 'primary']} onclick={() => (at = '')}>Mark points</button>
+        {#if anyMarks}<button class="btn small" onclick={downloadMarks}>Download the marks</button>{/if}
+      </div>
+      {#if downloadSaid}<p class="note" role="status">{downloadSaid}</p>{/if}
+      {#if marking.unused.length}
+        <p class="note">Marks made by hand that are not used:</p>
+        <ul class="note">{#each marking.unused as u (`${u.label} ${u.run_id} ${u.photo_id}`)}<li>Point {u.label}: {u.why}.</li>{/each}</ul>
+        {#if dropping}
+          <p>Remove the unused marks? This cannot be undone.</p>
+          <div class="acts">
+            <button class="btn small" onclick={() => (dropping = false)}>Keep them</button>
+            <button class="btn small" disabled={busy} onclick={dropUnused}>Remove them</button>
+          </div>
+        {:else}
+          <div class="acts"><button class="btn small" onclick={() => (dropping = true)}>Remove the unused marks</button></div>
+        {/if}
+      {/if}
+    {/if}
+
+    {#if !pass && owner}
       {#if editing}
         <form onsubmit={save}>
-          <label class="field">Points: label,X,Y,Z<input type="file" accept=".csv,.txt,text/plain,text/csv" required={!given} onchange={(e) => (pointsFile = e.currentTarget.files?.[0] ?? null)} /></label>
-          <label class="field">Where each is seen: photo,label,x,y<input type="file" accept=".csv,.txt,text/plain,text/csv" required={!given} onchange={(e) => (seenFile = e.currentTarget.files?.[0] ?? null)} /></label>
+          <label class="field">Points: label,X,Y,Z<input type="file" accept=".csv,.txt,text/plain,text/csv" required={!given && !pasted.trim()} onchange={(e) => (pointsFile = e.currentTarget.files?.[0] ?? null)} /></label>
+          <label class="field paste">Or paste them, one a line<textarea class="input mono" rows="4" spellcheck="false" placeholder="P1,455012.431,434108.220,38.114" bind:value={pasted}></textarea></label>
+          <p class="note">Coordinates are in a local or projected frame, in metres or the unit chosen below, with height up; latitude and longitude in degrees must be converted first.</p>
+          <label class="field">Where each is seen: photo,label,x,y (optional)<input type="file" accept=".csv,.txt,text/plain,text/csv" onchange={(e) => (seenFile = e.currentTarget.files?.[0] ?? null)} /></label>
+          <p class="note">Without this file, mark the points in the photographs here.</p>
           <label class="field">Unit of the points<select class="input" bind:value={unit}>{#each UNITS as u (u.value)}<option value={u.value}>{u.label}</option>{/each}</select></label>
           {#if !given}<p class="note">{PLACE_SAID}</p>{/if}
           <p class="note">x and y are pixels of the photograph at its full size, from the top left corner. A file is at most 1 MB.{#if given} A file not chosen stays as it is.{/if}</p>
@@ -200,7 +308,7 @@
           </div>
         </form>
       {:else if removing}
-        <p>Remove both files from the project?</p>
+        <p>Remove the points from the project, with their file of marks and the marks made by hand?</p>
         {#if refused}<p class="err" role="alert">{refused}</p>{/if}
         <div class="acts">
           <button class="btn small" onclick={() => (removing = false)}>Keep them</button>
@@ -228,6 +336,14 @@
     {/if}
   {/if}
 </div>
+
+{#snippet marksCell(row: MarkPointRow | undefined)}
+  {#if row}<span>{marksCount(row)}</span><button class="btn small" aria-label="Mark point {row.label}" onclick={() => (at = row.label)}>Mark</button>{/if}
+{/snippet}
+
+{#if at !== null}
+  <MarkPoint {project} start={at || null} onclose={closeMarking} onchange={() => (marked = true)} />
+{/if}
 
 {#if opened}
   <Dialog title="Point {opened.label}" wide onclose={() => (opened = null)}>
@@ -258,5 +374,9 @@
   tr.far { color: var(--warn-ink); }
   .point { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font-size: inherit; }
   form { display: grid; gap: var(--sp-3); justify-items: start; }
+  .paste { justify-self: stretch; max-width: 64ch; }
+  textarea.input { height: auto; padding-block: var(--sp-2); resize: vertical; width: 100%; }
+  .name, .marks { white-space: nowrap; }
+  .marks span { display: block; }
   .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 </style>

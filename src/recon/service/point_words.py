@@ -194,6 +194,35 @@ def _order(label: str) -> list:
     return [(int(p), "") if p.isdecimal() else (0, p) for p in re.split(r"(\d{1,18})", label) if p]
 
 
+def hand_notes(
+    by: list[str], what: str, again: int, steered: int, ringed: int, waiting: int
+) -> list[str]:
+    """What is said of marks made by hand. `by` is how each point of the figure was marked and
+    `what` those points are, `again` the check points and `steered` the control points marked
+    after an error could be seen, `ringed` the marks made with a ring shown, `waiting` the points
+    marked in fewer than two photographs."""
+    out = []
+    if {"hand", "both"} & set(by):
+        words = (("hand", "marked by hand"), ("file", "from the file"), ("both", "both"))
+        said = ", ".join(f"{by.count(k)} {w}" for k, w in words if by.count(k))
+        if set(by) == {"hand"}:
+            said = "all marked by hand"
+        out.append(f"Of the {_many(len(by), what)}: {said}.")
+    if again:
+        which = "check point was" if again == 1 else "check points were"
+        its = "its" if again == 1 else "their"
+        out.append(f"{again} {which} marked again after {its} error could be seen.")
+    if steered:
+        which = "control point was" if steered == 1 else "control points were"
+        out.append(f"{steered} {which} marked again after a check error could be seen.")
+    if ringed:
+        which = "mark was" if ringed == 1 else "marks were"
+        out.append(f"{ringed} {which} made with a ring from earlier marks shown.")
+    if waiting:
+        out.append(f"{_many(waiting, 'point')} {'is' if waiting == 1 else 'are'} not yet marked.")
+    return out
+
+
 def limit(first: str, placement: dict, size: str) -> str:
     """The datasheet's line about an accuracy check for a model to be placed: the first line, what
     was done with points by count, and what the points say of the size."""

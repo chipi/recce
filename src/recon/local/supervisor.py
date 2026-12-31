@@ -455,6 +455,9 @@ class LocalCompute:
             s.token = self._pair(server, pin, "node", name, s.token)
         s.server, s.pin, s.name = server, pin, s.name or LABEL
         s.cache = str(link.node_dir(self.home))
+        # Settled here, not by the node as it starts: a node stopped before it wrote its id would
+        # take another at its next start, and its settings would change between two starts.
+        agent_settings.node_id(s)
         agent_settings.save(s, path)
         self._spawn_node()
 

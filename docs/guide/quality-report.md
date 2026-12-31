@@ -28,8 +28,12 @@ Read this box before any number. It can say, for example:
 
 If the place was surveyed (with a total station or RTK, say) and you can see the points in your
 photographs, they can give the model its size, up and place, and the report can say how far the model
-is from them. After a full pass, open **Report** and press **Add surveyed points**. Give two files and
-the unit of the points.
+is from them. After a full pass, open **Report** and press **Add surveyed points**. Give the points, as
+a file or as pasted lines, and their unit. A second file says where each point is seen in the
+photographs; without it you [mark the points yourself](#mark-the-points-in-your-photographs).
+
+Coordinates are in a local or projected frame with height up. Latitude and longitude in degrees must
+be converted first.
 
 The points, one a line, `label,X,Y,Z`; a first line of names is allowed:
 
@@ -38,7 +42,7 @@ P1,455012.431,434108.220,38.114
 P2,455018.902,434111.645,38.902
 ```
 
-Where each point is seen, one a line, `photo,label,x,y`. `x` and `y` are pixels of the photograph
+Where each point is seen, if you have it, one a line, `photo,label,x,y`. `x` and `y` are pixels of the photograph
 at its full size, measured from the top left corner of the top left pixel. The photograph is named
 as your file was, with or without its ending:
 
@@ -50,6 +54,44 @@ DSC02862.JPG,P1,3102.50,4470.12
 A point needs at least two photographs that the pass placed; more, from well apart, place it better.
 A file is at most 1 MB. Values are separated by commas, and a number is written with plain digits
 and a point for the decimals.
+
+### Mark the points in your photographs
+
+Until something is marked, the report says how many points wait. Press **Mark points**, or **Mark**
+in a point's row. The points come in the order to mark them, each far from those before it.
+
+1. Choose a photograph from the row of thumbnails. Those that should see the point come first.
+2. Click the photograph near the point. This click marks nothing: it shows that part of the
+   photograph at four times its size.
+3. Click the point. The mark is pending: nothing is stored yet. Move it with the arrow keys (one
+   pixel of the photograph, a quarter with **Alt**), then press **Enter** or **Save mark**. **Esc**
+   discards it.
+4. Mark the same point in at least two more photographs, taken from well apart. With two, a wrong mark
+   along the line of sight cannot be seen.
+
+After the first mark, a dashed line on the other photographs shows where the point can be; after the
+second, a dashed ring. Both come from your own marks and the cameras, never from the surveyed
+coordinates. They are places to look, not marks: find the point in the picture and click it.
+
+Keys: **N** and **P** go to the next and previous photograph, **Enter** zooms in on the whole
+photograph (after the arrows have chosen where), **Esc** discards a pending mark and then
+goes back to the whole photograph, **Delete** removes the mark of the photograph shown and **Undo**
+takes back the last change. Removing a stored mark asks once. A marked
+photograph opens again from the list of marks.
+
+The panel says how far each mark is from where all of them put the point, and flags one that stands
+far from the others. Where it says that one of the marks is off, look at each: it cannot tell which.
+**Download the marks** gives every mark, from the file and by hand, as one observations file.
+
+Mark before you read the figures. Once an error has been shown, a mark you add, move or remove on
+a point that already had marks in two photographs is counted in the report, for control points as
+for check points: moving control marks until the check figure shrinks makes the figure mean less.
+Marking a point for the first time, in another sitting, is not counted. A paired phone cannot mark.
+Marks that are not used, such as those of a point gone from the points file, are listed under the
+table, and **Remove the unused marks** takes them away.
+
+Showing an error is recorded in the project's folder. Where it cannot be written, for instance on a
+read-only location, the report says so and shows no error.
 
 **Control points and check points.** Some points **place** the model: they are the control points.
 The others are **held back**: they are the check points, and the error at them is how far the model
@@ -81,6 +123,15 @@ removes points chooses again, unless you chose.
 - **The placement covers the dense mesh ... not the fused mesh** means the pass has two frames.
   The files named second keep their own size, and get no `placement.json`.
 - Without a unit the points place the model and give it no metres.
+- **Points wait to be marked** means the points were given with no file of where each is seen, and
+  nothing is marked yet.
+- **Of the 6 check points: 4 marked by hand, 2 from the file** says who placed the marks behind the
+  figure; **both** means a point has marks of each.
+- **Check points marked again after their error could be seen** and **control points marked again
+  after a check error could be seen** mean that marks changed once a figure had been shown, so the
+  figure is less independent.
+- **Marks made with a ring from earlier marks shown** counts the marks made where the Studio drew a
+  ring about the place your earlier marks gave.
 
 **What stays in the model's frame.** Files you download keep the model's own frame, not the
 survey's. An exported model of a placed pass has `placement.json` beside the files: a matrix from
@@ -97,7 +148,7 @@ them.
 **See it on your photographs.** Press a point in the table. Each photograph that sees it is shown
 about the point, with three marks:
 
-- **given** (yellow cross): where your second file says the point is;
+- **given** (yellow cross): where your second file or your own mark says the point is;
 - **model** (blue circle): where the model puts it, seen through that photograph's camera;
 - **survey** (pink square): where the surveyed position falls, by a fit that did not use this point.
 

@@ -324,6 +324,7 @@ def test_no_public_function_takes_a_surveyed_position():
         "position": ("marks", "shots", "noise_px"),
         "left_out": ("marks", "shots"),
         "guide": ("marks", "shots", "photograph", "noise_px"),
+        "guides": ("marks", "shots", "photographs", "noise_px"),
         "offers": ("marks", "shots"),
         "pixel_size": ("at", "shot"),
     }

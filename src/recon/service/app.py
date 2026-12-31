@@ -98,6 +98,7 @@ from recon.service import (
     library_api,
     local_api,
     login,
+    marks_api,
     measure_api,
     next_pass,
     pass_cameras,
@@ -778,7 +779,7 @@ def _print_bed(bed_mm: str | None) -> tuple[float, float, float] | None:
 
 def _mm_per_unit(project: Project, rec: str, ratio: int) -> float:
     """Millimetres of a print at 1:`ratio` to one model unit; 409 while the size is unknown."""
-    factor = measure_api.Scales(project).effective(rec)["factor"]
+    factor = measure_api.Scales(project).effective(rec, serve=False)["factor"]
     if factor is None:
         why = "the size is unknown: give the model a size first: measure a known distance"
         raise HTTPException(409, why)
@@ -5075,6 +5076,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     )
     sheet_look.add_routes(protected, project_of, named_pass, owner)
     photo_views.add_routes(protected, project_of, named_pass)
+    marks_api.add_routes(protected, project_of, runtime, owner, named_pass)
     passes_of_phones = phone_passes.Studio(
         home=catalogs.home,
         project_of=project_of,
