@@ -194,7 +194,7 @@
   </dl>
   {#if checkLine}
     <p class="note">{checkLine} <a href={withPass(`/projects/${store.id}/report#check-points`, pass)}>{placing(checks) ? 'Survey points' : 'Check points'} in the report</a></p>
-  {:else if (full ? store.passReprojection : res.reprojection) !== null && !store.scale?.references && store.scaleState !== 'scaled-by-markers' && store.scaleState !== 'from-markers'}
+  {:else if (full ? store.passReprojection : res.reprojection) !== null && !store.scale?.references && !store.scale?.bars?.given && store.scaleState !== 'scaled-by-markers' && store.scaleState !== 'from-markers'}
     <p class="note">No accuracy check: no reference or check points were given. <a href={withPass(`/projects/${store.id}/report#check-points`, pass)}>Add check points</a></p>
   {/if}
 </Panel>

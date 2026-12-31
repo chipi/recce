@@ -21,6 +21,8 @@ export interface Scale {
   /** Relative standard uncertainty of the factor, a fraction. */
   uncertainty: number | null;
   references: number;
+  /** The project's scale bars over this pass; null where it has none. */
+  bars?: { given: number; used: number; notes: string[] } | null;
   agreement: number | null;
   disagreement: number | null;
   trust: 'model' | 'reference' | null;
