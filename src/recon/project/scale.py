@@ -46,7 +46,7 @@ def typed(distance: str, unit: str) -> tuple[float, float]:
         raise ValueError(f"the unit is one of {', '.join(UNITS)}")
     text = distance.strip().replace(",", ".")
     if not _NUMBER.fullmatch(text) or not float(text) > 0:
-        raise ValueError("the distance is a number above zero, such as 2.45")
+        raise ValueError("a length is a number above zero, such as 2.45")
     decimals = len(text.partition(".")[2])
     metres = float(text) * UNITS[unit]
     return metres, assumed_sigma(metres, 0.5 * 10**-decimals * UNITS[unit])

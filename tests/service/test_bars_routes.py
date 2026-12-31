@@ -218,3 +218,10 @@ def test_bars_go_with_an_export_and_size_the_model_after_the_import(client, tmp_
         after = b.scale(into, new)
         assert after["factor"] == pytest.approx(before["factor"], rel=1e-9)
         assert after["statement"] == before["statement"]
+
+
+def test_a_length_that_is_none_is_refused_in_a_bars_own_words(client):
+    pid = m.start(client)
+    said = client.post(f"{b.API}/projects/{pid}/bars", json={"length": "abc", "unit": "m"}).json()
+    assert "length is a number above zero" in said["detail"]
+    assert "distance" not in said["detail"]

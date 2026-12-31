@@ -48,6 +48,8 @@ def test_a_model_with_its_own_metres_keeps_them_and_bars_check_it(client, named,
     assert trusted["state"] == "from-bars"
     assert trusted["factor"] == pytest.approx(b.TIMES, rel=1e-5)
     assert f"It differs from {named} by 100.0%." in trusted["statement"]
+    history = client.get(f"{b.API}/projects/{pid}").json()["history"]
+    assert any(h["what"].endswith(": the lengths given") for h in history), history[:3]
 
 
 def test_bars_that_match_the_models_own_metres_are_a_check_of_it(client):

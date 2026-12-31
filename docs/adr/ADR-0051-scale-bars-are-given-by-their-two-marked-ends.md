@@ -67,4 +67,4 @@ two ends by hand, as surveyed points are marked
   it.
 - A photograph rejected or deleted leaves its marks unused at once and the pass's record behind
   until a bar next changes.
-- Run on made scenes only. No page gives or marks bars yet.
+- Run on made scenes only.
