@@ -36,7 +36,7 @@ The components RC-04 §3 names and the code holds. The first end-to-end slice, E
 | §components/render-agent | Render agent | Pulls a leased task, fetches inputs by hash, runs one stage, returns outputs by hash | `src/recon/agent/`, `src/recon/stages/`, `recon agent` | Built (contract 4); the six stages of [contracts/agent-stage](#contractsagent-stage) on cpu, cuda, mps and rocm backends |
 | §components/station | Station | The Studio in a mode for a robot's operator | none | Planned |
 | §components/mcp-server | MCP server | `recon mcp`, on stdio, for a person's own agent: a client of the Studio's HTTP API with an [agent login](#agent-logins), holding no logic of its own | `src/recon/mcp_server.py` | Partial: the read tools of [RFC-0024](../rfc/RFC-0024-ai-pathways.md) are built; no acting tool |
-| §components/programs | Programs | The list of programs a build may fetch for a person, and fetching, checking and unpacking them ([contract](#contractsprograms)) | `src/recon/tools/` | Partial: the list, the installer and the Studio's routes and pages over them are built; a node does not look in the tools folder yet |
+| §components/programs | Programs | The list of programs a build may fetch for a person, and fetching, checking and unpacking them ([contract](#contractsprograms)) | `src/recon/tools/` | Built: the list, the installer, the Studio's routes and pages over them, and a node that looks in the tools folder; the desktop app does not pass `--local-compute` yet |
 
 Components RC-04 names that no code holds yet: the recipe loader, the
 agent container files (`agents/`) and the rented-pool declarations (`infra/`).
@@ -2670,7 +2670,8 @@ without a container.
 ### contracts/programs
 
 [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md). `recon.tools`, for the app on a
-person's own computer. The Studio's routes (`service/programs_api.py`) call it; no stage or agent does yet.
+person's own computer. The Studio's routes (`service/programs_api.py`) call it; the node of that
+computer finds what it installed in the folder `RECCE_TOOLS_DIR` names.
 
 | What | Holds |
 |---|---|
@@ -2880,6 +2881,10 @@ ADR (no RFC) once the first build confirms it:
 - **2026-12-30.** A build lists the OpenMVS and Brush a person may fetch, and `recon.tools` installs
   them: [contracts/programs](#contractsprograms),
   [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md). Nothing calls it yet.
+- **2026-12-30.** The Studio that computes has routes over `recon.tools`, a full pass that needs a
+  program is refused with `programs_needed`, and the pages show what this computer can make:
+  [contracts/programs](#contractsprograms), [contracts/engine-api](#contractsengine-api), the
+  activity kind `program_download`.
 - **2026-12-30.** `made_with.json` is [the record of a pass](#the-record-of-a-pass): everything that
   was chosen, under `format: 1`. It goes with an export without results and with a lean backup, and
   the server's `made_by` says each stage's version (ADR-0042). The iPhone app sends photographs and

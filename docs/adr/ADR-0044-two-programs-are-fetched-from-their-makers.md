@@ -55,7 +55,7 @@ is the one Recce was tested with, not that it is free of faults or that its make
   `libgomp1`. The list holds the first; an older system is told so and is offered no download.
 - Whether having the app fetch an AGPL program from its maker carries any duty is not reviewed.
 - The Studio that computes calls `recon.tools` when a person asks
-  ([contract](RC-TA.md#contractsprograms)); no node or stage does yet.
+  ([contract](RC-TA.md#contractsprograms)); its node finds what was installed.
 
 ## Alternatives considered
 
