@@ -53,12 +53,15 @@ differ.
 
 The package is passed on under GPL-3.0-or-later, and this folder's source stays MIT
 ([ADR-0047](../../docs/adr/ADR-0047-the-app-is-passed-on-under-the-gpl.md)). The build puts the GPL
-text at `COPYING` (from `assets/GPL-3.0.txt`), and `licenses/` in the app's resources states the
+text at `COPYING` (it travels inside the engine, `src/recon/GPL-3.0.txt`), on Linux also at the top
+of the package, and `licenses/` in the app's resources states the
 package's terms and lists what the build carries, each part with its licence and what that kind of
 licence asks (`src/recon/licences.py`).
 
-CI builds both and starts them on a release tag `v*` or by hand (`.github/workflows/packages.yml`),
-and publishes nothing.
+CI builds both and starts them on a release tag `v*` or by hand (`.github/workflows/packages.yml`).
+It publishes nothing and keeps the packages with the run for 30 days. `make apps` fetches the newest
+green run's packages into `dist/apps/`, which git ignores: the files to hand to someone. They are
+not signed ([Install](../../docs/guide/install.md)).
 
 ## Install
 

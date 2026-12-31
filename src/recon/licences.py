@@ -276,6 +276,9 @@ def _site() -> Path:
     return Path(sysconfig.get_paths()["purelib"])
 
 
+GPL_TEXT = Path(__file__).with_name("GPL-3.0.txt")
+
+
 def shipped() -> Path:
     """Where a packaged app keeps the list its build wrote, beside the engine that runs it."""
     return Path(sys.prefix).parent / "licenses" / "third-party.json"
@@ -386,8 +389,16 @@ def _asked(entries: list[dict]) -> str:
 SOURCE = "https://github.com/chipi/recce"
 
 
-def _terms(version: str | None) -> str:
+def _terms(version: str | None, package: str | None = PACKAGE) -> str:
     at = f", tag `v{version}`" if version else ""
+    if not package:
+        return (
+            "This build carries no part under the GPL. Recce's own source is MIT:"
+            f" {SOURCE}{at}. Each part keeps its own terms; its licence text is in its `.dist-info`"
+            " folder or beside its code.\n\n"
+            "What you make with it, the models and the measurements, is yours: no licence here"
+            " reaches it."
+        )
     return (
         "This package is distributed under the GNU General Public License, version 3 or any later"
         " version (`COPYING`). You may use it for any purpose, change it and pass it on, under the"
@@ -408,13 +419,20 @@ def _terms(version: str | None) -> str:
 def write(
     out: Path, site: Path, studio: Path | None, electron: str | None, version: str | None = None
 ) -> dict:
-    found = {"package": PACKAGE, "components": components(site, studio, electron)}
+    parts = components(site, studio, electron)
+    # A build is passed on under the GPL only where it carries a part that asks for it: a server's
+    # build holds none.
+    package = PACKAGE if any(e["family"] == "program copyleft" for e in parts) else None
+    found = {"package": package, "components": parts}
     out.mkdir(parents=True, exist_ok=True)
     (out / "third-party.json").write_text(json.dumps(found, indent=1))
+    (out / "COPYING").unlink(missing_ok=True)
+    if package:
+        (out / "COPYING").write_bytes(GPL_TEXT.read_bytes())
     exceptions = [e for e in found["components"] if e["permissive"] is not True]
     (out / "THIRD-PARTY.md").write_text(
         "# What Recce Studio carries, and on what terms\n\n"
-        f"{_terms(version)}\n\n"
+        f"{_terms(version, package)}\n\n"
         f"## What each kind of licence asks\n\n{_asked(found['components'])}\n\n"
         f"## Not permissive, or not determined\n\n{_table(exceptions)}\n\n"
         f"## Everything\n\n{_table(found['components'])}\n"

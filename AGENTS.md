@@ -111,7 +111,8 @@ Datasets and captures live in a local cache outside git. The path comes from the
 | `make docs-check` | `scripts/check_docs.sh`: links, voice, per-artifact rules, private-guide leak, tracked data |
 | `make check` | lint + test-groups + ui + docs + docs-check; ends with `CHECK: PASS` or `CHECK: FAIL` |
 | `make dist` | The render-agent build a Studio serves: the wheel, and per platform a Python and every wheel, into `dist/agent/` |
-| `make clean` | Removes caches and build output |
+| `make apps` | Fetches the desktop apps GitHub last built into `dist/apps/` (git-ignored): the Mac `.dmg`, the Linux `.deb` and `.tar.gz` |
+| `make clean` | Removes caches and build output, `dist/apps/` included |
 
 CI (`.github/workflows/ci.yml`) runs every step of `make check` on a pull request: `ci` (lint, UI, docs), and `tests`, four jobs with two of the eight groups each. See "Branching" for when to run what. A new doc must appear in the `nav` of `mkdocs.yml`; the site name lives only in `mkdocs.yml`.
 

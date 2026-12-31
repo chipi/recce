@@ -57,6 +57,7 @@ def test_every_package_and_library_is_listed_with_its_terms(tmp_path):
             "heavy.libs/libaom-3a1b2c4d.so.3": "",
         },
     )
+    _package(site, "pycolmap", "License: BSD-3-Clause", {"pycolmap/a.py": ""})
     out = tmp_path / "out"
     found = licences.write(out, site, studio=None, electron="1.2.3")
 
@@ -79,11 +80,26 @@ def test_every_package_and_library_is_listed_with_its_terms(tmp_path):
         assert f"| {name} " in top
     assert "| plain " not in top
     assert said["package"] == "GPL-3.0-or-later" and "`COPYING`" in top
+    assert (out / "COPYING").read_text().lstrip().startswith("GNU GENERAL PUBLIC LICENSE")
     assert names["plain"]["family"] == "permissive"
     assert names["libheif"]["family"] == "library copyleft"
     assert names["libgfortran"]["family"] == "copyleft with a runtime exception"
     assert names["silent"]["family"] == "not determined"
     assert "| library copyleft | LGPL |" in top and "| network copyleft |" not in top
+
+
+def test_a_build_without_a_gpl_part_is_not_called_gpl_and_carries_no_gpl_text(tmp_path):
+    site = tmp_path / "site"
+    _package(site, "plain", "License-Expression: MIT", {"plain/a.py": ""})
+    _package(site, "pi-heif", "", {"pi_heif.libs/libheif-9f8e7d6c.so.1": ""})
+    out = tmp_path / "out"
+    (out).mkdir()
+    (out / "COPYING").write_text("left by an earlier build")
+    found = licences.write(out, site, studio=None, electron=None, version="9.9.9")
+    assert found["package"] is None and not (out / "COPYING").exists()
+    text = (out / "THIRD-PARTY.md").read_text()
+    assert "carries no part under the GPL" in text and "tag `v9.9.9`" in text
+    assert "| library copyleft | LGPL |" in text
 
 
 def test_the_kind_of_terms_takes_the_lighter_of_a_choice_and_the_heavier_of_a_sum():
