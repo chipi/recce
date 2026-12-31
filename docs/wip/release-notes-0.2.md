@@ -122,8 +122,8 @@ back. See [Back up a catalog](../guide/backup.md).
   build a node can run from Recce's own image: on one set of 30 photographs, 48% of the mesh within
   2 cm of a laser scan against 65%. The report names the program and version that made a mesh. A
   node you install yourself still brings its own OpenMVS and Brush.
-- **On Linux the app needs Ubuntu 24.04 or newer**; on an older system it says so and offers no
-  download.
+- **On Linux the app needs Ubuntu 24.04 or newer**; the `.deb` does not install on an older
+  system, and the app unpacked from the archive there says so and offers no download.
 - **Splats need an Apple silicon Mac or an NVIDIA graphics card.**
 - **A small laptop.** With the default limits, a laptop with 8 GB cannot make a dense mesh, and one
   with 16 GB cannot do the thorough matching.

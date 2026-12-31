@@ -71,7 +71,8 @@ the dependency on `libc6` cannot be met.
 
 The app's node works on battery when no other computer can do the task, down to 40% charge. Under
 40% it takes nothing and the pass waits, with **waiting: … is resting (on battery)**, naming this
-computer, on the **Jobs** tab. Plug the computer in. A task that was running is handed back under
+computer, on the **Jobs** tab. The stage also says **Working on battery**, **Waiting for power** or
+**Waiting: this computer is short of memory**. Plug the computer in. A task that was running is handed back under
 40% and goes on later from its finished steps.
 
 ### The app does not open

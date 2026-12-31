@@ -562,6 +562,8 @@ export interface JobStage {
   blocked?: boolean;
   /** Why the node that has it, or had it, was given it. */
   assigned_because?: string;
+  /** What the only computer works or waits under: on battery, for power, short of memory. */
+  condition?: string;
 }
 
 export interface Job {
