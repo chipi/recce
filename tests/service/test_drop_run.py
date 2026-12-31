@@ -82,7 +82,8 @@ def test_a_run_whose_photograph_is_in_the_trash_is_not_empty(studio):
     run = _run(client, pid, phone)
     assert upload(client, pid, run, 1).status_code == 202
     app.state.drain(pid)
-    client.post(f"{API}/projects/{pid}/runs/{run}/end").raise_for_status()
+    # The phone ends it: the Studio does not end a phone's run whose photographs just arrived.
+    client.post(f"{API}/projects/{pid}/runs/{run}/end", headers=phone).raise_for_status()
     body = {"select": {}, "flag": "rejected"}
     client.patch(f"{API}/projects/{pid}/photos", json=body).raise_for_status()
     client.post(f"{API}/projects/{pid}/photos/delete-rejected").raise_for_status()

@@ -50,4 +50,4 @@ def test_no_release_fixture_is_newer():
         return tuple(int(n) for n in release.split("."))
 
     releases = [p.name for p in (ROOT / "tests" / "fixtures" / "releases").iterdir() if p.is_dir()]
-    assert releases and max(map(numbers, releases)) <= numbers(_minor())
+    assert releases and max(map(numbers, releases)) <= numbers(_version())

@@ -3,7 +3,7 @@
   // points that each fit left out. The count and the error come before anything else.
   import { onMount, tick } from 'svelte';
   import { api } from './api.ts';
-  import { countLine, errorLine, farOut, farOutLine, length, MOST_BYTES, NOT_USED, rowNote, sizeLine, sorted, UNITS, type CheckPoints, type Unit } from './checkPoints.ts';
+  import { countLine, errorLine, farOut, farOutLine, length, MOST_BYTES, NOT_USED, rowNote, sorted, two, UNITS, type CheckPoints, type Unit } from './checkPoints.ts';
 
   let {
     project,
@@ -104,18 +104,20 @@
     {#if result}
       {#if result.points_given}<p>{countLine(result)}</p>{/if}
       <p class={['figure', result.state !== 'figure' && 'not']}>{errorLine(result, kept)}</p>
-      {#if sizeLine(result)}<p>{sizeLine(result)}</p>{/if}
+      {#if result.near_line}<p class="warn">{result.near_line}</p>{/if}
+      {#if result.size.words}<p>{result.size.words}</p>{/if}
       {#if farOutLine(result)}<p class="warn">{farOutLine(result)}</p>{/if}
       <p class="note">{NOT_USED}</p>
       {#if result.points.length}
         <table aria-label="Check points">
-          <thead><tr><th>Point</th><th>Photographs</th><th>Error, left out</th><th></th></tr></thead>
+          <thead><tr><th>Point</th><th>Photographs</th><th>Error, left out</th><th>Pixels off in its photographs</th><th></th></tr></thead>
           <tbody>
             {#each sorted(result.points) as p (p.label)}
               <tr class={[far.has(p.label) && 'far']}>
                 <td class="mono">{p.label}</td>
                 <td class="mono">{p.photographs ?? ''}</td>
                 <td class="mono">{p.error === null ? '' : length(p.error, kept)}</td>
+                <td class="mono">{p.pixels === null ? '' : two(p.pixels)}</td>
                 <td>{rowNote(p, far)}</td>
               </tr>
             {/each}

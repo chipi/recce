@@ -2,7 +2,7 @@
   // What this Studio is: the version a bug report needs, the terms, and where to read more.
   import { onMount } from 'svelte';
   import { api, type About } from '#lib/api.ts';
-  import { detailsText, GUIDE, SOURCE, versionRows } from '#lib/about.ts';
+  import { detailsText, GUIDE, SOURCE, termsLine, versionRows } from '#lib/about.ts';
   import CopyButton from '#lib/CopyButton.svelte';
   import Page from '#lib/ui/Page.svelte';
   import Panel from '#lib/ui/Panel.svelte';
@@ -40,7 +40,7 @@
   <Panel title="Licence">
     <div class="body">
       <p>Recce is free to use for anything. What you make with it, the models and the measurements, is yours.</p>
-      <p>The packaged app is passed on under GPL-3.0-or-later; the source is MIT.</p>
+      {#if about}<p>{termsLine(about)}</p>{/if}
       <p><a href="/about/licences">Licences</a> lists what Recce carries and what each licence asks.</p>
     </div>
   </Panel>

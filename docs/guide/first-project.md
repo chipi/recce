@@ -70,10 +70,13 @@ The **Jobs** tab shows each stage, why it waits or failed, and **Cancel the job*
 pass keeps its finished stages for the next one. The preview keeps working meanwhile.
 **Try again** on a failed or cancelled job starts a new pass with the same settings and
 photographs; steps already made are reused. If the photographs changed since, start a full pass.
+An addition to a pass that is no longer the newest is not tried again: add it to the newer pass.
 
 A capture that was never ended (the phone's app was closed, or the phone is gone) stays open. In
-the live view's **Runs** panel, **End run…** ends it. The run takes no more photographs: what a
-phone has not sent yet stays on the phone.
+the live view's **Runs** panel, **End run…** ends it. The run takes no more photographs: those a
+phone still holds for it are refused, stay on the phone marked rejected, and cannot be sent into
+this run again. The Studio does not end a phone's run whose photographs arrived in the last
+minute. It cannot see photographs a phone holds while it is offline.
 
 ![The Jobs page with two finished full passes and their stages](../assets/screenshots/studio-jobs.png)
 

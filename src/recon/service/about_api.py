@@ -39,18 +39,21 @@ def add_routes(api: APIRouter, home: Path, owner: list, ui_dir: Path | None) -> 
 
     @api.get("/about", dependencies=owner)
     def about() -> dict:
-        packaged = licences.packaged()
+        listed = licences.shipped_list()
+        packaged = licences.packaged(listed)
         computer = local.status(home)
         return {
             "version": __version__,
             "build": studio_build(),
             "packaged": packaged,
+            "installed": listed is not None and not packaged,
             "python": platform.python_version(),
             "system": platform.system(),
             "release": platform.mac_ver()[0] or platform.release(),
             "machine": platform.machine(),
             "licence": {
-                "package": licences.PACKAGE if packaged else None,
+                # As the build wrote it: a server's holds no part under the GPL and says none.
+                "package": listed["package"] if listed else None,
                 "source": licences.SOURCE_LICENCE,
             },
             "api": gate.PHONE_API,

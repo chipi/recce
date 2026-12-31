@@ -1,7 +1,7 @@
 # The ruler: how a reconstruction is measured
 
-**Ruler version 0.5** (2026-12-27). Status: fifth build; 0.5 adds the measurement against a
-reference. 0.2 followed an independent review of
+**Ruler version 0.6** (2026-12-31). Status: sixth build; 0.6 changes how check points are read and
+fitted, and 0.5 added the measurement against a reference. 0.2 followed an independent review of
 the first build, 0.3 added how many cameras see the surface, and 0.4 follows an independent
 review of the first baseline (five sets, three runs each). Not yet frozen.
 
@@ -260,7 +260,9 @@ truth.
   `--control-points` and `--control-observations` work too): surveyed points and their pixel
   positions in named photographs, which the pass did not use. Each point seen in two or more
   placed photographs is triangulated from the pass's cameras, and a similarity is fitted to the
-  surveyed coordinates. The headline figure leaves each point out of the fit that judges it, and
+  surveyed coordinates: by least squares to all of fewer than six points, else robustly. A model
+  that stays more than 20% of the points' spread from them is said not to fit them. A point in one
+  photograph under two names counts once. The headline figure leaves each point out of the fit that judges it, and
   gives its error in the survey's units. The residual per point after a fit to all of them, with
   its median, rms and largest, is given beside it and reads better than it is. A scorecard stores
   this part under `control_points`, and its figures as `reference_control_*`; the printed table
