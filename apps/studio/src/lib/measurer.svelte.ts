@@ -1,7 +1,7 @@
 // One project's measurements as the Live view holds them: the tool, the list, what is selected,
 // and the form that gives the model its size from a distance. The pure parts are in measure.ts.
 import { api } from './api.ts';
-import { IDLE, reconstructionOf, tool, type Measurement, type Pick, type Reference, type ToolEvent, type Unit } from './measure.ts';
+import { IDLE, reconstructionOf, sigmaOfTyped, tool, type Measurement, type Pick, type Reference, type ToolEvent, type Unit } from './measure.ts';
 import type { ProjectStore } from './project.svelte.ts';
 
 /** The distance being typed for two points. */
@@ -103,7 +103,7 @@ export class Measurer {
   async saveSize() {
     const f = this.form;
     if (!f) return;
-    const sigma = Number(f.sigma.replace(',', '.'));
+    const sigma = sigmaOfTyped(f.sigma);
     const saved = await this.change('The size was not set', () =>
       api.setReference(this.store.id, {
         reconstruction: f.reconstruction,
@@ -113,7 +113,7 @@ export class Measurer {
         detail: f.detail,
         distance: f.distance.trim(),
         unit: f.unit,
-        ...(f.sigma.trim() && sigma > 0 ? { sigma } : {}),
+        ...(sigma ? { sigma } : {}),
         ...(f.note.trim() ? { note: f.note.trim() } : {})
       })
     );

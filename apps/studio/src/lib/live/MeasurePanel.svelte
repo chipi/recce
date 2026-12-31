@@ -50,7 +50,7 @@
   {:else}
     <p class="note">None yet. Press M, then pick two points on the model.</p>
   {/each}
-  {#if lengthNote(measurer.list)}<p class="note">{lengthNote(measurer.list)}</p>{/if}
+  {#if lengthNote(measurer.list, scale)}<p class="note">{lengthNote(measurer.list, scale)}</p>{/if}
   {#if measurer.error && !measurer.form}<p class="note err">{measurer.error}</p>{/if}
 </Panel>
 

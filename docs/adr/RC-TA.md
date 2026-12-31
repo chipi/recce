@@ -241,7 +241,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `DELETE /projects/{id}/measurements/{mid}` | | `{"deleted"}`; `404` for an unknown one; the Studio's own token only |
 | `GET /projects/{id}/scale?reconstruction=` | | The [scale in force](#measurements-and-scale); phones may read, and are answered `403` when they name a reconstruction; a name is that of a finished full pass of the project, else `404` |
 | `PUT /projects/{id}/scale` | `{"reconstruction", "trust": "model" or "reference"}` | As `GET`; the Studio's own token only |
-| `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"?, "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
+| `PUT /projects/{id}/scale-reference` | `{"reconstruction", "a", "b", "distance_m" or "distance" and "unit" (`mm`, `cm`, `m`, `in`, `ft`), "sigma"? (one standard deviation, in that unit or in metres), "note"?, "pixel"?, "detail"?}` | `{"id", "scale"}`; the same two points again replace what was typed; `409` past 100; `422` for a distance that is none; the Studio's own token only |
 | `GET /projects/{id}/scale-references` | | `{"references": [..]}`, each with its `factor` and `uncertainty`; phones may read |
 | `DELETE /projects/{id}/scale-references/{rid}` | | Removes a distance; `404` for an unknown one; the Studio's own token only |
 | `GET /projects/{id}/photos?run=&flag=&status=&q=&sort=&offset=&limit=` | | [The photograph list](#the-library): `{"total", "counts", "filtered", "unplaced", "runs", "photos"}`; phones may read |
@@ -1311,7 +1311,9 @@ named `preview`. A measurement is `{"id", "reconstruction", "frame", "a", "b", "
 two null while the size is unknown. `uncertainty_m` is one standard deviation, from the two picks and
 the size in force; the model's own shape is not in it. It is null where the size's error is not known:
 the phone's tracking, and GPS, whose figure is how far positions and model disagree. What a person
-reads after "±" is two of them (`scale.SHOWN_SIGMAS`, `measure.ts`).
+reads after "±" is two of them (`scale.SHOWN_SIGMAS`, `measure.ts`). The same holds for what a
+person types after "±": the page halves it, and the API's `sigma` and the stored `sigma_m` are one
+standard deviation.
 
 The **scale in force** of a reconstruction is `{"reconstruction", "state", "factor" (metres per
 model unit, or null), "uncertainty" (a fraction), "references", "agreement", "disagreement",

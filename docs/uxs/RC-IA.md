@@ -213,7 +213,10 @@ before it. Without a mesh the button is off and its title says why.
 The outliner holds two sections of the tool:
 
 - **Measurements:** each with its name and length; show, hide, rename, delete, bring into view, and
-  "Set the size from this". One line says what the "±" covers, or why there is none.
+  "Set the size from this". One line says what the "±" covers, or why there is none; on a model sized
+  by GPS with a distance given but not chosen, it says that the distance checks the GPS size and that
+  "Your distance" under "Which scale to use" gives the lengths their "±". A tolerance typed after "±"
+  means what a shown "±" means.
 - **Size:** what the size rests on and its uncertainty, the distances a person has given, each
   removable, and, for a model that has a scale of its own, one choice between that and the
   distances.

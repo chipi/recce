@@ -81,7 +81,7 @@
         <select class="input" aria-label="Unit" bind:value={f.unit}>
           {#each UNITS as u (u)}<option value={u}>{u}</option>{/each}
         </select>
-        <label class="tolerance" title="How far off the figure may be, in the same unit. Empty: half a unit of the last digit typed, at most 1%">
+        <label class="tolerance" title="How far off the figure may be, in the same unit, as a ± shown here means it: 19 times in 20. Empty: one unit of the last digit typed, at most 2%">
           ±<input class="input mono" inputmode="decimal" autocomplete="off" aria-label="Tolerance" placeholder="auto" bind:value={f.sigma} />
         </label>
       </div>
