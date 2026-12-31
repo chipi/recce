@@ -65,6 +65,25 @@ A file is at most 1 MB.
 
 The figure speaks for the part of the model among your points, not for what lies far from them.
 
+**See it on your photographs.** Press a point in the table. Each photograph that sees it is shown
+about the point, with three marks:
+
+- **given** (yellow cross): where your second file says the point is;
+- **model** (blue circle): where the model puts it, seen through that photograph's camera;
+- **survey** (pink square): where the surveyed position falls, by the fit that left this point out.
+
+Cross off the target and circle on it: the point was marked wrongly in that photograph. Cross and
+circle on the target and the square away from it: look at the surveyed coordinates, or at the model
+around that point.
+
+**See it on the model.** **Show on the model**, or **Check points** in the 3D view, draws each point
+coloured and shaped by its error, with a line towards where the survey has it. The legend says when
+the lines are drawn longer than they are.
+
+**The printed scale sheet.** Where the pass used it, the report can show the photographs it is
+found in, the four corners of each marker, and each length of the sheet as it comes out in the
+model. This is a fresh look at the photographs, not a record of the pass.
+
 ## Placed, partial, poor, failed
 
 A pass carries the mark of its cameras. A product that failed, such as the dense mesh, has its own

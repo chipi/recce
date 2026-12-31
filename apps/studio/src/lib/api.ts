@@ -2,6 +2,7 @@
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
 import type { CheckPoints, Unit } from './checkPoints.ts';
+import type { Region, SheetLook, Sightings } from './checkViews.ts';
 import type { BackupChoice, BackupContents, BackupStatus, Brought } from './backup.ts';
 import type { Holds, NodeCommand } from './care.ts';
 import type { Outcome, ProductState } from './placement.ts';
@@ -1023,6 +1024,21 @@ export const api = {
   giveCheckPoints: (id: string, body: { points?: string; observations?: string; unit: Unit }) =>
     request<CheckPoints>(`/projects/${id}/check-points`, { method: 'PUT', body: JSON.stringify(body) }),
   removeCheckPoints: (id: string) => send(`/projects/${id}/check-points`, { method: 'DELETE' }),
+  checkSightings: (id: string, point: string, signal?: AbortSignal, pass: string | null = null) =>
+    request<Sightings>(`/projects/${id}/check-points/photographs?point=${encodeURIComponent(point)}${pass ? `&reconstruction=${encodeURIComponent(pass)}` : ''}`, { signal }),
+  sheetLook: (id: string, signal?: AbortSignal, pass: string | null = null) => request<SheetLook>(`/projects/${id}/marker-sheet${ofPass(pass)}`, { signal }),
+  /** A region of a photograph in pixels of its full size, as an object URL, and the file it was
+      cut from. */
+  async region(id: string, runId: string, photoId: string, r: Region, size: number, signal?: AbortSignal, pass: string | null = null) {
+    const query = new URLSearchParams({ x: String(r.x), y: String(r.y), w: String(r.w), h: String(r.h), size: String(size), ...(pass ? { reconstruction: pass } : {}) });
+    const res = await fetch(`${API_BASE}/projects/${id}/photos/${enc(runId)}/${enc(photoId)}/region?${query}`, { headers: authHeaders(), signal });
+    if (!res.ok) await fail(res);
+    return {
+      url: URL.createObjectURL(await res.blob()),
+      copy: res.headers.get('x-recce-copy') ?? 'photograph',
+      copyPx: Number(res.headers.get('x-recce-copy-px') ?? 1)
+    };
+  },
   passCameras: (id: string, signal?: AbortSignal, pass: string | null = null) => request<PassView>(`/projects/${id}/full-pass/cameras${ofPass(pass)}`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),

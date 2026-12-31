@@ -2,8 +2,11 @@
   // Surveyed check points on the report (ADR-0048): give the two files, and read the error at
   // points that each fit left out. The count and the error come before anything else.
   import { onMount, tick } from 'svelte';
+  import { withPass } from './passes.ts';
+  import CheckPhotos from './CheckPhotos.svelte';
+  import Dialog from './ui/Dialog.svelte';
   import { api } from './api.ts';
-  import { countLine, errorLine, farOut, farOutLine, length, MOST_BYTES, NOT_USED, rowNote, sizeLine, sorted, UNITS, type CheckPoints, type Unit } from './checkPoints.ts';
+  import { countLine, errorLine, farOut, farOutLine, length, MOST_BYTES, type CheckRow, NOT_USED, rowNote, sizeLine, sorted, UNITS, type CheckPoints, type Unit } from './checkPoints.ts';
 
   let {
     project,
@@ -27,6 +30,8 @@
   let seenFile = $state.raw<File | null>(null);
   let unit = $state<Unit>('unknown');
   let section = $state<HTMLElement>();
+  let opened = $state.raw<CheckRow | null>(null);
+  const onModel = $derived(opened ? `${withPass(`/projects/${project}`, pass)}${pass ? '&' : '?'}check=${encodeURIComponent(opened.label)}` : '');
 
   const given = $derived(found?.given ?? null);
   const result = $derived(found?.result ?? null);
@@ -108,12 +113,13 @@
       {#if farOutLine(result)}<p class="warn">{farOutLine(result)}</p>{/if}
       <p class="note">{NOT_USED}</p>
       {#if result.points.length}
+        <p class="note">Open a point to see it on its photographs.</p>
         <table aria-label="Check points">
           <thead><tr><th>Point</th><th>Photographs</th><th>Error, left out</th><th></th></tr></thead>
           <tbody>
             {#each sorted(result.points) as p (p.label)}
               <tr class={[far.has(p.label) && 'far']}>
-                <td class="mono">{p.label}</td>
+                <td><button type="button" class="point mono" onclick={() => (opened = p)} title="Point {p.label} on the photographs that see it">{p.label}</button></td>
                 <td class="mono">{p.photographs ?? ''}</td>
                 <td class="mono">{p.error === null ? '' : length(p.error, kept)}</td>
                 <td>{rowNote(p, far)}</td>
@@ -165,6 +171,16 @@
   {/if}
 </div>
 
+{#if opened}
+  <Dialog title="Point {opened.label}" wide onclose={() => (opened = null)}>
+    <CheckPhotos {project} point={opened.label} {pass} why={opened.why} />
+    <div class="acts">
+      {#if opened.at}<a class="btn" href={onModel}>Show on the model</a>{/if}
+      <button class="btn" onclick={() => (opened = null)}>Close</button>
+    </div>
+  </Dialog>
+{/if}
+
 <style>
   .check { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); font-family: var(--ui); font-size: var(--fs-md); }
   h4 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
@@ -177,6 +193,7 @@
   th, td { text-align: left; padding: var(--sp-1) var(--sp-4) var(--sp-1) 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
   th { color: var(--text-dim); font-weight: 500; }
   tr.far { color: var(--warn-ink); }
+  .point { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font-size: inherit; }
   form { display: grid; gap: var(--sp-3); justify-items: start; }
   .acts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 </style>

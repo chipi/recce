@@ -1,6 +1,7 @@
 <script lang="ts">
   // The outliner (RC-M1): layers to show or hide, runs, counts, latencies, what has no place.
   import { api, type RunRow } from '../api.ts';
+  import type { CheckPoints } from '../checkPoints.ts';
   import { END_ASK, RUNS_EVERY_MS, mayEnd, openBesides, watchRuns } from '../openRuns.ts';
   import type { Layers } from '../scene.ts';
   import type { ProjectStore } from '../project.svelte.ts';
@@ -23,7 +24,8 @@
     fullMesh,
     catalogRuns = [],
     onruns,
-    pass = null
+    pass = null,
+    checks = null
   }: {
     store: ProjectStore;
     layers: Layers;
@@ -32,18 +34,11 @@
     /** Reads the runs again; without it none can be ended (an earlier pass is only read). */
     onruns?: () => Promise<unknown>;
     pass?: string | null;
+    /** What the given check points say, as the report does; null: not read. */
+    checks?: CheckPoints | null;
   } = $props();
-  // What the given check points say, as the report does; null line: none were given.
-  let checkLine = $state<string | null>(null);
-  $effect(() => {
-    void store.fullMeshPath; // a new pass is judged anew
-    const ctrl = new AbortController();
-    api.checkPoints(store.id, ctrl.signal, pass).then(
-      (found) => (checkLine = found.limit),
-      () => {} // the note below then says what it said before
-    );
-    return () => ctrl.abort();
-  });
+  const checkLine = $derived(checks?.limit ?? null);
+  const checkCount = $derived(checks?.result?.points.filter((p) => p.at).length ?? 0);
   // Every run the catalog holds, with what the preview made of it; a run the preview never saw
   // (an import it could not place) still shows, with its stored count.
   const runRows = $derived.by(() => {
@@ -103,7 +98,8 @@
   }
   const ms = (x: number) => String(Math.round(x));
   const gridOn = $derived(gridShown(layers.grid, store.floorKnown, store.overSplat));
-  const isOn = (key: keyof Layers) => (key === 'grid' ? gridOn : !!layers[key]);
+  // Unset, the check points are shown where there are any.
+  const isOn = (key: keyof Layers) => (key === 'grid' ? gridOn : key === 'checks' ? layers.checks !== false : !!layers[key]);
   const rows = $derived.by(() => {
     // The points buffer is not reactive; its tick is.
     void store.pointsTick;
@@ -115,6 +111,7 @@
     { key: 'cameras' as const, label: 'Photographs', swatch: runVar(0), count: String(store.drawnPlaced) },
     ...(store.previewAdvises ? [{ key: 'gaps' as const, label: 'Gap pins', swatch: 'var(--new)', count: String(store.gapView.gaps.length) }] : []),
     { key: 'points' as const, label: 'Matched points', swatch: 'var(--sw-points)', count: points.toLocaleString() },
+    ...(checkCount ? [{ key: 'checks' as const, label: 'Check points', swatch: 'var(--plan-stand)', count: String(checkCount) }] : []),
     { key: 'grid' as const, label: 'Floor grid', swatch: 'var(--grid-major)', count: '' }
     ];
   });

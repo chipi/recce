@@ -20,6 +20,10 @@ export interface CheckRow {
   error: number | null;
   why: string | null;
   usable: boolean;
+  /** Where the point is in the model, triangulated from its photographs. */
+  at: [number, number, number] | null;
+  /** Where the fit that left it out has the survey's position, in the model. */
+  survey_at: [number, number, number] | null;
 }
 
 export interface CheckResult {

@@ -106,11 +106,11 @@ def read_observations(path: Path) -> list[tuple[str, str, np.ndarray]]:
     return parse_observations(_text(path), path.name)
 
 
-class _View:
+class View:
     """One observation: the camera, its lens, and the pixel at the photograph's full size."""
 
     def __init__(self, camera: Camera, lens, size: tuple[int, int], pixel: np.ndarray) -> None:
-        self.camera, self.lens, self.pixel = camera, lens, pixel
+        self.camera, self.lens, self.pixel, self.size = camera, lens, pixel, size
         # The lens is solved at the working size.
         self.to_working = np.array([lens.width / size[0], lens.height / size[1]])
 
@@ -122,12 +122,28 @@ class _View:
     def off(self, point: np.ndarray) -> np.ndarray:
         """Projected minus observed, in pixels of the full size."""
         local = (point - self.camera.position) @ self.camera.rotation
-        local = np.array([local[0], local[1], max(local[2], 1e-9)])
+        return self._seen(np.array([local[0], local[1], max(local[2], 1e-9)])) - self.pixel
+
+    def _seen(self, local: np.ndarray) -> np.ndarray:
+        """A point in the camera's axes, in pixels of the full size: the inverse of `ray`."""
         at = np.asarray(self.lens.img_from_cam(local.reshape(1, 3)))[0]
-        return at / self.to_working - self.pixel
+        return at / self.to_working
+
+    def projected(self, point: np.ndarray) -> tuple[bool, np.ndarray | None]:
+        """Whether the point is in front of the camera, and its pixel of the full size. None
+        behind the camera, and so far off the axis that the lens's distortion folds it back
+        into the picture."""
+        local = (point - self.camera.position) @ self.camera.rotation
+        if not local[2] > 0:
+            return False, None
+        pixel = self._seen(local)
+        back = np.asarray(self.lens.cam_from_img((pixel * self.to_working).reshape(1, 2)))[0]
+        at = local[:2] / local[2]
+        same = np.linalg.norm(back[:2] - at) <= 1e-3 * (1 + np.linalg.norm(at))
+        return True, pixel if same else None
 
 
-def triangulate(views: list[_View]) -> tuple[np.ndarray, float] | str:
+def triangulate(views: list[View]) -> tuple[np.ndarray, float] | str:
     """The point, and the rms of its reprojection in pixels; or why there is none."""
     if len(views) < 2:
         return "seen in fewer than two placed photographs"
@@ -157,7 +173,7 @@ def _summed(values: list[float]) -> dict:
     }
 
 
-def _full_size(record: dict, lens) -> tuple[int, int]:
+def full_size(record: dict, lens) -> tuple[int, int]:
     """The photograph's size, turned the way the lens was solved."""
     width, height = int(record["width"]), int(record["height"])
     if (width > height) != (lens.width > lens.height):
@@ -170,7 +186,7 @@ def _views(
 ) -> tuple[dict, list]:
     """By label, the observations in placed photographs; and what had to be left out."""
     placed = {c.key: c for c in cameras}
-    found: dict[str, list[_View]] = {}
+    found: dict[str, list[View]] = {}
     left_out = []
     taken = set()
     for name, label, pixel in observations:
@@ -192,20 +208,31 @@ def _views(
         except photo.PhotoError as exc:
             left_out.append({"photo": name, "label": label, "why": str(exc)})
             continue
-        size = _full_size(photographs.runs.record(camera.key), lens)
-        found.setdefault(label, []).append(_View(camera, lens, size, pixel))
+        size = full_size(photographs.runs.record(camera.key), lens)
+        found.setdefault(label, []).append(View(camera, lens, size, pixel))
     return found, left_out
+
+
+def left_out_fits(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> dict[str, Fit]:
+    """For each point the fit of all the others; none below four points, or where the others
+    give no fit."""
+    found: dict[str, Fit] = {}
+    for i, label in enumerate(labels):
+        rest = np.arange(len(labels)) != i
+        if len(labels) >= 4 and (fit := alignment.robust(mine[rest], theirs[rest])):
+            found[label] = fit[0]
+    return found
 
 
 def _left_one_out(labels: list[str], mine: np.ndarray, theirs: np.ndarray) -> dict:
     if len(labels) < 4:
         return not_measured("needs four usable points: three to fit and one to test")
-    errors = {}
-    for i, label in enumerate(labels):
-        rest = np.arange(len(labels)) != i
-        found = alignment.robust(mine[rest], theirs[rest])
-        if found:
-            errors[label] = float(np.linalg.norm(found[0](mine[i]) - theirs[i]))
+    fits = left_out_fits(labels, mine, theirs)
+    errors = {
+        label: float(np.linalg.norm(fits[label](mine[i]) - theirs[i]))
+        for i, label in enumerate(labels)
+        if label in fits
+    }
     if not errors:
         return not_measured("no fit without one point")
     return _summed(list(errors.values())) | {"per_point": errors}
@@ -224,10 +251,10 @@ def judged(
     sheet: dict,
     cameras: list[Camera],
     runs: Runs,
-) -> tuple[dict, Fit | None, dict[str, np.ndarray], dict[str, list[_View]]]:
+) -> tuple[dict, Fit | None, dict[str, np.ndarray], dict[str, list[View]], dict[str, np.ndarray]]:
     """What the pass's cameras say of the surveyed points: the figures, the fit of the
     triangulated points onto the surveyed ones, each surveyed point moved into the model by it,
-    and the observations used. The ruler and the Studio both read this."""
+    the observations used, and the triangulated points. The ruler and the Studio both read this."""
     names = sorted({name for name, _, _ in seen})
     pairs, twice = matched(names, given(sheet, runs, cameras), runs)
     views, left_out = _views(seen, pairs, cameras, photo.Photographs(runs, sheet))
@@ -246,6 +273,7 @@ def judged(
                 "photographs": len(mine),
                 "triangulation_reprojection_px": found[1],
             }
+    positions = {label: found[0] for label, found in solved.items()}
     head = {
         "surveyed_points": len(surveyed),
         "observations": len(seen),
@@ -261,7 +289,7 @@ def judged(
         said = not_measured(
             "fewer than three usable points, on a line, or too unlike the surveyed ones"
         )
-        return head | {"per_point": per_point} | said, None, {}, views
+        return head | {"per_point": per_point} | said, None, {}, views, positions
     fit, fitted = found
     residual = np.linalg.norm(fit(mine) - theirs, axis=1)
     reprojection, in_model = [], {}
@@ -281,7 +309,7 @@ def judged(
         "leave_one_out": _left_one_out(labels, mine, theirs),
         "per_point": per_point,
     }
-    return said, fit, in_model, views
+    return said, fit, in_model, views, positions
 
 
 class ControlPoints:
@@ -304,7 +332,7 @@ class ControlPoints:
             return not_measured(why)
         if runs is None:
             return not_measured("no --runs-dir: the photographs' names and sizes are there")
-        said, self.fit, self.in_model, _ = judged(surveyed, seen, sheet, cameras, runs)
+        said, self.fit, self.in_model, _, _ = judged(surveyed, seen, sheet, cameras, runs)
         return said
 
     def to_mesh(self, scene: Scene) -> dict:

@@ -166,6 +166,25 @@ The Report's **Check points** stand first under **What it does not know**
 - The line "No accuracy check" leaves the list only where there is a figure; otherwise it says why
   there is none. The Live page's Photographs panel says the same line, with a link to here.
 - An earlier pass shows its result and offers no change.
+- A point in the table is a button. It opens the point's photographs, the largest offset first: for
+  each, a region about the given pixel with up to three marks named in a legend (**given**, a yellow
+  cross; **model**, a blue circle; **survey**, a pink square), the model's distance from given in
+  pixels of the full-size photograph, the copy it is cut from, and **Whole photograph**. **Show on
+  the model** opens the Live page with the layer on and the view turned to the point.
+- Where the pass found the printed scale sheet, **Printed scale sheet** follows. **Show it in the
+  photographs** looks again, says that it is a fresh look and not the pass's record, and lists each
+  length (on the sheet, in the model) and each marker's photographs with its four corners and their
+  offset.
+
+## Check points on the model
+
+With check points given, the view's toolbar and the Layers list offer **Check points**, on until
+switched off. Each usable point is a button at its triangulated position with its label: a circle up
+to the median error, a square up to three times it, a diamond with "!" beyond, a grey circle with no
+independent figure. A thin line runs from the model's position towards the survey's, lengthened by a
+factor the legend states when it would not be seen. The legend gives each step's lengths and lists
+the points not drawn. A point opens its photographs. The layer is drawn only on the model of the
+full pass the points were judged on, and not under the plan.
 
 ## Live view
 
@@ -884,6 +903,9 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.40, 2026-12-31.** Check points are seen on their photographs and on the model, and the
+  printed scale sheet on its photographs ([Check points on the report](#check-points-on-the-report),
+  [Check points on the model](#check-points-on-the-model)).
 - **v0.39, 2026-12-31.** Surveyed check points are given on the Report, which says the error at
   points left out of the fit ([Check points on the report](#check-points-on-the-report)).
 - **v0.38, 2026-12-31.** A failed or cancelled pass is tried again from the Jobs page, and a run
