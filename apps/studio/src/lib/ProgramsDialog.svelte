@@ -3,7 +3,7 @@
   // makers, and then the same pass is sent.
   import { onMount, untrack } from 'svelte';
   import { api, subscribeStudio, type NeededProgram, type Program } from './api.ts';
-  import { dialogTitle, sendWaiting, sizeWords, standing } from './programs.ts';
+  import { dialogTitle, downloading, sendWaiting, sizeWords, standing } from './programs.ts';
   import { dropAsk, waiting } from './programs.svelte.ts';
   import ProgramProgress from './ProgramProgress.svelte';
   import Dialog from './ui/Dialog.svelte';
@@ -57,8 +57,10 @@
   }
   async function close() {
     over = true;
+    // Before the ask is dropped: what this dialog knows is read through it.
+    const running = downloading(at.programs);
     dropAsk();
-    for (const p of at.programs.filter((x) => x.download)) await api.cancelDownload(p.name).catch(() => {});
+    for (const name of running) await api.cancelDownload(name).catch(() => {});
   }
   function leave() {
     // A press beside the dialog must not throw away a download under way.

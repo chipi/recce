@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computerWords, computesHere, hereFor, neededBy, progressWords, sendWaiting, standing, stateWords } from '../src/lib/programs.ts';
+import { computerWords, computesHere, downloading, hereFor, neededBy, progressWords, sendWaiting, standing, stateWords } from '../src/lib/programs.ts';
 import { additions } from '../src/lib/additions.ts';
 import { shownSteps } from '../src/lib/setup.ts';
 import type { NeededProgram, NodesView, Program, SetupView, ThisComputer } from '../src/lib/api.ts';
@@ -77,4 +77,10 @@ test('the pass that waits is sent once, also when its sender is reached only thr
   assert.throws(again);
   assert.equal(sendWaiting(holder), undefined);
   assert.equal(sent, 1);
+});
+
+test('cancel stops the downloads under way, by names taken before the ask is dropped', () => {
+  const d = { phase: 'downloading' as const, done: 1, total: 2 };
+  assert.deepEqual(downloading([{ name: 'openmvs', download: d }, { name: 'brush', download: null }]), ['openmvs']);
+  assert.deepEqual(downloading([]), []);
 });

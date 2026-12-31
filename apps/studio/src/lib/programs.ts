@@ -45,6 +45,9 @@ export function sendWaiting(holder: { ask: { again: () => unknown } | null }): u
   return ask?.again();
 }
 
+/** The names of the programs whose download is under way: what "Cancel" has to stop. */
+export const downloading = (programs: Pick<Program, 'name' | 'download'>[]) => programs.filter((p) => p.download).map((p) => p.name);
+
 /** A program's state in a word or two, for Settings. */
 export function stateWords(p: Program): string {
   if (p.download) return progressWords(p.download);
