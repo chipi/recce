@@ -24,6 +24,7 @@ class Inputs:
     transform: Path | None = None
     control_points: Path | None = None
     control_observations: Path | None = None
+    point_roles: Path | None = None
     kind: str | None = None
 
     def files(self) -> dict[str, str]:
@@ -33,6 +34,7 @@ class Inputs:
             "transform": self.transform,
             "control_points": self.control_points,
             "control_observations": self.control_observations,
+            "point_roles": self.point_roles,
         }
         return {name: path.name for name, path in given.items() if path}
 
@@ -51,6 +53,8 @@ class Measuring:
     ) -> None:
         if (inputs.control_points is None) != (inputs.control_observations is None):
             raise ValueError("give both --check-points and --check-observations")
+        if inputs.point_roles is not None and inputs.control_points is None:
+            raise ValueError("--point-roles needs --check-points and --check-observations")
         self.inputs = inputs
         fit = None
         self.cameras = not_measured("no --reference-cameras given")
@@ -59,7 +63,13 @@ class Measuring:
         self.control = None
         if inputs.control_points:
             self.control = ControlPoints(
-                inputs.control_points, inputs.control_observations, sheet, cameras, why, runs
+                inputs.control_points,
+                inputs.control_observations,
+                sheet,
+                cameras,
+                why,
+                runs,
+                inputs.point_roles,
             )
         self.surface = Surface(inputs.surface) if inputs.surface else None
         self.meshes: dict[str, dict] = {}

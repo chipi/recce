@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 **Date:** 2026-12-31
+**Superseded in part:** [ADR-0049](ADR-0049-control-points-place-a-model-when-it-is-read.md) supersedes "check
+points only": some points place the model.
 **TA anchor:** [RC-TA §contracts/engine-api](RC-TA.md#contractsengine-api)
 
 ## Context
