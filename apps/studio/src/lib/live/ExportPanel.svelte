@@ -10,7 +10,7 @@
   import ProductIcon from '../ProductIcon.svelte';
   import DownloadSimple from 'phosphor-svelte/lib/DownloadSimpleIcon';
 
-  let { store, placed = false }: { store: ProjectStore; placed?: boolean } = $props();
+  let { store, placed = false, covers = '' }: { store: ProjectStore; placed?: boolean; covers?: string } = $props();
   const plain = [
     { id: 'obj', label: 'OBJ', note: 'with textures: Blender, Sketchfab, most tools' },
     { id: 'glb', label: 'GLB', note: 'one file, textures inside' },
@@ -127,7 +127,7 @@
           <p class="note">The print is closed and rests flat; a model larger than the bed is cut into pieces that fit.</p>
         {/if}
       </fieldset>
-      {#if placed}<p class="note">The files are in the model's own frame, not the survey's. OBJ, GLB and PLY come with placement.json, which says how to move them there.</p>{/if}
+      {#if placed}<p class="note">The files are in the model's own frame, not the survey's. OBJ, GLB and PLY come with placement.json, which says how to move them there.{#if covers} {covers}{/if}</p>{/if}
       <div class="acts">
         <button class="btn" type="button" onclick={() => (open = false)}>Close</button>
         <button class="btn primary" type="submit" disabled={busy || !formats.length || unready}>{busy ? 'Preparing…' : 'Export'}</button>

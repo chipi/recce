@@ -28,7 +28,7 @@ from recon.project.store import atomic_write, now_iso
 from recon.ruler import control_points, names
 from recon.ruler.load import Reconstruction, Runs, cameras_of
 from recon.safe import UnsafeNameError
-from recon.service import pass_record, point_words
+from recon.service import pass_record, point_words, products
 from recon.service.runtime import ProjectRuntime
 from recon.similarity import spread
 
@@ -57,6 +57,7 @@ _UNKEPT = "the kept file could not be read"
 _READ = ("source_name", "name", "width", "height", "pose", "intrinsics", "tracking_state")
 # No agreement of sizes is said finer than this, whatever the points resolve.
 _LEAST_PERCENT = 0.05
+_UNJUDGED = "cannot be judged: the other points lie nearly on a line"
 _NEAR_LINE_SAID = (
     "The points lie nearly on a line: the figure says nothing of the model away from that line."
 )
@@ -78,6 +79,20 @@ _PRIVATE = (
     "errors",
     "left_out_errors",
 )
+
+# The products of the fused surface, and what a person calls each kind.
+_FUSED = ("mesh", "mesh_ply", "mesh_textured")
+_KINDS = {
+    "mesh_dense": "dense mesh",
+    "points": "point cloud",
+    "splat": "splat",
+    "mesh": "fused mesh",
+    "mesh_textured": "textured mesh",
+}
+_MOST_CACHED = 64
+_passes: dict[str, int] = {}  # the full passes of each project last recorded
+_noting: dict[str, threading.Lock] = {}
+_recording: list[threading.Thread] = []
 
 _cache: OrderedDict[tuple, dict] = OrderedDict()
 _cache_lock = threading.Lock()
@@ -147,9 +162,9 @@ def roles_in_force(project: Project, surveyed: dict, seen: list) -> dict:
     kept, error = _kept_roles(project)
     default = control_points.default_roles(surveyed, seen)
     if kept is None:
-        roles, chosen, coords = default, "default", {}
+        roles, chosen, coords, by_hand = default, "default", {}, {}
     else:
-        chosen, coords = kept["chosen"], kept["coords"]
+        chosen, coords, by_hand = kept["chosen"], kept["coords"], kept["by_hand"]
         # A person who holds no point back has not asked for the new ones to be held.
         hold = not (chosen == "person" and "check" not in kept["roles"].values())
         roles = control_points.default_roles(surveyed, seen, kept["roles"], hold)
@@ -158,12 +173,13 @@ def roles_in_force(project: Project, surveyed: dict, seen: list) -> dict:
         for label, value in coords.items()
         if label in surveyed and value != control_points.coordinates_hash(surveyed[label])
     ]
-    moved = {n: r for n, r in roles.items() if default.get(n) != r} if chosen == "person" else {}
+    moved = {n: r for n, r in by_hand.items() if roles.get(n) == r and default.get(n) != r}
     return {
         "placed": bool(kept and kept["placed"]),
         "chosen": chosen,
         "roles": roles,
         "coords": coords,
+        "by_hand": by_hand,
         "changed": sorted(changed),
         "moved": moved,
         "error": error,
@@ -171,15 +187,23 @@ def roles_in_force(project: Project, surveyed: dict, seen: list) -> dict:
 
 
 def _write_roles(
-    project: Project, placed: bool, chosen: str, roles: dict, coords: dict, surveyed: dict
+    project: Project,
+    placed: bool,
+    chosen: str,
+    roles: dict,
+    coords: dict,
+    surveyed: dict,
+    by_hand: dict | None = None,
 ) -> None:
-    """`coords` are the hashes roles were given at; a point without one gets today's."""
+    """`coords` are the hashes roles were given at; a point without one gets today's. `by_hand`
+    is what the person changed, as their own record."""
     said = {
         "format": 1,
         "placed": placed,
         "chosen": chosen,
         "roles": roles,
         "coords": {n: coords.get(n) or control_points.coordinates_hash(surveyed[n]) for n in roles},
+        "by_hand": by_hand or {},
     }
     atomic_write(_file(project, ROLES_FILE, write=True), json.dumps(said).encode())
 
@@ -199,14 +223,15 @@ def set_roles(project: Project, placed: bool, changes: dict[str, str] | None) ->
         now = roles_in_force(project, surveyed, seen)
         default = control_points.default_roles(surveyed, seen)
         if changes is None:
-            roles, chosen, coords = default, "default", {}
+            roles, chosen, coords, by_hand = default, "default", {}, {}
         else:
             roles = dict(sorted((now["roles"] | changes).items()))
-            chosen = now["chosen"]
+            chosen, by_hand = now["chosen"], now["by_hand"]
             if changes:
-                chosen = "person" if roles != default else "default"
+                by_hand = {n: r for n, r in (by_hand | changes).items() if default.get(n) != r}
+                chosen = "person" if by_hand else "default"
             coords = {n: v for n, v in now["coords"].items() if n not in changes}
-        _write_roles(project, placed, chosen, roles, coords, surveyed)
+        _write_roles(project, placed, chosen, roles, coords, surveyed, by_hand)
     project.log(f"check points: {'placing the model' if placed else 'not placing the model'}")
 
 
@@ -255,9 +280,15 @@ def put(project: Project, points: str | None, observations: str | None, unit: st
             roles = control_points.default_roles(surveyed, seen)
             _write_roles(project, True, "default", roles, {}, surveyed)
         elif kept is not None:
-            now = roles_in_force(project, surveyed, seen)
-            _write_roles(project, kept["placed"], kept["chosen"], now["roles"], kept["coords"],
-                         surveyed)  # fmt: skip
+            roles = roles_in_force(project, surveyed, seen)["roles"]
+            # Under the default choice, points added or gone give the default afresh: the check
+            # points of the old set alone would all fall among the new ones.
+            found = set(control_points.candidates(surveyed, seen))
+            others = found - set(kept["roles"]) or set(kept["roles"]) - set(surveyed)
+            if kept["chosen"] == "default" and others:
+                roles = control_points.default_roles(surveyed, seen)
+            _write_roles(project, kept["placed"], kept["chosen"], roles, kept["coords"],
+                         surveyed, kept["by_hand"])  # fmt: skip
     project.log(f"check points given: {len(surveyed)} points, {len(seen)} observations")
 
 
@@ -402,14 +433,9 @@ def _computed(
                 "pixels": found.get("triangulation_reprojection_px"),
             }
         )
-    error = None
-    if left:
-        values = np.array(list(left.values()))
-        error = {
-            "median": float(np.median(values)),
-            "max": float(values.max()),
-            "points": len(values),
-        }
+    if placement is None:
+        _say_unjudged(rows, control_points.unjudged(labels, theirs))
+    error = _figure(left)
     near_line, floor = False, None
     if fit:
         used = np.array([surveyed[label] for label, f in said["per_point"].items()
@@ -446,6 +472,19 @@ def _computed(
     return found if placement is None else _as_placed(found, placement, surveyed, positions, plan)
 
 
+def _figure(left: dict[str, float]) -> dict | None:
+    if not left:
+        return None
+    values = np.array(list(left.values()))
+    return {"median": float(np.median(values)), "max": float(values.max()), "points": len(values)}
+
+
+def _say_unjudged(rows: list[dict], labels: list[str]) -> None:
+    for row in rows:
+        if row["usable"] and row["label"] in labels:
+            row["why"] = _UNJUDGED
+
+
 def _as_placed(found: dict, placement: dict, surveyed: dict, positions: dict, plan: dict) -> dict:
     """The result of a model placed on its control points: the figures are the check points',
     and no error of a control point stands beside them unless it stands out."""
@@ -461,6 +500,7 @@ def _as_placed(found: dict, placement: dict, surveyed: dict, positions: dict, pl
         if not row["usable"]:
             continue
         row["why"] = None
+    _say_unjudged(found["points"], placement["unjudged"])
     fit, relative, origin = placement["fit"], None, None
     control = [surveyed[n] for n in placement["used"]["control"]]
     if fit is not None:
@@ -549,10 +589,49 @@ def judged(project: Project, folder: Path | None) -> dict | None:
             log.warning("%s: its check points are not judged", folder, exc_info=True)
             return _unjudged(_UNREADABLE, len(surveyed))
         with _cache_lock:
+            # One entry a pass, and room for every pass of a project.
+            for old in [k for k in _cache if k[1][0] == key[1][0]]:
+                del _cache[old]
             _cache[key] = found
-            while len(_cache) > _CACHED:
+            room = min(_MOST_CACHED, max([_CACHED, *_passes.values()]))
+            while len(_cache) > room:
                 _cache.popitem(last=False)
     return found
+
+
+def _apart(folder: Path) -> tuple[str, ...] | None:
+    """The kinds of a pass's products, where the cameras, and so a placement, do not share a
+    frame with its fused surface: the solve has a frame of its own, or could not be put in the
+    device's. None where the pass has one frame."""
+    sheet = products.document(folder / "datasheet.json")
+    listed = sheet.get("products")
+    entries = {
+        p["kind"]: p
+        for p in (listed if isinstance(listed, list) else [])
+        if isinstance(p, dict) and isinstance(p.get("kind"), str)
+    }
+    if "mesh" not in entries:  # no fused surface: all of it is the cameras'
+        return None
+    sfm = sheet.get("sfm") if isinstance(sheet.get("sfm"), dict) else {}
+    mesh = sheet.get("mesh") if isinstance(sheet.get("mesh"), dict) else {}
+    fused = entries["mesh"].get("frame")
+    apart = "scale" in sfm or "upright" in sfm or sfm.get("frame_from") == "none"
+    for kind, entry in entries.items():
+        if kind not in _FUSED:
+            apart |= entry.get("frame") not in (None, fused)
+            apart |= entry.get("unit") == "model units" and mesh.get("unit") == "m"
+    return tuple(entries) if apart else None
+
+
+def _covers(kinds: tuple[str, ...]) -> str:
+    """Which products a placement of a pass with two frames covers, and which not."""
+    inside = [f"the {name}" for k, name in _KINDS.items() if k in kinds and k not in _FUSED]
+    outside = [f"the {name}" for k, name in _KINDS.items() if k in kinds and k in _FUSED]
+    why = f"{'it was' if len(outside) == 1 else 'they were'} built in another frame."
+    others = outside[0] if len(outside) == 1 else f"{', '.join(outside[:-1])} or {outside[-1]}"
+    if not inside:
+        return f"The placement covers no product of this pass, not {others}: {why}"
+    return f"The placement covers {point_words.listed(inside)}, not {others}: {why}"
 
 
 def size_said(result: dict, unit: str, factor: float | None) -> dict:
@@ -634,6 +713,8 @@ def _size_of(
     """How the model's own size, without the points and without a typed distance, compares."""
     from recon.service import measure_api  # it asks this module for the points' size
 
+    if folder is not None and _apart(folder):  # the two sizes are of two frames
+        return {"state": "no-fit", "percent": None, "words": ""}
     factor = None
     if folder is not None:
         factor = measure_api.Scales(project, live).pass_scale(folder.name)
@@ -699,7 +780,12 @@ def _said(
         placement, unit, result.get("errors", {}), result.get("left_out_errors", {})
     )
     size = {"state": "no-fit", "percent": None, "words": ""}
-    if folder is not None and result["model_unit_in_points"] is not None:
+    kinds = None if folder is None else _apart(folder)
+    if kinds and placement["state"] in ("placed", "size-only"):
+        # The view shows the fused surface, which the survey's up is not of.
+        placement |= {"up": None, "covers": _covers(kinds)}
+        placement["notes"] = [placement["covers"], *placement["notes"]]
+    if not kinds and folder is not None and result["model_unit_in_points"] is not None:
         from recon.service import measure_api
 
         scales = measure_api.Scales(project, live)
@@ -758,7 +844,7 @@ def points_scale(project: Project, rec: str) -> dict | None:
         return None
     folder = project.reconstruction(rec)
     found = None if folder is None else _placement_of(project, folder)
-    if found is None or (unit := _unit(project)) == "unknown":
+    if found is None or (unit := _unit(project)) == "unknown" or _apart(folder):
         return None
     result, placement = found
     return {
@@ -768,11 +854,17 @@ def points_scale(project: Project, rec: str) -> dict | None:
     }
 
 
-def export_placement(project: Project, rec: str, mm_per_unit: float | None) -> dict | None:
-    """What goes beside an exported model of a placed pass: the way from the files to the survey."""
+def export_placement(
+    project: Project, rec: str, mm_per_unit: float | None, source: str
+) -> dict | None:
+    """What goes beside an exported model of a placed pass: the way from the files to the survey.
+    `source` is the kind of product exported: none for one that is not in the cameras' frame, nor
+    for a true size taken from another frame's."""
     folder = project.reconstruction(rec)
     found = None if folder is None else _placement_of(project, folder)
     if found is None or found[1]["state"] != "placed":
+        return None
+    if _apart(folder) and (source in _FUSED or mm_per_unit is not None):
         return None
     placement = found[1]
     fit = placement["fit"]
@@ -799,9 +891,11 @@ def _record_block(project: Project, folder: Path) -> dict | None:
         now = roles_in_force(project, *_parsed(points, observations))
     except (OSError, ValueError):
         return None
+    kinds = _apart(folder)
     return {
         "roles": now["roles"],
         "chosen": now["chosen"],
+        **({"covers": _covers(kinds)} if kinds else {}),
         "files": {
             "points": hashlib.sha256(points.encode()).hexdigest(),
             "observations": hashlib.sha256(observations.encode()).hexdigest(),
@@ -825,18 +919,46 @@ def record_points(project: Project, rec: str) -> None:
     """The record of a pass says what places it now (ADR-0042); nothing where it keeps none."""
     try:
         folder = project.reconstruction(rec)
-        if folder is not None and pass_record.read(folder) is not None:
-            pass_record.note_points(project, rec, _record_block(project, folder))
+        if folder is None:
+            return
+        with _cache_lock:
+            noting = _noting.setdefault(str(folder), threading.Lock())
+        # Whoever writes last has read the points last.
+        with noting:
+            if pass_record.read(folder) is not None:
+                pass_record.note_points(project, rec, _record_block(project, folder))
     except Exception:  # the roles are kept; the record is behind
         log.warning("the record of %s was not updated", rec, exc_info=True)
 
 
 def record_all(project: Project) -> None:
+    """The records of every full pass: the shown one's now, the others' after the answer, as each
+    takes a computation of its own."""
     with project.db() as conn:
         sql = "select id from reconstructions where kind = 'full' and status = 'done'"
         found = [row["id"] for row in conn.execute(sql)]
-    for rec in found:
-        record_points(project, rec)
+    with _cache_lock:
+        _passes[str(project.path)] = len(found)
+    latest = project.latest_reconstruction("full", status="done")
+    shown = None if latest is None else latest.name
+    if shown is not None:
+        record_points(project, shown)
+    if not (others := [rec for rec in found if rec != shown]):
+        return
+    later = threading.Thread(
+        target=lambda: [record_points(project, rec) for rec in others], daemon=True
+    )
+    with _cache_lock:
+        later.start()
+        _recording[:] = [t for t in _recording if t.is_alive()] + [later]
+
+
+def wait_for_records() -> None:
+    """Until every record asked for is written."""
+    with _cache_lock:
+        asked = list(_recording)
+    for thread in asked:
+        thread.join()
 
 
 class RolesBody(BaseModel):
