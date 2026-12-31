@@ -55,7 +55,7 @@ FreeType under its own FTL and not GPL-2.0.
 | Duty | From | How it is met |
 |---|---|---|
 | The GPL text travels with the package | GPL | `COPYING` in the app's resources, put there by the build |
-| Every part and its terms are named | all | `licenses/THIRD-PARTY.md` and `third-party.json`, written from what is in the package (`scripts/bundle_licences.py`) |
+| Every part and its terms are named | all | `licenses/THIRD-PARTY.md` and `third-party.json`, written from what is in the package (`src/recon/licences.py`) |
 | Each part's own notice and licence text travel with it | permissive, LGPL, MPL, OFL | Left where the part's maker put them: its `.dist-info` folder, `electron-licenses/`, `studio-ui/licenses/` |
 | The source of the package is offered | GPL, LGPL, MPL | Recce's source is the release's tag in this repository. Every other part is unchanged and its source is its maker's, at the version the list names |
 | A person can replace an LGPL library with their own build | LGPL | Each is a separate file in the package. See the open point on signing |

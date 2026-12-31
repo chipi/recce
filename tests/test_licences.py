@@ -1,21 +1,12 @@
 """The list of what the desktop app carries: every package and native library, on what terms, and
 which of those are not permissive."""
 
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "bundle_licences.py"
-
-
-@pytest.fixture(scope="module")
-def licences():
-    spec = importlib.util.spec_from_file_location("bundle_licences", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from recon import licences
 
 
 def _package(site: Path, name: str, lines: str, files: dict[str, str] | None = None) -> None:
@@ -43,11 +34,11 @@ def _package(site: Path, name: str, lines: str, files: dict[str, str] | None = N
         ("Some terms of our own", None),
     ],
 )
-def test_terms_are_told_apart(licences, said, permissive):
+def test_terms_are_told_apart(said, permissive):
     assert licences.permissive(said) is permissive
 
 
-def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
+def test_every_package_and_library_is_listed_with_its_terms(tmp_path):
     site = tmp_path / "site"
     _package(site, "plain", "License-Expression: MIT", {"plain/a.py": ""})
     _package(site, "certs", "Classifier: License :: OSI Approved :: Mozilla Public License 2.0")
@@ -95,7 +86,7 @@ def test_every_package_and_library_is_listed_with_its_terms(tmp_path, licences):
     assert "| library copyleft | LGPL |" in top and "| network copyleft |" not in top
 
 
-def test_the_kind_of_terms_takes_the_lighter_of_a_choice_and_the_heavier_of_a_sum(licences):
+def test_the_kind_of_terms_takes_the_lighter_of_a_choice_and_the_heavier_of_a_sum():
     assert licences.family("LGPL-2.1 OR CDDL-1.0") == "library copyleft"
     assert licences.family("FTL OR GPL-2.0") == "permissive"
     assert licences.family("MIT AND GPL-2.0-or-later") == "program copyleft"

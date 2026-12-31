@@ -99,6 +99,8 @@ back. See [Back up a catalog](../guide/backup.md).
 
 ## Also new
 
+- The Studio has an **About** page with the version and **Copy details** for a bug report, and a
+  **Licences** page that lists every part it carries.
 - A new project chooses its workflow from the first photographs that arrive: only videos, only RAW
   files, a capture of the iPhone app, or anything else. Your own choice always stands.
 - The "±" of a length counts how exactly its two points were picked and holds 19 times in 20, if the

@@ -8,7 +8,7 @@ import { contentSecurityPolicy, fromStudio, isStudioUrl, mayNavigate, mayOpenExt
 import { pollJobs, reduceJobs, trayText } from './lib/jobs.mjs';
 import { refusedStart } from './lib/launch.mjs';
 import { STOP_MS } from './lib/limits.mjs';
-import { appMenu, phonesItems, trayItems } from './lib/menu.mjs';
+import { appMenu, helpItems, phonesItems, trayItems } from './lib/menu.mjs';
 import { createPhones, NOT_CONFIRMED, phonesQuestion, SWITCH_ON } from './lib/phones.mjs';
 import { addressesOf, choosePort, isTaken, PHONE_PORT, PHONE_PORT_TAKEN } from './lib/port.mjs';
 import { quitGuard } from './lib/quit.mjs';
@@ -320,7 +320,8 @@ function setMenus() {
   if (!tray) return;
   const items = () => phonesItems(phones.state(), (on) => void switchPhones(on));
   tray.setContextMenu(Menu.buildFromTemplate(trayItems({ phones: items(), open: () => showWindow(), quit: () => app.quit() })));
-  if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu({ name: app.name, phones: items() })));
+  const help = helpItems({ show: showWindow, openExternal: (url) => void shell.openExternal(url) });
+  if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu({ name: app.name, phones: items(), help })));
 }
 
 async function changePhones(on, from) {
