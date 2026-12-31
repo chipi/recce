@@ -1,6 +1,6 @@
 <script lang="ts">
   // The measurements of the project and where the model's size comes from (beside the layers).
-  import { formatMetres, lengthNote, lengthText, ownScale, plusMinus, sizeMeta, type Measurement } from '../measure.ts';
+  import { formatMetres, lengthNote, lengthText, ownScale, plusMinus, sizeMeta, trustWords, type Measurement } from '../measure.ts';
   import type { Measurer } from '../measurer.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import Segmented from '../ui/Segmented.svelte';
@@ -13,6 +13,7 @@
   let { measurer, onframe }: { measurer: Measurer; onframe: (m: Measurement) => void } = $props();
   const scale = $derived(measurer.store.scale);
   const own = $derived(ownScale(scale));
+  const given = $derived(trustWords(scale));
   let doomed = $state('');
 </script>
 
@@ -63,8 +64,8 @@
           label="Which scale to use"
           value={scale.trust}
           options={[
-            { id: 'model', label: `${own} scale`, title: "Keep the model's own scale; the distances check it" },
-            { id: 'reference', label: 'Your distance', title: 'Size the model from the distances you gave' }
+            { id: 'model', label: `${own} scale`, title: given.check },
+            { id: 'reference', label: given.label, title: given.title }
           ]}
           onchange={(id) => measurer.trust(id as 'model' | 'reference')}
         />
