@@ -8,8 +8,8 @@ Writes `THIRD-PARTY.md` (the package's own terms, what each kind of licence asks
 permissive or not known, then everything) and `third-party.json`. The licence texts stay where their
 packages put them.
 
-The Studio gives the same list (`inventory`): a packaged app the file written here, a run from
-source what its environment holds.
+The Studio gives the same list (`inventory`): a packaged app, a node or a server the file written
+here, a run from source what its environment holds.
 """
 
 from __future__ import annotations
@@ -280,12 +280,28 @@ GPL_TEXT = Path(__file__).with_name("GPL-3.0.txt")
 
 
 def shipped() -> Path:
-    """Where a packaged app keeps the list its build wrote, beside the engine that runs it."""
+    """Where a build keeps the list it wrote, beside the engine that runs it."""
     return Path(sys.prefix).parent / "licenses" / "third-party.json"
 
 
-def packaged() -> bool:
-    return shipped().is_file()
+def shipped_list() -> dict | None:
+    """What the build of this installation wrote: the desktop app's, a node's or a server's.
+    None from source, and where the file cannot be read."""
+    try:
+        found = json.loads(shipped().read_text())
+        return found if {"package", "components"} <= found.keys() else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def packaged(found: dict | None = None) -> bool:
+    """Whether this is the desktop app, whose list alone names the shell it comes in: a node's or
+    a server's build writes a list too, and is installed, not packaged."""
+    found = found or shipped_list()
+    try:
+        return any(e["name"] == "Electron" for e in (found or {}).get("components", []))
+    except (TypeError, KeyError):
+        return False
 
 
 def families(parts: list[dict]) -> list[dict]:
@@ -301,14 +317,11 @@ def families(parts: list[dict]) -> list[dict]:
 def inventory(studio: Path | None = None) -> dict:
     """What this Studio carries. A run from source passes nothing on, so it names no terms for a
     package."""
-    said, found = "environment", None
-    if packaged():
-        try:
-            found = json.loads(shipped().read_text())
-            said = "package" if {"package", "components"} <= found.keys() else said
-        except (OSError, ValueError, AttributeError):
-            found = None
-    if said == "environment":
+    found = shipped_list()
+    said = "environment"
+    if found is not None:
+        said = "package" if packaged(found) else "installation"
+    else:
         found = {"package": None, "components": components(_site(), studio, None)}
     return {
         "from": said,
