@@ -180,6 +180,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("PUT", "/api/v1/projects/{project_id}/scale-reference"): "owner",
     ("DELETE", "/api/v1/projects/{project_id}/scale-references/{rid}"): "owner",
     ("PUT", "/api/v1/projects/{project_id}/check-points"): "owner",
+    ("PUT", "/api/v1/projects/{project_id}/check-points/roles"): "owner",
     ("GET", "/api/v1/projects/{project_id}/marker-sheet"): "owner",
     ("DELETE", "/api/v1/projects/{project_id}/check-points"): "owner",
     ("POST", "/api/v1/develop/presets"): "owner",

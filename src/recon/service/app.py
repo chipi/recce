@@ -1897,6 +1897,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @protected.get("/projects/{project_id}/model-export")
     def model_export(
+        request: Request,
         project_id: str,
         formats: str = "obj",
         product: str | None = None,
@@ -1951,8 +1952,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 unit = "model units" if mm_per_unit is None else f"millimetres at 1:{scale_ratio}"
                 said = {"points": {"count": pointcloud.header(cloud).count, "unit": unit}}
             meshes = [f for f in asked if f != "points"]
+            placing = None
+            if phone_of(request) is None:  # where the survey is stays with the Studio's owner
+                placing = check_points.export_placement(project, rec.name, mm_per_unit)
             data, report = model_export_mod.export(
-                source, project.path.name, meshes, spec, also=said
+                source, project.path.name, meshes, spec, also=said, placement=placing
             )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -4672,7 +4676,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         own = str((sheet.get("scale") or {}).get("statement") or "")
         if said := share_mod.scale_sentence(found, own):
             sheet = {**sheet, "scale": {"statement": said}}
-            if found["state"] == "from-reference":
+            if found["state"] in ("from-reference", "from-points"):
                 sheet["limits"] = measure_api.sized_limits(sheet.get("limits"))
         sheet = check_points.in_sheet(project, rec, sheet)
         try:
@@ -5063,7 +5067,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner, named_pass)
-    check_points.add_routes(protected, project_of, runtime, owner, named_pass)
+    check_points.add_routes(
+        protected, project_of, runtime, owner, named_pass, lambda request: phone_of(request) is None
+    )
     sheet_look.add_routes(protected, project_of, named_pass, owner)
     photo_views.add_routes(protected, project_of, named_pass)
     passes_of_phones = phone_passes.Studio(

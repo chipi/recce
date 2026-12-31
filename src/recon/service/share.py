@@ -38,6 +38,11 @@ def scale_sentence(found: dict, own: str) -> str | None:
     """What a share's card says of the size, at the time of publishing, when its author gave a
     distance: None leaves the datasheet's own statement. `found` is the Studio's effective scale,
     `own` the model's statement. A viewer is not told it was measured: nobody here did."""
+    if found["state"] == "from-points":
+        shown = found["uncertainty"]
+        if shown is None:
+            return "Size from surveyed control points, not checked."
+        return f"Size from surveyed control points (±{scale.SHOWN_SIGMAS * shown * 100:.1f}%)."
     n = found.get("references") or 0
     if not n:
         return None

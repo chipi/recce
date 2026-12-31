@@ -132,8 +132,50 @@ _GPS = "the GPS in the photographs' files"
 _GPS_STATEMENT = "Metres from the GPS in the photographs' files; not checked against a reference."
 
 
+# Who says what the model's own metres are, before "... longer".
+_OWN_SAYS = {
+    "exact poses": "The exact poses say",
+    "the phone's positions": "The phone's positions say",
+    "the printed markers": "The printed markers say",
+    _GPS: "The GPS in the photographs' files says",
+}
+
+
+def has_size(base_state: str) -> bool:
+    """Whether a reconstruction is in metres by itself."""
+    return base_state in _METRIC
+
+
 def _percent(fraction: float) -> str:
     return f"{abs(fraction) * 100:.1f}%"
+
+
+def _against(who: str, source: float, points: float) -> str:
+    """What another source of size says of a length the points give."""
+    apart = source / points - 1
+    if abs(apart) < 0.0005:
+        return f"{who} the same within 0.1%."
+    return f"{who} {_percent(apart)} {'longer' if apart > 0 else 'shorter'}."
+
+
+def _from_points(
+    points: dict, named: str, own: str | None, found: Combined | None, references: int
+) -> dict:
+    said = ["The size comes from the control points."]
+    if own is not None:
+        said.append(_against(_OWN_SAYS[named], 1.0, points["factor"]))
+    if found is not None:
+        who = "Your distance says" if references == 1 else "Your distances say"
+        said.append(_against(who, found.factor, points["factor"]))
+    return {
+        "state": "from-points",
+        "factor": points["factor"],
+        "uncertainty": points["relative"],
+        "checked": points["relative"] is not None,
+        "disagreement": found.factor / points["factor"] - 1 if found else None,
+        "trust": None,
+        "statement": " ".join(said),
+    }
 
 
 def effective(
@@ -143,11 +185,14 @@ def effective(
     trust: str = "model",
     gps: bool = False,
     said: str | None = None,
+    points: dict | None = None,
 ) -> dict:
     """The one scale every surface shows: the model's own, or the person's distances.
 
     A model already in metres keeps its own scale, and the references are a check of it, unless
-    the person chose to trust them."""
+    the person chose to trust them. Surveyed control points that place the model give its size
+    over all of these (ADR-0049): `points` is their `factor` and `relative` uncertainty, None
+    where no point checks them, and each other source is stated as a difference from them."""
     own = _METRIC.get(base_state)
     # `metric-from-priors` is the phone's tracking or the files' GPS; the words say which.
     gps = gps and own == "metric-from-priors"
@@ -169,6 +214,8 @@ def effective(
         "statement": said
         or (_GPS_STATEMENT if gps else _OWN_STATEMENT.get(own or "", "Size unknown.")),
     }
+    if points is not None:
+        return out | _from_points(points, named, own, found, n)
     if found is None:
         return out
     if not found.agree:
