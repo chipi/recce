@@ -142,11 +142,19 @@ def _lines(angle: float) -> float:
     return min(angle, 180.0 - angle)
 
 
+def _angles(rays: Sequence[np.ndarray]) -> np.ndarray:
+    """`_between` of every ray with every other, as one array: pair by pair, many marks cost
+    seconds."""
+    a = np.array(rays)
+    across = np.linalg.norm(np.cross(a[:, None], a[None, :]), axis=-1)
+    return np.degrees(np.arctan2(across, a @ a.T))
+
+
 def _solve(views: list[View]) -> tuple[np.ndarray | None, str | None]:
     if len(views) < 2:
         return None, "marked in fewer than two photographs"
-    rays = [v.ray() for v in views]
-    if max(_lines(_between(a, b)) for a in rays for b in rays) < LEAST_ANGLE_DEG:
+    angles = _angles([v.ray() for v in views])
+    if np.minimum(angles, 180.0 - angles).max() < LEAST_ANGLE_DEG:
         return None, "its rays are nearly parallel"
     found = triangulate(views)
     return (None, found) if isinstance(found, str) else (found[0], None)
@@ -165,7 +173,7 @@ def position(marks: Sequence[Mark], shots: Mapping[str, Shot], noise_px: float =
     noise_px = _noise(noise_px)
     views = _views(marks, shots)
     rays = [v.ray() for v in views.values()]
-    angle = max(_between(a, b) for a in rays for b in rays) if len(rays) > 1 else None
+    angle = float(_angles(rays).max()) if len(rays) > 1 else None
     point, why = _solve(list(views.values()))
     if point is None:
         return Position(None, why, {}, angle, None, noise_px)
@@ -282,17 +290,33 @@ def guide(
 ) -> Guide:
     """Where this point's own marks say to look in `photograph`: a line from one mark, a ring from
     two or more."""
+    return guides(marks, shots, [photograph], noise_px)[photograph]
+
+
+def guides(
+    marks: Sequence[Mark],
+    shots: Mapping[str, Shot],
+    photographs: Sequence[str],
+    noise_px: float = 1.0,
+) -> dict[str, Guide]:
+    """`guide` for each of `photographs`, with the point's position found once."""
     noise_px = _noise(noise_px)
     views = _views(marks, shots)
-    target = _projector(_shot(shots, photograph))
+    targets = {name: _projector(_shot(shots, name)) for name in photographs}
     if not views:
-        return Guide(why="not marked yet")
+        return dict.fromkeys(targets, Guide(why="not marked yet"))
     if len(views) == 1:
         source = next(iter(views.values()))
-        if photograph in views:
-            return Guide(why="it is marked in this photograph")
-        return _ray_line(source, target)
+        marked = Guide(why="it is marked in this photograph")
+        return {
+            name: marked if name in views else _ray_line(source, target)
+            for name, target in targets.items()
+        }
     found = position(marks, shots, noise_px)
+    return {name: _ring(found, target) for name, target in targets.items()}
+
+
+def _ring(found: Position, target: View) -> Guide:
     if found.point is None:
         return Guide(why=found.why)
     front, pixel = target.projected(found.point)
@@ -320,7 +344,8 @@ def offers(marks: Sequence[Mark], shots: Mapping[str, Shot]) -> tuple[Offer, ...
         return ray / np.linalg.norm(ray)
 
     marked = [towards(v.camera) for v in views.values()]
-    now = max(_lines(_between(a, b)) for a in marked for b in marked)
+    angles = _angles(marked)
+    now = float(np.minimum(angles, 180.0 - angles).max())
     found = []
     for name, shot in shots.items():
         if name in views:
