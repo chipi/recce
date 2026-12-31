@@ -606,6 +606,8 @@ export interface Job {
   stages?: JobStage[];
   warnings?: string[];
   result?: Record<string, unknown> | null;
+  /** In the list, on a failed or cancelled job that can be tried again as it was asked. */
+  retry?: { from_scratch: boolean };
 }
 
 export interface PhotoRef {
@@ -644,6 +646,8 @@ export interface RunRow {
   started_at: string;
   ended_at: string | null;
   photos: number;
+  /** Of an open run: a photograph arrived in the last minute. */
+  receiving?: boolean;
   /** What an import found in its folder; only on a run an import made. */
   import?: ImportCounts;
   /** The capture times an import split its runs by, or `undated`; only on a run an import made. */
@@ -1074,6 +1078,10 @@ export const api = {
   /** The last pass again with these catalogue steps switched on; `redo`: it was out of date. */
   addProducts: (id: string, add: string[]) =>
     request<{ job_id: string; redo: boolean }>(`/projects/${id}/full-pass`, json({ add })),
+  /** A new pass that asks for what this failed or cancelled one did. */
+  retryJob: (id: string, jobId: string) =>
+    request<{ job_id: string }>(`/projects/${id}/jobs/${jobId}/retry`, { method: 'POST' }),
+  endRun: (id: string, runId: string) => request<{ ok: boolean }>(`/projects/${id}/runs/${runId}/end`, { method: 'POST' }),
   cancelJob: (id: string, jobId: string) =>
     request<{ job_id: string; state: JobState }>(`/projects/${id}/jobs/${jobId}/cancel`, { method: 'POST' }),
   jobs: (id: string, signal?: AbortSignal) => request<Job[]>(`/projects/${id}/jobs`, { signal }),

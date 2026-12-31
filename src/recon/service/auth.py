@@ -167,6 +167,7 @@ ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/projects/{project_id}/full-pass"): "owner",
     ("POST", "/api/v1/projects/{project_id}/verify"): "owner",
     ("POST", "/api/v1/projects/{project_id}/jobs/{job_id}/cancel"): "owner",
+    ("POST", "/api/v1/projects/{project_id}/jobs/{job_id}/retry"): "owner",
     ("POST", "/api/v1/projects/{project_id}/shares"): "owner",
     ("DELETE", "/api/v1/projects/{project_id}/shares/{share_id}"): "owner",
     ("POST", "/api/v1/projects/{project_id}/measurements"): "owner",

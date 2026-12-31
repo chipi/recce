@@ -108,6 +108,7 @@ from recon.service import (
     phone_passes,
     programs_api,
     renditions,
+    retry,
     servers,
     servers_api,
     setup_api,
@@ -1743,6 +1744,11 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def project_detail(project_id: str) -> dict:
         project = project_of(project_id)
         detail = project.detail()
+        # Held in memory: after a restart no open run is said to receive until one does.
+        lately = {run for pid, run in traffic.captured(activity.CAPTURE_S) if pid == project.id}
+        for row in detail["runs"]:
+            if row["ended_at"] is None:
+                row["receiving"] = row["run_id"] in lately
         if lost := forgotten.lost_of(project):
             detail["lost"] = lost
         if (rt := runtimes.get(str(project.path))) is not None:
@@ -4288,10 +4294,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         off: tuple[str, ...] = (),
         recorded: str | None = None,
         here: bool = False,
+        ref: dict | None = None,
+        snapshot: dict | None = None,
     ) -> dict:
         """`off`: product steps of the project's workflow this job goes without; an addition
         sets its own. `recorded`: the shipped workflow the job is of, where that is not the
-        project's."""
+        project's. `ref` and `snapshot`: a job tried again keeps its workflow version and its
+        description of the capture."""
         project = project_of(project_id)
         if project.photo_count() == 0:
             raise HTTPException(409, "the project has no photographs")
@@ -4302,7 +4311,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         project.layout.require("originals")
         project.layout.require("results", write=True)
         _refuse_forgotten(project)
-        ref = dict(project.workflow)
+        ref = dict(ref or project.workflow)
         add = _added(body)
         # An addition makes what was named and what the pass holds, not all the workflow has on.
         has_depth = any(p["depth_file"] for p in project.photos())
@@ -4317,6 +4326,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             products, params, resolved = _from_workflow(workflows, ref, steps, project, off)
         # Read now: the workflow may be saved again or deleted while the pass runs.
         used_workflow = workflows.get(ref["id"], ref["version"])
+        asked = {"workflow": {"id": ref["id"], "version": ref["version"]}, "recorded": recorded}
+        asked |= {"off": list(off), **body.model_dump()}
         ref, params = _recorded_as(workflows, recorded, ref, params)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
@@ -4331,6 +4342,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             "full_pass", link["server"], ref | ({"develop": used} if used else {})
         )
         _record_from_scratch(project, job_id, body)
+        retry.keep(project, job_id, **asked)
         products_mod.remember(project, job_id, server={"id": link["id"]})
         chosen = pass_record.begin(project, ref, used_workflow, resolved)
         products_mod.remember(project, job_id, chosen=chosen)
@@ -4351,7 +4363,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             products=wanted,
             params=params,
             leave_out=body.products is None,
-            snapshot=adding.get("snapshot"),
+            snapshot=adding.get("snapshot") or snapshot,
             from_scratch=body.from_scratch,
             keep_cameras="previous" in adding,
         )
@@ -4458,8 +4470,24 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             with_label(j)
             | {"on_server": bool(project.server_job(j["job_id"]))}
             | job_outcome(project, j)
+            | retry.offer(project, j)
             for j in project.jobs()
         ]
+
+    @protected.post("/projects/{project_id}/jobs/{job_id}/retry", dependencies=owner)
+    def retry_job(project_id: str, job_id: str, request: Request) -> dict:
+        with switch_lock:
+            asked, snapshot = retry.asked_of(project_of(project_id), workflows, job_id)
+            body = FullPassBody(**{k: asked[k] for k in FullPassBody.model_fields})
+            return start_full_pass(
+                project_id,
+                body,
+                off=tuple(asked["off"]),
+                recorded=asked["recorded"],
+                here=import_api.is_local(request),
+                ref=asked["workflow"],
+                snapshot=snapshot,
+            )
 
     @protected.delete("/projects/{project_id}/jobs/{job_id}/server", dependencies=owner)
     def delete_server_job(project_id: str, job_id: str) -> dict:

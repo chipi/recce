@@ -68,6 +68,12 @@ join before you wait for a mesh ([how](compare-passes.md#cameras-only-first-prod
 
 The **Jobs** tab shows each stage, why it waits or failed, and **Cancel the job**. A cancelled
 pass keeps its finished stages for the next one. The preview keeps working meanwhile.
+**Try again** on a failed or cancelled job starts a new pass with the same settings and
+photographs; steps already made are reused. If the photographs changed since, start a full pass.
+
+A capture that was never ended (the phone's app was closed, or the phone is gone) stays open. In
+the live view's **Runs** panel, **End run…** ends it. The run takes no more photographs: what a
+phone has not sent yet stays on the phone.
 
 ![The Jobs page with two finished full passes and their stages](../assets/screenshots/studio-jobs.png)
 

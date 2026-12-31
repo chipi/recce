@@ -125,7 +125,8 @@ computer, on the **Jobs** tab. The stage also says **Working on battery**, **Wai
 | **… this Studio ships …: run the install line again** | The node's build is old |
 | **This Studio has no agent build to hand out** (or **server build**) | Run `make dist` in the Recce folder |
 | **This Studio answers only on this computer** | Restart it with `--host` set to an address the other machine reaches |
-| A job **failed** | The **Jobs** tab names the stage and the error. Fix it and start again; photographs stay |
+| A job **failed** | The **Jobs** tab names the stage and the error. Fix it, then press **Try again**; photographs stay |
+| **… has not ended** when a catalog is moved, or **the run is still open** when one is deleted | Finish the capture on the phone, or press **End run…** in the live view's **Runs** panel |
 
 ## A node that rests, or has too little memory
 

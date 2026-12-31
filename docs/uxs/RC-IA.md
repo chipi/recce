@@ -155,6 +155,12 @@ large (3 stops). A cause guessed for one blurred photograph is not repeated here
 
 What the scene (§surfaces/live) shows follows what the project has.
 
+- The **Runs** panel offers **End run…** on a capture that is still open and has had no photograph
+  for a minute, never on an import's run. It asks first: the run takes no more photographs, a phone
+  still capturing into it has to finish and start a new capture, and what it has not sent stays on
+  the phone. A run with nothing in it goes. While a run is open the panel reads the runs again every
+  15 seconds. Under a full pass's numbers an open run the pass does not hold is listed too.
+
 - The view's control switches the pass's products: Textured, Dense (mesh), Dense points, Splat and
   Plain, apart from the Layers list's "Matched points", the sparse set. A splat or a point cloud the
   pass does not have is offered there as "+ Splat" or "+ Points": a confirmation says what runs and
@@ -259,6 +265,15 @@ warning-toned mark beside it, "1 product failed".
   cameras and matched points. An addition that fails leaves the view as it was; its job says why.
 - **Report:** under the headline, "Cameras solved, 226 of 228. Dense mesh failed: ... Splat is
   ready."; "What it does not know" names each missing product and why.
+
+## A job tried again
+
+On the Jobs page a full pass that failed or was cancelled has **Try again**: one press starts a new
+pass that asks for what that one did, with the same photographs, and the card says that steps
+already made are reused (none are for a pass from scratch). The button is off while a job of the
+project waits or runs. It is not on a job the Studio cannot repeat: one started before it kept the
+request. Other photographs or develop settings since are refused in words, which lead to
+**Start a full pass**.
 
 ## The passes of a project
 
@@ -853,6 +868,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.38, 2026-12-31.** A failed or cancelled pass is tried again from the Jobs page, and a run
+  left open is ended from the Live page's Runs panel.
 - **v0.37, 2026-12-31.** A typed "±" means what a shown one does; a GPS-sized model says where its
   lengths' "±" comes from; the setup offers a server and nodes where this computer cannot compute.
 - **v0.36, 2026-12-30.** A new project's workflow is chosen from the first photographs that

@@ -1,6 +1,7 @@
 <script lang="ts">
   // The outliner (RC-M1): layers to show or hide, runs, counts, latencies, what has no place.
-  import type { RunRow } from '../api.ts';
+  import { api, type RunRow } from '../api.ts';
+  import { END_ASK, RUNS_EVERY_MS, mayEnd, openBesides, watchRuns } from '../openRuns.ts';
   import type { Layers } from '../scene.ts';
   import type { ProjectStore } from '../project.svelte.ts';
   import { gridShown, heldKey, runVar } from '../model.ts';
@@ -19,8 +20,16 @@
     store,
     layers = $bindable(),
     fullMesh,
-    catalogRuns = []
-  }: { store: ProjectStore; layers: Layers; fullMesh: boolean; catalogRuns?: RunRow[] } = $props();
+    catalogRuns = [],
+    onruns
+  }: {
+    store: ProjectStore;
+    layers: Layers;
+    fullMesh: boolean;
+    catalogRuns?: RunRow[];
+    /** Reads the runs again; without it none can be ended (an earlier pass is only read). */
+    onruns?: () => Promise<unknown>;
+  } = $props();
   // Every run the catalog holds, with what the preview made of it; a run the preview never saw
   // (an import it could not place) still shows, with its stored count.
   const runRows = $derived.by(() => {
@@ -42,10 +51,37 @@
   });
   const res = $derived(store.results);
   const full = $derived(res.source === 'pass');
+  // A pass lists the runs it was made of: a capture still open is listed with them, to be ended.
   const shownRuns = $derived(
-    full ? res.runs.map((r) => ({ id: r.id, i: Math.max(0, store.s.runs.indexOf(r.id)), stored: r.of ?? 0, placed: r.placed, confirmed: 0, imported: false })) : runRows
+    full
+      ? [
+          ...res.runs.map((r) => ({ id: r.id, i: Math.max(0, store.s.runs.indexOf(r.id)), stored: r.of ?? 0, placed: r.placed, confirmed: 0, imported: false, outside: false })),
+          ...openBesides(onruns ? catalogRuns : [], res.runs.map((r) => r.id)).map((r) => ({ id: r.run_id, i: store.s.runs.length, stored: r.photos, placed: 0, confirmed: 0, imported: false, outside: true }))
+        ]
+      : runRows.map((r) => ({ ...r, outside: false }))
   );
   const s = $derived(store.s);
+  const watching = $derived(!!onruns && watchRuns(catalogRuns, store.s.runs));
+  $effect(() => {
+    if (!watching) return;
+    const t = setInterval(() => void onruns?.(), RUNS_EVERY_MS);
+    return () => clearInterval(t);
+  });
+  let asking = $state('');
+  let ending = $state('');
+  let endError = $state('');
+  async function end(runId: string) {
+    asking = '';
+    endError = '';
+    ending = runId;
+    try {
+      await api.endRun(store.id, runId);
+    } catch (e) {
+      endError = `The run was not ended: ${(e as Error).message}`;
+    }
+    await onruns?.();
+    ending = '';
+  }
   const split = $derived(runsNote(catalogRuns));
   function taken(id: string) {
     const c = catalogRuns.find((r) => r.run_id === id)?.captured;
@@ -105,15 +141,27 @@
 
 <Panel title="Runs" meta={String(shownRuns.length)}>
   {#each shownRuns as r (r.id)}
-    <div class="row static" title={full ? `${r.stored} given to the full pass, ${r.placed} placed` : `${r.stored} stored, ${r.placed} placed, ${r.confirmed} confirmed by the images${r.imported ? '; imported' : ''}${taken(r.id)}`}>
+    <div class="row static" title={r.outside ? `${r.stored} stored; not in the full pass` : full ? `${r.stored} given to the full pass, ${r.placed} placed` : `${r.stored} stored, ${r.placed} placed, ${r.confirmed} confirmed by the images${r.imported ? '; imported' : ''}${taken(r.id)}`}>
       <span class="sw round" style:background={runVar(r.i)}></span>
       <span class="mono">{r.id}</span>
-      <span class="sub end"><span>{r.placed} / {r.stored} placed</span>{#if r.confirmed}<span>&nbsp;· {r.confirmed} confirmed</span>{/if}</span>
+      <span class="sub end">{#if r.outside}<span>{r.stored} stored, not in this pass</span>{:else}<span>{r.placed} / {r.stored} placed</span>{#if r.confirmed}<span>&nbsp;· {r.confirmed} confirmed</span>{/if}{/if}</span>
     </div>
+    {#if onruns && mayEnd(catalogRuns.find((c) => c.run_id === r.id))}
+      {#if asking === r.id}
+        <p class="note">{END_ASK}</p>
+        <div class="acts">
+          <button class="btn small" onclick={() => (asking = '')}>Keep it open</button>
+          <button class="btn small" onclick={(e) => e.detail < 2 && end(r.id)}>End the run</button>
+        </div>
+      {:else}
+        <div class="acts"><button class="btn small" onclick={() => (asking = r.id)} disabled={ending !== ''}>{ending === r.id ? 'Ending' : 'End run…'}</button></div>
+      {/if}
+    {/if}
   {:else}
     <p class="note">No run yet. A run starts when the phone sends its first photograph, or with an import.</p>
   {/each}
   {#if split}<p class="note">{split}</p>{/if}
+  {#if endError}<p class="note err">{endError}</p>{/if}
 </Panel>
 
 <Panel title="Photographs" meta={full ? 'Full pass' : 'Preview'}>
@@ -175,6 +223,7 @@
   .kv dd.num { white-space: nowrap; min-width: max-content; }
   /* What the number is measured in belongs to the label: there it wraps. */
   .kv dt .in { display: block; font-size: var(--fs-sm); }
+  .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-1) 0 var(--sp-2); }
   .of { display: inline-flex; margin-right: var(--sp-1); vertical-align: -2px; }
   .row {
     display: flex; align-items: center; gap: var(--sp-2); width: calc(100% + var(--sp-4)); min-height: 28px; padding: 0 var(--sp-2);
