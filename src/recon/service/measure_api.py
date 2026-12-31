@@ -18,8 +18,9 @@ from pydantic import BaseModel, Field
 from recon import gps as gps_words
 from recon.project import Project, measure, new_id, scale
 from recon.project.store import now_iso
+from recon.ruler import lengths
 from recon.safe import UnsafeNameError, resolve_within, safe_name
-from recon.service import bar_sizes, check_points, pass_record
+from recon.service import bar_marks, bar_sizes, check_points, pass_record
 from recon.service.runtime import ProjectRuntime
 
 log = logging.getLogger("recon.service")
@@ -302,6 +303,54 @@ class Scales:
             }
         return out
 
+    def known_lengths(self, rec: str) -> list[dict]:
+        """Each length a person gave that takes part in `rec`, a bar's or a typed one, with what
+        the size in force and what the others make of it (ADR-0052); those that disagree first.
+        None where surveyed points size the model."""
+        in_force = self.effective(rec, serve=False)
+        if in_force["state"] == "from-points":
+            return []
+        found: list[tuple[dict, float, float, float]] = []  # said, metres, units, relative
+        rows = measure.references(self.project, rec)
+        for row, estimate in zip(rows, self.estimates(rows), strict=True):
+            typed = row["typed"] or f"{row['distance_m']} m"
+            said = {"kind": "length", "name": None, "said": typed}
+            units = measure.length(row["a"], row["b"])
+            said |= {"a": row["a"], "b": row["b"]}
+            found.append((said, row["distance_m"], units, estimate.relative))
+        found += self._bar_lengths(rec)
+        others = lengths.by_the_others([item[1:] for item in found])
+        factor = in_force["factor"]
+        out = [
+            said
+            | {"given_m": metres, "model_m": None if factor is None else units * factor}
+            | {"others_m": rest["others"], "disagrees": rest["disagrees"]}
+            for (said, metres, units, _), rest in zip(found, others, strict=True)
+        ]
+
+        def apart(length: dict) -> float:
+            rest = length["others_m"]
+            return 0.0 if rest is None else abs(rest / length["given_m"] - 1)
+
+        return sorted(out, key=lambda x: (not x["disagrees"], -apart(x) * x["disagrees"]))
+
+    def _bar_lengths(self, rec: str) -> list[tuple[dict, float, float, float]]:
+        folder = None if rec == measure.PREVIEW else bar_sizes._full_pass(self.project, rec)
+        if folder is None:
+            return []
+        bars, assessed = bar_sizes.of_pass(self.project, folder)
+        if assessed.judged is None:
+            return []
+        out = []
+        for bar in bars.bars:
+            if (estimate := assessed.judged.estimates.get(bar["id"])) is None:
+                continue
+            span = assessed.spans[bar["id"]]
+            said = {"kind": "bar", "name": bar["name"], "said": f"{bar['length']} {bar['unit']}"}
+            said |= {"a": list(span.at[0]), "b": list(span.at[1])}
+            out.append((said, bar_marks.measured(bar)[0], span.length, estimate.relative))
+        return out
+
     def measurement_row(self, row: dict, effective: dict[str, dict]) -> dict:
         rec = row["reconstruction"]
         if rec not in effective:
@@ -421,6 +470,14 @@ def add_routes(  # noqa: C901 - a route table in one closure
         if reconstruction is not None:
             named_pass(request, found.project, reconstruction)
         return found.answer(reconstruction)
+
+    @router.get("/projects/{project_id}/known-lengths", dependencies=owner)
+    def known_lengths(request: Request, project_id: str, reconstruction: str | None = None) -> dict:
+        found = scales(project_id)
+        if reconstruction is not None:
+            named_pass(request, found.project, reconstruction)
+        rec = reconstruction or found.shown()
+        return {"reconstruction": rec, "lengths": found.known_lengths(rec)}
 
     @router.put("/projects/{project_id}/scale", dependencies=owner)
     def scale_trust(project_id: str, body: TrustBody) -> dict:

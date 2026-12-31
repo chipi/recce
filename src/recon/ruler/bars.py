@@ -29,7 +29,8 @@ _APART_LEAST = 0.01
 class Span:
     """A bar between its two marked ends. `length` in model units, None where an end has no
     position (`why`, by end) or both are at one place. `variance` is that of `length` for 1 px
-    of noise on each mark; `squares` and `dof` are what the marks leave."""
+    of noise on each mark; `squares` and `dof` are what the marks leave. `at` holds the two
+    ends in the model where it has a length."""
 
     length: float | None
     why: dict[str, str | None]
@@ -38,6 +39,7 @@ class Span:
     squares: float = 0.0
     dof: int = 0
     flagged: bool = False
+    at: tuple[tuple[float, ...], ...] = ()
 
 
 def span(
@@ -62,6 +64,7 @@ def span(
         # Each end: two numbers a mark, three of them taken by the position.
         dof=sum(2 * len(found.residuals) - 3 for found in ends.values()),
         flagged=any(marking.left_out(marks, shots).flagged for marks in (a, b)),
+        at=tuple(tuple(float(v) for v in ends[end].point) for end in ("a", "b")),
     )
 
 
