@@ -150,9 +150,9 @@ FAMILIES = {
     ),
     "other terms": (
         "CDDL, EPL, EUPL, SSPL, non-commercial",
-        "Read before the package is published.",
+        "Read the part's own terms.",
     ),
-    "not determined": ("no licence was found", "Find it before the package is published."),
+    "not determined": ("no licence was found", "Read the part's own licence file."),
 }
 _ORDER = list(FAMILIES)
 

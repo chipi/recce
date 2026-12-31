@@ -2,7 +2,7 @@
 // On an Apple silicon Mac, "Recce Studio.app" (ad hoc signed) and a .dmg; on x86-64 Linux, a .deb
 // and a .tar.gz.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { MIN_MACOS, packed as isPacked, pythonVersion, tooNew, versionProblem } from './checks.mjs';
@@ -67,6 +67,11 @@ const pip = ['-I', '-B', '-m', 'pip', 'install', '--quiet', '--disable-pip-versi
 run(python, [...pip, '--require-hashes', '-r', path.join(built, said.REQUIREMENTS)], { cwd: wheelDir });
 const recon = readdirSync(built).find((f) => f.startsWith('recon-') && f.endsWith('.whl'));
 run(python, [...pip, path.join(built, recon)]);
+
+// Which commit this is, as a node's and a server's build say it: About shows it and a pass records it.
+const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+const build = git('rev-parse', '--short=12', 'HEAD') + (git('status', '--porcelain', '--untracked-files=no') ? '-dirty' : '');
+writeFileSync(path.join(engine, 'recce-build.json'), JSON.stringify({ build }));
 
 // Launchers and pip's records of where a wheel came from name this machine's folders.
 for (const file of readdirSync(path.join(engine, 'bin'))) {
