@@ -70,8 +70,10 @@ points' positions, and where each is seen in the photographs.
 | **Iuvanum theatre**: a drone, 146 photographs (CC BY 4.0) | 63 points by RTK, in map coordinates; a laser scan | No file. Small white squares are visible | Marking a point by hand in the photographs; a model in map coordinates; a surface checked against a scan |
 | **AquaMVS**: a laboratory tank, a rig of 13 cameras (CC BY 4.0) | A board with known corners | A ChArUco board, by its documentation | A coded board found by itself, under water |
 
-Behind these four, to be opened further: **EuroSDR RPAS** (8 control points and about 59 stations, no
-pixel positions found, licence not read), **MANATEE** (coded circular targets and a bar visible in
+Behind these four, to be opened further: **EuroSDR RPAS** (a quarry flown by five drone instruments, each with precise positions of its
+own; 8 control points and about 59 surveyed stations that its authors call independent checkpoints;
+no pixel positions in the files read; CC BY 4.0 by its record, which asks that its paper be cited;
+only the second of its three parts is on the project's machines), **MANATEE** (coded circular targets and a bar visible in
 the photographs, no file of lengths), **Sweet Corals** (bars of 0.3 m, no pixel positions),
 **ETH3D** (laser scans of 13 scenes and reference cameras, no points; the courtyard is in use).
 
@@ -169,8 +171,9 @@ camera solve; it needs an RFC and its own measurement first.
 ## Open
 
 1. The four sets to rely on. Proposed: HovoPhoto40, Soneva and Iuvanum, and EuroSDR in place of
-   AquaMVS if its licence and its files hold up: it is the drone crew's own case, and the only set
-   that can prove piece 7.
+   AquaMVS: it is the drone crew's own case, and the only set that can prove piece 7. Its licence
+   allows it (read on 2026-12-31). Its checkpoints have to be marked in the photographs by hand,
+   as Iuvanum's, so piece 3 comes before it can be used.
 2. How many points are held back. Proposed: up to about ten points all are used, and the report
    gives the error at each point from a fit that left it out, as the accuracy tool does today; above
    that, about a third are held back. A person may change the split and may hold back none, and the
