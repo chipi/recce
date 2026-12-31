@@ -106,6 +106,9 @@ scripts/          repository tooling
 tests, the docs build and the docs checks) on a pull request, and `main` takes nothing
 that did not pass; `make check` does the same on one machine. [AGENTS.md](AGENTS.md) holds the rules for a change.
 
+To change something, read [CONTRIBUTING.md](CONTRIBUTING.md). To report a vulnerability, read
+[SECURITY.md](SECURITY.md).
+
 ## Licence
 
 [MIT](LICENSE) for the source code. The packaged desktop app is passed on under GPL-3.0-or-later,
