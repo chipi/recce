@@ -29,7 +29,9 @@ two ends by hand, as surveyed points are marked
   the listing gives each bar's length as the others size it. From three, a bar more than two
   standard deviations and 1% from the others is named. It stays in the size until a person sets it
   aside, which is said. Agreement between bars is not called accuracy: "No accuracy check" stays.
-  `checked` is true from two known lengths that agree, as for typed distances.
+  `checked` is true from two known lengths that agree, as for typed distances. The report's
+  "Measuring" is then ready beside those words (owner, 2026-12-31): two lengths that agree are
+  enough to measure by, and prove no accuracy.
 - **Precedence.** Control points come first and the bars are stated as a difference from them, with
   the doubt about the unit beyond 1.2 times. A model with its own metres (exact poses, phone
   positions, GPS, printed markers) keeps them and bars check it, unless the person trusts the known
