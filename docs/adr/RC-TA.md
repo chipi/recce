@@ -2895,17 +2895,17 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0034](ADR-0034-two-passes-share-a-frame-by-their-cameras.md) | Two passes are brought into one frame by their cameras, in the Studio's service | Accepted; built, not yet run on a real project |
 | [ADR-0035](ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads.md) | Each phase of the camera solve has its own threads and memory need | Accepted; built, run on ETH3D sets outside a node |
 | [ADR-0036](ADR-0036-a-paired-phone-may-start-and-stop-passes.md) | A paired phone may start and stop passes | Accepted; built, not yet tried from a phone |
-| [ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md) | A pass brings a rough surface with its evidence | Accepted; built, not yet drawn |
+| [ADR-0037](ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence.md) | A pass brings a rough surface with its evidence | Accepted; built, drawn in the Studio's Plan view |
 | [ADR-0038](ADR-0038-a-side-never-photographed-is-told-from-the-cameras.md) | A side never photographed is told from the cameras | Accepted; built, tried on stored solves, not at a place |
 | [ADR-0039](ADR-0039-a-render-node-fits-the-laptop-it-is-on.md) | A render node fits the laptop it is on | Accepted; built, not yet run on a laptop |
 | [ADR-0040](ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip.md) | A catalog is backed up as one streamed zip | Accepted; built, unpacked on macOS only |
 | [ADR-0041](ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md) | The principal point is found where the photographs tell it | Accepted; built, run on ETH3D sets and a surveyed set outside a node |
 | [ADR-0042](ADR-0042-a-pass-records-everything-that-was-chosen.md) | A pass records everything that was chosen | Accepted; built |
-| [ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md) | The Studio runs a server and a render node of its own | Accepted; built, the app does not switch it on yet |
-| [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, nothing calls it |
+| [ADR-0043](ADR-0043-the-studio-runs-its-own-server-and-node.md) | The Studio runs a server and a render node of its own | Accepted; built, the app runs with it: CI makes a full pass in the packaged app on a Mac and on Linux |
+| [ADR-0044](ADR-0044-two-programs-are-fetched-from-their-makers.md) | OpenMVS and Brush are fetched from their makers | Accepted; built, the Studio's download routes use it; OpenMVS fetched in one run on a Mac, Brush not tried by a person |
 | [ADR-0045](ADR-0045-the-only-computer-works-on-battery.md) | The only computer that can do the work does it on battery | Accepted; built, not yet run on a laptop on battery |
 | [ADR-0046](ADR-0046-native-programs-are-run-as-they-are-and-named.md) | A program in a file runs natively, the point distance is passed, and a result names its program | Accepted; built, 2.4.0 run natively on Linux x86_64 only; amends ADR-0019 |
-| [ADR-0047](ADR-0047-the-app-is-passed-on-under-the-gpl.md) | The desktop app is passed on under GPL-3.0-or-later, and the source stays MIT | Accepted; the build states it, no package published yet |
+| [ADR-0047](ADR-0047-the-app-is-passed-on-under-the-gpl.md) | The desktop app is passed on under GPL-3.0-or-later, and the source stays MIT | Accepted; CI builds the packages with it, none published |
 
 ### Decisions awaiting an ADR
 
