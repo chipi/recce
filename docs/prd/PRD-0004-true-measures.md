@@ -159,14 +159,22 @@ camera solve; it needs an RFC and its own measurement first.
 | Certified accuracy, as a surveyor signs it | Recce states what it measured and how; it signs nothing |
 | Map projections beyond carrying the points' own frame through | [ADR-0013](../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md) names one frame; more is its own decision |
 
+## Settled on 2026-12-31 (owner)
+
+| Point | Decision |
+| --- | --- |
+| Measuring on the model | Belongs to 0.3 |
+| Which printed marking first | Left to the project, which takes them in this order: a plain bar marked by its two ends (any bar a diver or a surveyor owns; Soneva), then a surveyor's printed target (HovoPhoto40), then a coded board |
+
 ## Open
 
-1. Are HovoPhoto40, Soneva, Iuvanum and AquaMVS the four to rely on, or does EuroSDR or MANATEE
-   take a place?
-2. How many points are held back by default, and may a person hold back none?
-3. Which printed markings matter first to the people Recce is for: a diver's bar, a surveyor's
-   target, or a board?
-4. Whether measuring on the model belongs to 0.3 or follows it.
+1. The four sets to rely on. Proposed: HovoPhoto40, Soneva and Iuvanum, and EuroSDR in place of
+   AquaMVS if its licence and its files hold up: it is the drone crew's own case, and the only set
+   that can prove piece 7.
+2. How many points are held back. Proposed: up to about ten points all are used, and the report
+   gives the error at each point from a fit that left it out, as the accuracy tool does today; above
+   that, about a third are held back. A person may change the split and may hold back none, and the
+   report then says "placed, not checked".
 
 ## Sharpest threat
 
