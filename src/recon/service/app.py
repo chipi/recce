@@ -793,16 +793,32 @@ def _check_one_frame(rec: Path, source: str, with_cloud: bool) -> None:
             raise HTTPException(409, f"{why}, so it cannot be exported at a scale of 1:N")
 
 
-def _tell_warnings(notices: Notices, project: Project, job_id: str) -> None:
-    """A finished pass that fell short of its purpose says so in the bell."""
+def _tell_warnings(notices: Notices, project: Project, job_id: str) -> str | None:
+    """A finished pass that fell short of its purpose says so in the bell: the notice's id."""
     if warnings := project.job(job_id)["warnings"]:
-        notices.add(
+        told = notices.add(
             "job_warning",
             "warning",
             f"Full pass of {project.name}: {warnings[0]}",
             " ".join(warnings[1:])[:300],
             f"/projects/{project.id}/jobs",
         )
+        return told["id"]
+    return None
+
+
+@contextmanager
+def _done_bell(notices: Notices, project: Project, job_id: str, detail: str):
+    """Rings before the job is stored as done, so that whoever sees it done and looks at the bell
+    finds what it says; takes it back where the job ends failed after all."""
+    title = f"Full pass of {project.name} is done"
+    rung = [notices.add("job_done", "success", title, detail, f"/projects/{project.id}")["id"]]
+    try:
+        rung.append(_tell_warnings(notices, project, job_id))
+        yield
+    except BaseException:
+        notices.withdraw(rung)
+        raise
 
 
 def _unshared(passed: bool) -> str:
@@ -4126,17 +4142,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             kinds = ("mesh_textured", "mesh_dense", "points", "splat")
             made = [k for k in kinds if result.get(k)]
             none = "mesh" if result.get("mesh") else "the cameras and their points"
-            # The bell first: whoever sees the job done and looks there finds what it says.
-            notices.add(
-                "job_done",
-                "success",
-                f"Full pass of {project.name} is done",
-                "Products: " + (", ".join(made) or none),
-                f"/projects/{project.id}",
-            )
-            _tell_warnings(notices, project, job_id)
-            publish("done", 1.0, result)
-            project.log(f"full pass {job_id} done: {result['reconstruction']}")
+            with _done_bell(notices, project, job_id, "Products: " + (", ".join(made) or none)):
+                publish("done", 1.0, result)
+                project.log(f"full pass {job_id} done: {result['reconstruction']}")
         except (ServerError, JobCancelledError, httpx.HTTPError, OSError, KeyError,
                 ValueError, LocationError) as exc:  # fmt: skip
             with control.lock:

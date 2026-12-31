@@ -67,6 +67,14 @@ class Notices:
             log.warning("a notice was not kept (%s): %s", title, exc)
         return notice
 
+    def withdraw(self, ids: list[str | None]) -> None:
+        """Takes back notices of what did not happen after all. Never raises, as `add`."""
+        try:
+            with self._lock:
+                self._write([i for i in self._read() if i.get("id") not in ids])
+        except OSError as exc:
+            log.warning("a notice could not be taken back: %s", exc)
+
     def list(self, limit: int = 50) -> dict:
         with self._lock:
             items = self._read()
