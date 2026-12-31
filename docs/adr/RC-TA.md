@@ -600,7 +600,8 @@ In every `/agent-view` answer a string that may hold words from a file, a person
 machine is `{"untrusted_text": "..."}`, cut to 200 characters (500 for sentences, 255 for a
 photograph's id) with `"truncated": true`, without control characters. `about` names the project
 and the reconstruction and gives `scale`: `{"state", "metres_per_model_unit", "uncertainty_rel",
-"lengths"}`. A project's log names a login that reads it, once a day per login and project (the
+"uncertainty_rel_is", "lengths"}`; `uncertainty_rel` is one standard deviation, which
+`uncertainty_rel_is` says in words, and a "±" the Studio shows is twice it. A project's log names a login that reads it, once a day per login and project (the
 project list is not noted).
 
 **The gate.** `src/recon/service/gate.py` stands in front of every route and acts before a body is

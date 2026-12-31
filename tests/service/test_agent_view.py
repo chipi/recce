@@ -157,6 +157,7 @@ def test_each_project_answer_says_what_its_lengths_are_worth(agent, passed):
             "state",
             "metres_per_model_unit",
             "uncertainty_rel",
+            "uncertainty_rel_is",
             "lengths",
         }, path
     assert get(agent, f"projects/{pid}/quality")["about"]["scale"]["lengths"] == "metres"
@@ -347,3 +348,9 @@ def test_what_a_pass_says_of_the_computer_is_answered_as_it_is(agent, passed, mo
     now["state"] = "cancelled"
     said = get(agent, f"projects/{pid}/jobs/{job_id}")["job"]
     assert said["condition"] is None and all("condition" not in s for s in said["stages"])
+
+
+def test_an_uncertainty_says_that_it_is_one_standard_deviation(agent, passed):
+    scale = get(agent, f"projects/{passed[0]}/quality")["about"]["scale"]
+    assert "one standard deviation" in scale["uncertainty_rel_is"]
+    assert "twice" in scale["uncertainty_rel_is"]
