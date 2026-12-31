@@ -316,3 +316,51 @@ def test_the_apps_node_is_given_limits_for_a_persons_disk(home, compute, monkeyp
     s = agent_settings.load(link.agent_config(home))
     assert (s.resume_max_gb, s.matching_max_gb, s.keep_free_gb) == (3.0, 3.0, 5)
     assert s.battery_when_alone and not s.on_battery
+
+
+_SILENT = (
+    "import socket, sys, time\n"
+    "s = socket.socket()\n"
+    "s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+    "s.bind(('127.0.0.1', int(sys.argv[1])))\n"
+    "s.listen()\n"
+    "print('still making its database')\n"
+    "time.sleep(600)\n"
+)
+
+
+def test_a_server_that_never_answers_is_given_up_and_said(home, monkeypatch):
+    real, started = supervisor._command, []
+
+    def silent(home, role, *args):
+        if role != "server":
+            return real(home, role, *args)
+        started.append(role)
+        return [sys.executable, "-u", "-c", _SILENT, args[args.index("--port") + 1]]
+
+    monkeypatch.setattr(supervisor, "_command", silent)
+    one = LocalCompute(home, "Test Studio", start_s=1.0)
+    one.start()
+    try:
+        said = reached(one, "failed")["detail"]
+        assert said.startswith("The server of this computer did not answer within 1 s")
+        assert "4 times" in said and "still making its database" in said
+        assert len(started) == supervisor.RESTARTS + 1 and one.pids() == {}
+
+        monkeypatch.setattr(supervisor, "_command", real)
+        one.start_s = supervisor.START_S
+        one.retry()
+        reached(one, "ready")
+        assert set(one.pids()) == {"server", "node"}
+    finally:
+        one.stop()
+
+
+def test_passes_that_cannot_be_asked_are_unknown_and_not_none(home):
+    entry = servers.add(home, "https://127.0.0.1:9", "t", "sha256/" + "A" * 43 + "=")
+    link.folder(home).mkdir(parents=True, exist_ok=True)
+    link.write(home, {"server_id": entry["id"]})
+    one = LocalCompute(home, "Test Studio")
+    assert one.passes() == []  # no node runs: nothing is being made here
+    one._procs["node"] = SimpleNamespace(poll=lambda: None)
+    assert one.passes() is None

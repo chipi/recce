@@ -478,3 +478,26 @@ def test_adding_a_splat_to_a_pass_asks_for_brush(client, compute, node):
 def test_photographs_with_depth_need_no_program(client, compute):
     pid = photographs(client, depth=True)
     assert full_pass(client, pid, products=["mesh_textured"]).status_code == 200
+
+
+def test_a_program_is_not_removed_while_the_passes_cannot_be_asked(client, compute):
+    get(client, "openmvs")
+    compute.node.passes_running = None
+    r = client.delete(f"{API}/programs/openmvs")
+    assert (r.status_code, r.json()["detail"]) == (409, programs_api.PASSES_UNKNOWN)
+    assert one(client, "openmvs")["installed"]
+
+
+def test_a_close_waits_for_all_its_downloads_together(tmp_path, monkeypatch):
+    monkeypatch.setattr(programs_api, "CLOSE_S", 0.5, raising=False)
+    release = threading.Event()
+    programs = programs_api.Programs(tmp_path, None, lambda *a: None)
+    for name in ("openmvs", "brush"):
+        job = programs._jobs[name] = programs_api._Job(total=1)
+        job.thread = threading.Thread(target=release.wait, args=(30,), daemon=True)
+        job.thread.start()
+    began = time.monotonic()
+    programs.close()
+    took = time.monotonic() - began
+    release.set()
+    assert took < 1.0

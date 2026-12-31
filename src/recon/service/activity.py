@@ -275,7 +275,7 @@ def add_routes(  # noqa: C901 - one closure over what the Studio keeps of its wo
         # Asked of the server itself: it holds passes of catalogs that are not open here.
         compute = local.active(catalogs.home)
         here = []
-        for server_job, progress in compute.passes() if compute else []:
+        for server_job, progress in (compute.passes() if compute else None) or []:
             project = (of_server_job(server_job) or (None,))[0]
             catalog = project and catalog_of(project.path)
             name = named(project) if project else None

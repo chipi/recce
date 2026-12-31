@@ -64,6 +64,10 @@ OPEN_ON_COMPUTER = (
     " before it downloads anything."
 )
 IN_USE = "A model is being made on this computer: remove the program when that is done."
+PASSES_UNKNOWN = (
+    "Recce cannot tell just now whether a model is being made on this computer: try again in a"
+    " moment."
+)
 STILL_DOWNLOADING = "It is being downloaded: cancel that first."
 _FINAL = (
     tools.NotOfferedError,
@@ -378,8 +382,12 @@ class Programs:
         with self._lock:
             if (job := self._jobs.get(name)) and job.running and job.phase != "starting":
                 raise HTTPException(409, STILL_DOWNLOADING)
-        if (compute := local.active(self.home)) and compute.passes():
-            raise HTTPException(409, IN_USE)
+        if compute := local.active(self.home):
+            running = compute.passes()
+            if running is None:
+                raise HTTPException(409, PASSES_UNKNOWN)
+            if running:
+                raise HTTPException(409, IN_USE)
         try:
             tools.remove(name, self.home)
         except tools.ProgramError as exc:

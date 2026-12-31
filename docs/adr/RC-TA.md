@@ -205,7 +205,7 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `GET /this-computer` | | [This computer's state](#contractslocal-compute), without asking any server; the Studio's own token only |
 | `GET /programs` | | [The programs](#contractsprograms) as this computer has them; the Studio's own token, from this computer, with `--local-compute` (`409` without it, `403` from another computer) |
 | `POST /programs/{name}/download`, `DELETE /programs/{name}/download` | | Start the download, one at a time for each program, or stop it; the same list; the same refusals; `409` with the line when this computer cannot use the program |
-| `DELETE /programs/{name}` | | Every version and unfinished download of it; `409` while it is downloaded or a pass runs on this computer |
+| `DELETE /programs/{name}` | | Every version and unfinished download of it; `409` while it is downloaded, while a pass runs on this computer, or while its server cannot be asked whether one does |
 | `POST /this-computer/retry`, `POST /this-computer/enable` | | Try the local server and node again; add them where another server is linked or the link was removed. The state; the Studio's own token only; `409` without `--local-compute` |
 | `GET /nodes` | | `{"servers": [{"id", "label", "role", "default", "reachable", "error", "nodes", "queue", "offered_stages"}], "studio_build", "this_computer": [the local pair's state](#contractslocal-compute)}`, asked of every server at once with a short limit each; phones may read; a Studio that computes adds `programs`: per stage `{"program", "state": "installed", "download", "unsuitable" or "unavailable", "why"}` of this computer |
 | `POST /nodes/{node_id}/pause` or `resume`, `DELETE /nodes/{node_id}`, `POST /nodes/pair-code`, each `?server=<id>` | | On that server, else the default; the owner's link only (`409`) |
@@ -2729,6 +2729,10 @@ a phone's offers count it as this computer's.
 | The node's environment | `RECCE_AGENT_CONFIG`, `RECCE_TOOLS_DIR=<home>/tools` |
 | `this_computer` | `{"state": "off", "starting", "ready", "failed" or "other_node", "reason": null, "not_requested", "other_server", "removed" or "unsupported", "detail": one sentence or null, "server_id"}` |
 | `local.programs_changed()` | A program was installed or removed: the node is drained and started again once idle |
+
+A child that ends by itself is started again three times within five minutes, and a server that does
+not answer within 90 s of its start is stopped and started again three times; the fourth of either
+makes the state `failed` with a sentence, which "Try again" starts over.
 
 A full pass on the local link is refused (`409`, with the sentence) when the pair has failed or no
 Studio runs it. Stop order: the node, which hands its task back (15 s), then the server (8 s).
