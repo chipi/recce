@@ -246,7 +246,7 @@ they know what tomorrow has to cover.
 | --- | --- |
 | With neither a network nor a laptop | The phone computes nothing in 0.3. It collects the photographs and sends them when there is a network, as "The way home is computing time" says. A check on the phone alone may come later |
 | Where the report goes | Into step 6, as a screen of its own: what is known and what is not, beside the files |
-| How fine "quick" is, and how long it may take | The measurement decides ([plan](../wip/v3-plan-2026-12-26.md), piece 3), before a mock-up promises it |
+| How fine "quick" is, and how long it may take | Measured on 2026-12-31 ([RC-P14](https://github.com/chipi/recce/tree/main/prototypes/RC-P14-quick-shape)): about a minute. A shape that looks like the subject took 28, 67 and 80 seconds for 38, 78 and 143 photographs, after the cameras were solved, on one Linux machine with 12 threads, each run once. It comes from OpenMVS with small depth maps. In one to three seconds only an outline is possible, and for a small subject today's rough surface is not readable. The fine shape took 15 to 75 minutes |
 
 ## What the mock-ups have to answer
 
