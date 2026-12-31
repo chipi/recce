@@ -1,5 +1,5 @@
-"""The two things the UI asks of this computer's own server and node (recon.local). Their state is
-in `GET /nodes`, as `this_computer`."""
+"""This computer's own server and node (recon.local), for the UI: their state, which `GET /nodes`
+carries too as `this_computer`, and the two things asked of them."""
 
 from __future__ import annotations
 
@@ -15,6 +15,10 @@ def add_routes(api: APIRouter, home: Path, owner: list) -> None:
         if (found := local.active(home)) is None:
             raise HTTPException(409, "this Studio runs no server and node of its own")
         return found
+
+    @api.get("/this-computer", dependencies=owner)
+    def state() -> dict:
+        return local.status(home)
 
     @api.post("/this-computer/retry", dependencies=owner)
     def retry() -> dict:

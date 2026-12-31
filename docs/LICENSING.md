@@ -94,14 +94,18 @@ permissive first, to `licenses/THIRD-PARTY.md` in the app's resources
 | libgfortran, libgcc, libquadmath, libgomp | SciPy's and others' wheels | GPL-3.0 with the GCC runtime exception; LGPL |
 | certifi | Python package | MPL-2.0 |
 | IBM Plex | the web UI | OFL-1.1 |
-| **SuiteSparse CHOLMOD, supernodal module** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
+| **SuiteSparse: CHOLMOD's supernodal module and SuiteSparseQR** | inside pycolmap's compiled module | **GPL-2.0-or-later** |
 
-The last one is open and blocks calling the packages permissive. pycolmap's wheel holds the names
-of CHOLMOD's supernodal routines (`cholmod_super_*`), on macOS and on Linux, and its licence file lists COLMAP's BSD terms
-only. It is found by the names in the file, not by its symbol table or build recipe. If it is linked
-there, rule 1 is not kept: the engine imports pycolmap, and a distributed package would fall under
-the GPL as a whole. **The owner decides before a package is published**: confirm with pycolmap's
-build, build pycolmap without the module, or distribute on GPL terms. The LGPL obligations (the
+The last one is open and blocks calling the packages permissive. pycolmap 4.2.1's wheel from PyPI,
+on macOS and on Linux, holds the paths of the source files it was compiled from, among them
+`CHOLMOD/Supernodal/cholmod_super_numeric.c` and `SuiteSparseQR.cpp`: both parts of SuiteSparse are
+GPL-2.0-or-later, and Ceres uses them. Its licence file gives COLMAP's BSD terms and says that
+building with other dependencies may change the licence. Found by reading the compiled file on
+2026-12-31, not from its build recipe. The engine has imported pycolmap from the start, so rule 1
+was never kept for it. The source of Recce stays MIT, which the GPL allows; a package that carries
+this wheel is a combined work under the GPL. No package has been published. **The owner decides
+before one is**: distribute the app on GPL terms, build pycolmap without those two parts, have the
+app fetch the wheel as it fetches OpenMVS, or run the camera solve as a separate program. The LGPL obligations (the
 licence text and the means to replace the library) have not been reviewed either.
 
 ## Open points

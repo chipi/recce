@@ -1,6 +1,7 @@
 <script lang="ts">
   // Full pass jobs (RC-05 section 9): every job this project sent to the Recce server, its stages
   // as the server reports them, and a new one.
+  import { askFor } from '#lib/programs.svelte.ts';
   import { onMount } from 'svelte';
   import { api, type Job } from '#lib/api.ts';
   import { freedWords } from '#lib/servers.ts';
@@ -86,7 +87,7 @@
       await api.fullPass(info.id);
       await load();
     } catch (err) {
-      startError = `The full pass did not start: ${(err as Error).message}`;
+      if (!askFor(err, start)) startError = `The full pass did not start: ${(err as Error).message}`;
     } finally {
       starting = false;
     }

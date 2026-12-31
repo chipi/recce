@@ -11,6 +11,8 @@
   import { camerasOnly, camerasOnlyLine, distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
   import { bestStand, keptStand, refit, type Stand } from '../sceneFit.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
+  import { hereFor } from '../programs.ts';
+  import { askFor } from '../programs.svelte.ts';
   import { earlierNotes, failedMark } from '../placement.ts';
   import { passOfPath, viewPicture, withPass } from '../passes.ts';
   import { projectInfo } from '../projectContext.svelte.ts';
@@ -349,7 +351,7 @@
     });
   });
   const offered = $derived(
-    hasPass && !store.named ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm, store.datasheet?.failed) : []
+    hasPass && !store.named ? additions(products.map((p) => p.kind), nodes, named, !!store.datasheet?.sfm, store.datasheet?.failed, hereFor(view, runsOn)) : []
   );
   let asking = $state.raw<Addition | null>(null);
   let adding = $state.raw<{ step: AdditionStep; job: string } | null>(null);
@@ -368,7 +370,7 @@
       adding = { step, job: got.job_id };
       store.followJob(got.job_id);
     } catch (e) {
-      store.error = `Nothing was added: ${(e as Error).message}`;
+      if (!askFor(e, () => add(step))) store.error = `Nothing was added: ${(e as Error).message}`;
     }
   }
 

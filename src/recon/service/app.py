@@ -105,6 +105,7 @@ from recon.service import (
     phone_address,
     phone_copies,
     phone_passes,
+    programs_api,
     renditions,
     servers,
     servers_api,
@@ -1384,6 +1385,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     # (project, run) still open when its catalog was left: a capture finishes where it started.
     carried: dict[tuple[str, str], Path] = {}
     studio_bus = EventBus()
+    programs = programs_api.Programs(catalogs.home, links, studio_bus.publish)
     # The catalog folders an archive is being imported into.
     archiving: list[Path] = []
     backups = backup_api.Backups(catalogs.home)
@@ -1400,6 +1402,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             yield
         finally:
             closing.set()
+            await run_in_threadpool(programs.close)
             if compute:  # first: a pass is handed back while there is time
                 await run_in_threadpool(compute.stop)
             await run_in_threadpool(coaching.close)
@@ -4238,15 +4241,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         return link, said
 
     @protected.post("/projects/{project_id}/full-pass", dependencies=owner)
-    def full_pass(project_id: str, body: FullPassBody) -> dict:
+    def full_pass(project_id: str, body: FullPassBody, request: Request) -> dict:
         with switch_lock:
-            return start_full_pass(project_id, body)
+            return start_full_pass(project_id, body, here=import_api.is_local(request))
 
     def start_full_pass(
         project_id: str,
         body: FullPassBody,
         off: tuple[str, ...] = (),
         recorded: str | None = None,
+        here: bool = False,
     ) -> dict:
         """`off`: product steps of the project's workflow this job goes without; an addition
         sets its own. `recorded`: the shipped workflow the job is of, where that is not the
@@ -4279,6 +4283,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         ref, params = _recorded_as(workflows, recorded, ref, params)
         wanted = products if body.products is None else body.products
         check_takes_cameras_alone(project, wanted, link)
+        programs.require(
+            link, project, wanted, params, here=here,
+            extras_may_go=body.products is None, adding=bool(add),
+        )  # fmt: skip
         check_fits(project, link, wanted, params, adding=bool(add))
         rt = runtime(project)
         used = renditions.used_recipes(project)
@@ -4319,7 +4327,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def nodes_of(link: dict, timeout: tuple | None = None) -> dict | None:
         client = client_factory(link["server"], link["token"])
         try:
-            return nodes_view(client, timeout)
+            return programs.as_if_installed(link, nodes_view(client, timeout))
         finally:
             client.close()
 
@@ -4809,6 +4817,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         port=phone_port,
         tls=tls,
         agent_dist=agent_dist,
+        more_of_nodes=programs_api.for_nodes,
     )
 
     def inside(catalog: Path, project: Path) -> bool:
@@ -4994,6 +5003,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         partial(phone_passes.offered, passes_of_phones),
     )
     local_api.add_routes(protected, catalogs.home, owner)
+    programs_api.add_routes(protected, programs, owner)
     studio_settings.add_routes(protected, catalogs.home, owner)
     setup_api.add_routes(
         protected,
@@ -5025,6 +5035,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         verifying=verifying,
         passes=running,
         open_root=lambda: store.root,
+        downloading=programs.downloading,
     )
 
     coaching = agent_view.Coaching(quiet)

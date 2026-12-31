@@ -25,7 +25,7 @@
   import Banner from './ui/Banner.svelte';
 
   /** `rented`: the Studio's "Rented render nodes" setting. `pick`: a node the page's attention list asks to see; `n` tells one press from the next. */
-  let { group, studioBuild, rented, pick = null, onchanged }: { group: ServerNodes; studioBuild: string | null; rented: boolean; pick?: { server: string; id: string; n: number } | null; onchanged: () => Promise<void> } = $props();
+  let { group, studioBuild, rented, pick = null, onchanged, thisComputer = false }: { group: ServerNodes; studioBuild: string | null; rented: boolean; pick?: { server: string; id: string; n: number } | null; onchanged: () => Promise<void>; thisComputer?: boolean } = $props();
 
   const can = $derived(actionsFor(group.role));
   let opened = $state<'invite' | 'members' | 'queue' | null>(null);
@@ -161,7 +161,8 @@
       {/if}
     </Panel>
 
-    {#if can.pair}
+    <!-- This computer's own server takes no other computer. -->
+    {#if can.pair && !thisComputer}
     <Panel title="Add a node">
       <p class="note">One line on the machine to add (Linux or macOS): it installs this Studio's own build of Recce, checked by hash, pairs it with a one-time code, and starts the service that keeps it running. The node only connects out.</p>
       <div class="acts"><button class="btn primary" onclick={newCode}>Get a pairing code</button></div>
