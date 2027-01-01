@@ -621,6 +621,16 @@ def _check_targets(targets: object) -> None:
             raise ValueError(f"params.targets[{stage}] must be a list of node names")
 
 
+def _node_setting(params: dict) -> dict:
+    """The render node the job names (ADR-0059), by its key."""
+    if "node" not in params:
+        return {}
+    wanted = params.pop("node")
+    if not isinstance(wanted, str) or not 0 < len(wanted) <= 64 or not wanted.isprintable():
+        raise ParamError("params.node must be a node's key, as GET nodes lists it")
+    return {"node": wanted}
+
+
 def _job_settings(params: dict) -> dict:
     """What of a job's params is about the job, not about a stage: taken out of them, so that
     neither reaches a task's cache key."""
@@ -628,6 +638,7 @@ def _job_settings(params: dict) -> dict:
     if "targets" in params:
         _check_targets(params["targets"])
         found["targets"] = params.pop("targets")
+    found |= _node_setting(params)
     if "from_scratch" in params:
         wanted = params.pop("from_scratch")
         if not isinstance(wanted, bool):
@@ -831,6 +842,7 @@ def create_app(  # noqa: C901 -- one closure holds the route table
                 "resting",
                 "battery_if_alone",
                 "splat_stats",
+                "job_node",
             ],
             "scheme": scheme,
             "fingerprint": pin,
@@ -1108,6 +1120,14 @@ def create_app(  # noqa: C901 -- one closure holds the route table
     def cancel_job(job_id: str, request: Request) -> dict:
         job_member(request, job_id)
         return {"job_id": job_id, "state": coord.cancel_job(job_id)}
+
+    @app.post(f"{base}/jobs/{{job_id}}/automatic")
+    @caller("studio")
+    def run_anywhere(job_id: str, request: Request) -> dict:
+        job_member(request, job_id)
+        if not coord.run_anywhere(job_id):
+            raise HTTPException(409, "the job names no node")
+        return {"job_id": job_id}
 
     # Agents and tasks
 

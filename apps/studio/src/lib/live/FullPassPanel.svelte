@@ -9,6 +9,7 @@
   import type { ProjectStore } from '../project.svelte.ts';
   import Panel from '../ui/Panel.svelte';
   import JobProgress from './JobProgress.svelte';
+  import RunsOnControl from '../RunsOnControl.svelte';
   import Icon from '../Icon.svelte';
   import ProductIcon from '../ProductIcon.svelte';
   import HardDrives from 'phosphor-svelte/lib/HardDrivesIcon';
@@ -65,6 +66,15 @@
   const why = (id: string) => (needs[id] ?? []).map((s) => here[s]).find((p) => p?.why)?.why;
   const later = (id: string) => (needs[id] ?? []).some((s) => !offered?.includes(s) && here[s]?.state === 'download');
   let error = $state('');
+  let runsOn = $state<string | undefined>();
+  async function automatic(id: string) {
+    error = '';
+    try {
+      await api.continueAutomatic(store.id, id);
+    } catch (e) {
+      error = (e as Error).message;
+    }
+  }
   const job = $derived(store.s.job);
   const busy = $derived(job?.state === 'queued' || job?.state === 'running');
 
@@ -72,7 +82,7 @@
     e?.preventDefault();
     error = '';
     try {
-      const { job_id } = await api.fullPass(store.id);
+      const { job_id } = await api.fullPass(store.id, runsOn);
       open = false;
       store.followJob(job_id);
     } catch (err) {
@@ -105,6 +115,7 @@
       progress={job.progress}
       stages={job.stages}
       oncancel={() => store.cancelJob()}
+      onautomatic={() => automatic(job.id)}
       error={job.state === 'failed'
         ? (job.error ?? 'The job failed on the server. Its log is on the Jobs page; start it again when the cause is fixed.')
         : job.state === 'cancelled'
@@ -142,6 +153,7 @@
         {/each}
         <p class="note"><a href="/workflows">Change what a workflow makes</a></p>
       </fieldset>
+      <RunsOnControl project={store.id} bind:choice={runsOn} />
       <div class="acts">
         <button class="btn" type="button" onclick={() => (open = false)}>Cancel</button>
         <button class="btn primary" type="submit" disabled={!!view && !target?.server}>Start</button>

@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from recon.project import Project, library, placement
-from recon.service import fullpass, studio_settings
+from recon.service import fullpass, runs_on, studio_settings
 from recon.service import products as products_mod
 
 log = logging.getLogger("recon.service")
@@ -129,6 +129,30 @@ def additions(
     return out
 
 
+def stages_of(products: list[str], has_depth: bool) -> list[str]:
+    """The stages a pass of these products runs."""
+    stages = [] if has_depth and not {"mesh_dense", "splat"} & set(products) else ["sfm/colmap"]
+    return stages + [s for p in products for s in _STAGES_OF[p]]
+
+
+def _aimed(
+    view: dict | None, chosen: dict | None, stages: list[str], needs: dict, targets: dict
+) -> tuple[dict, str]:
+    """The targets as the project's chosen computer leaves them, and what to say of it."""
+    if view is None or not chosen:
+        return targets, ""
+    node = runs_on.find(view, chosen["key"])
+    if node is None:
+        return targets, "\n" + runs_on.gone(chosen["name"])
+    mine = {
+        s: [node["name"]]
+        for s in stages
+        if runs_on.can(node, s, needs.get(s, 0.0))
+        and node["name"] in targets.get(s, [node["name"]])
+    }
+    return targets | mine, ""
+
+
 def _where(stages: list[str], targets: dict, view: dict | None, needs: dict) -> str:
     if view is None:
         return ""
@@ -167,6 +191,8 @@ class Studio:
     stop: Callable[[str, str], dict]
     # The paired phones, as `GET /pairings` lists them.
     pairings: Callable[[], list[dict]]
+    # The computer the project's passes run on; None: Automatic.
+    runs_on: Callable[[Project], dict | None] = lambda project: None
 
 
 def latest_full(project: Project) -> dict | None:
@@ -198,10 +224,11 @@ def _start_offers(studio: Studio, project: Project, view: dict | None, blocked: 
         kept, said = wanted, []
         if view is not None:
             kept, _, said = products_mod.leave_out(wanted, params, view, size)
-        stages = [] if has_depth and not {"mesh_dense", "splat"} & set(kept) else ["sfm/colmap"]
-        stages += [s for p in kept for s in _STAGES_OF[p]]
+        stages = stages_of(kept, has_depth)
         targets = params.get("targets") or {}
         needs = {s: products_mod.need_gb(s, size, params) for s in stages}
+        chosen = studio.runs_on(project)
+        targets, said_node = _aimed(view, chosen, stages, needs, targets)
         reason = blocked or too_big or _nowhere(stages, view)
         if reason is None and view is not None:
             reason = products_mod.too_large(wanted, has_depth, params, view, size)
@@ -211,7 +238,7 @@ def _start_offers(studio: Studio, project: Project, view: dict | None, blocked: 
             label = "Full pass"
             names = ", ".join(_NAMES[p] for p in kept)
             made = f"{names}, from the workflow {studio.workflow_name(project)}"
-        confirm = "\n".join([made + _where(stages, targets, view, needs), *said])
+        confirm = "\n".join([made + _where(stages, targets, view, needs) + said_node, *said])
         out.append({"id": what, "label": label, "confirm": confirm, "reason": reason})
     return out
 
@@ -235,6 +262,13 @@ def _addition_offers(
     failed = [f for f in sheet.get("failed") or [] if isinstance(f, dict) and f.get("step")]
     named = {s: resolved[s]["nodes"] or None for s in ("fused", "dense", "splat")}
     nodes = None if view is None else view["nodes"]
+    if view is not None and (chosen := studio.runs_on(project)):
+        node = runs_on.find(view, chosen["key"])
+        for step in named if node else ():
+            if node["name"] in (named[step] or [node["name"]]) and _able(
+                node, products_mod.STAGE_OF[step]
+            ):
+                named[step] = [node["name"]]
     out = []
     for offer in additions(kinds, nodes, named, bool(sheet.get("sfm")), failed):
         step = offer.pop("step")

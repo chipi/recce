@@ -331,6 +331,11 @@ class Project:
         # The owner's switch against losing it by one action (owner, 2026-12-26).
         self.protected: bool = bool(meta.get("protected", False))
         self.workflow: dict | None = workflow_of(meta)
+        # The render node its passes run on, as `{"key", "name"}`; None: Automatic (ADR-0059).
+        found = meta.get("runs_on")
+        self.runs_on: dict | None = (
+            found if isinstance(found, dict) and found.keys() >= {"key", "name"} else None
+        )
         self.picture_pinned: bool = bool(meta.get("picture_pinned", False))
         self.layout = layout.of_project(path, self.id)
         self.catalog_layout = layout.of_catalog(self.layout.catalog)
@@ -376,6 +381,17 @@ class Project:
             meta["workflow"] = self.workflow = workflow_ref(ref)
             atomic_write(path, json.dumps(meta, indent=2).encode())
         return True
+
+    def set_runs_on(self, node: dict | None) -> None:
+        path = self.recce_dir / "project.json"
+        with _picture_lock:
+            meta = json.loads(path.read_text())
+            if node is None:
+                meta.pop("runs_on", None)
+            else:
+                meta["runs_on"] = node
+            atomic_write(path, json.dumps(meta, indent=2).encode())
+            self.runs_on = node
 
     @property
     def runs_dir(self) -> Path:

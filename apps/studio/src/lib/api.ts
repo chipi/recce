@@ -1,6 +1,7 @@
 // Client for Contract 2 (docs/wip/build-plan-e2e-2026-12-22.md): the Studio engine's HTTP API.
 // Plain TypeScript, no Svelte: the token comes from a provider the app installs, so the parser
 // and the types can be tested under node.
+import type { RunsOn } from './runsOn.ts';
 import type { CheckPoints, Role, Unit } from './checkPoints.ts';
 import type { MarksOverview, PointView } from './marking.ts';
 import type { Region, SheetLook, Sightings } from './checkViews.ts';
@@ -594,6 +595,8 @@ export interface JobStage {
   blocked?: boolean;
   /** Why the node that has it, or had it, was given it. */
   assigned_because?: string;
+  /** The computer chosen for the pass, while this step waits for it. */
+  waits_for_node?: string;
   /** What the only computer works or waits under: on battery, for power, short of memory. */
   condition?: string;
 }
@@ -1146,11 +1149,16 @@ export const api = {
   nextPass: (id: string, signal?: AbortSignal, map = false) => request<NextPassAnswer>(`/projects/${id}/next-pass${map ? '?map=true' : ''}`, { signal }),
   findings: (id: string, signal?: AbortSignal, pass: string | null = null) => request<Findings>(`/projects/${id}/findings${ofPass(pass)}`, { signal }),
   /** The products and node targets come from the project's workflow unless `products` is given. */
-  fullPass: (id: string, products?: string[]) =>
-    request<{ job_id: string }>(`/projects/${id}/full-pass`, json(products ? { products } : {})),
+  /** `node`: a render node's key or 'auto', remembered for the project; none: as remembered. */
+  fullPass: (id: string, node?: string) =>
+    request<{ job_id: string }>(`/projects/${id}/full-pass`, json(node ? { node } : {})),
   /** The last pass again with these catalogue steps switched on; `redo`: it was out of date. */
-  addProducts: (id: string, add: string[]) =>
-    request<{ job_id: string; redo: boolean }>(`/projects/${id}/full-pass`, json({ add })),
+  addProducts: (id: string, add: string[], node?: string) =>
+    request<{ job_id: string; redo: boolean }>(`/projects/${id}/full-pass`, json({ add, ...(node ? { node } : {}) })),
+  runsOn: (id: string, add?: string) => request<RunsOn>(`/projects/${id}/runs-on${add ? `?add=${enc(add)}` : ''}`),
+  /** A waiting pass stops waiting for its computer. */
+  continueAutomatic: (id: string, jobId: string) =>
+    request<{ job_id: string }>(`/projects/${id}/jobs/${jobId}/automatic`, { method: 'POST' }),
   /** A new pass that asks for what this failed or cancelled one did. */
   retryJob: (id: string, jobId: string) =>
     request<{ job_id: string }>(`/projects/${id}/jobs/${jobId}/retry`, { method: 'POST' }),

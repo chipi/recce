@@ -51,8 +51,9 @@ To find out whether your photographs join before you wait for a mesh, give the p
 places the cameras and their sparse points and stops. It is for photographs without depth.
 
 When the result looks right, add a product from that pass: in the live view press **+ Dense mesh**
-or **+ Splat**, read what will run and on which node, and confirm. The product stands on the cameras
-you saw.
+or **+ Splat**, read what will run and on which node, and confirm. With two or more nodes, **Runs
+on** there lets you [pick the computer](render-nodes.md#pick-the-computer-yourself). The product
+stands on the cameras you saw.
 
 If the pass is out of date by then, for example because you added or removed photographs, changed
 the workflow's settings or updated Recce, all of it is made again, cameras included.

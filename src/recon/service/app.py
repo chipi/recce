@@ -23,6 +23,7 @@ from contextlib import asynccontextmanager, contextmanager, nullcontext, suppres
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urljoin
 
 import httpx
@@ -113,6 +114,7 @@ from recon.service import (
     programs_api,
     renditions,
     retry,
+    runs_on,
     servers,
     servers_api,
     setup_api,
@@ -694,6 +696,8 @@ class FullPassBody(BaseModel):
     add: list[str] | None = None
     # Every stage is computed again: nothing is taken from an earlier pass. Not with `add`.
     from_scratch: bool = False
+    # "auto", or a render node's key: remembered for the project. None: what it remembers.
+    node: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class ImportBody(BaseModel):
@@ -4378,11 +4382,14 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             extras_may_go=body.products is None, adding=bool(add),
         )  # fmt: skip
         check_fits(project, link, wanted, params, adding=bool(add))
+        node, keeps, unchosen = _chosen_node(project, body.node, link)
+        params = params | ({"node": node} if node else {})
         rt = runtime(project)
         used = renditions.used_recipes(project)
         job_id = project.create_job(
             "full_pass", link["server"], ref | ({"develop": used} if used else {})
         )
+        _keep_choice(project, keeps, unchosen)
         _record_from_scratch(project, job_id, body)
         retry.keep(project, job_id, **asked)
         products_mod.remember(project, job_id, server={"id": link["id"]})
@@ -4392,7 +4399,8 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             products_mod.remember(project, job_id, previous=previous)
         if adding.get("had_pass"):
             products_mod.remember(project, job_id, add=add)
-        if notes := [*([gone] if gone else []), *adding.get("dropped", [])]:
+        said_first = [said for said in (gone, unchosen) if said]
+        if notes := [*said_first, *adding.get("dropped", [])]:
             products_mod.remember(project, job_id, notes=notes)
             project.set_job_warnings(job_id, notes)
             for said in notes:
@@ -4421,6 +4429,88 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             return programs.as_if_installed(link, nodes_view(client, timeout))
         finally:
             client.close()
+
+    def _chosen_node(
+        project: Project, asked: str | None, link: dict
+    ) -> tuple[str | None, dict | None, str | None]:
+        """`runs_on.resolve` for this project on this server."""
+        wanted = asked if asked is not None else (project.runs_on or {}).get("key")
+        if wanted in (None, runs_on.AUTOMATIC):
+            return runs_on.resolve(asked, project.runs_on, None, True, link["label"])
+        with client_factory(link["server"], link["token"]) as client:
+            takes_it = takes(client, runs_on.FEATURE)
+        return runs_on.resolve(asked, project.runs_on, nodes_of(link), takes_it, link["label"])
+
+    def _keep_choice(project: Project, keeps: dict | None, unchosen: str | None) -> None:
+        """Remember the computer chosen; one that cannot be used is said."""
+        if keeps != project.runs_on:
+            project.set_runs_on(keeps)
+        if unchosen:
+            notices.add(
+                "job_omitted",
+                "warning",
+                f"Full pass of {project.name}: {unchosen}",
+                "Choose a computer again where you start a pass.",
+                f"/projects/{project.id}",
+            )
+
+    @protected.get("/projects/{project_id}/runs-on", dependencies=owner)
+    def runs_on_choice(project_id: str, add: Annotated[list[str] | None, Query()] = None) -> dict:
+        """What the confirm step offers: the computers, each with what it cannot make of this
+        pass (`add`: of these products added to the last one)."""
+        project = project_of(project_id)
+        kept = project.runs_on
+        found = {"options": [], "chosen": runs_on.AUTOMATIC, "said": None}
+        try:
+            link, _ = server_of(dict(project.workflow))
+            view = nodes_of(link, SHORT)
+            steps = _added(FullPassBody(add=add)) if add else []
+            has_depth = any(p["depth_file"] for p in project.photos())
+            off = phone_passes.base_off(has_depth) if steps else ()
+            made, params, _ = _from_workflow(workflows, dict(project.workflow), steps, project, off)
+            size = pass_size(project, params.get("working_size"))
+        except (HTTPException, ServerError):
+            return found  # the start says why
+        with client_factory(link["server"], link["token"]) as client:
+            takes_it = takes(client, runs_on.FEATURE)
+        if takes_it:
+            stages = phone_passes.stages_of(job_products(made, has_depth), has_depth)
+            if steps:
+                stages = [products_mod.STAGE_OF[step] for step in steps]
+            needs = {s: products_mod.need_gb(s, size, params) for s in stages}
+            full = {}
+            if "mesh/openmvs" in stages:
+                full["mesh/openmvs"] = products_mod.full_gb(size, params, has_depth)
+            found["options"] = runs_on.options(view, needs, params.get("targets") or {}, full)
+        if kept:
+            node = runs_on.find(view, kept["key"])
+            if view is not None and node is None:
+                found["said"] = runs_on.gone(kept["name"])
+            elif takes_it:
+                found["chosen"] = kept["key"] if node is None else runs_on.key_of(node)
+        return found
+
+    @protected.post("/projects/{project_id}/jobs/{job_id}/automatic", dependencies=owner)
+    def continue_on_automatic(project_id: str, job_id: str) -> dict:
+        """The running pass stops waiting for its computer: any node takes what is left."""
+        project = project_of(project_id)
+        try:
+            job = project.job(job_id)
+        except ProjectError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        link = servers.find(catalogs.home, job["server"])
+        remote = project.server_job(job_id)
+        if job["state"] not in ("queued", "running") or link is None or not remote:
+            raise HTTPException(409, "this pass is not waiting on a server")
+        try:
+            with client_factory(link["server"], link["token"]) as client:
+                resp = client.post(f"jobs/{remote}/automatic")
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            raise HTTPException(502, f"the server did not answer: {exc}") from exc
+        if resp.status_code != 200:
+            raise HTTPException(409, _detail(resp) or f"HTTP {resp.status_code}")
+        project.log(f"full pass {job_id}: continued on Automatic")
+        return {"job_id": job_id}
 
     def check_fits(
         project: Project, link: dict, wanted: list[str], params: dict, adding: bool
@@ -4520,7 +4610,9 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     def retry_job(project_id: str, job_id: str, request: Request) -> dict:
         with switch_lock:
             asked, snapshot = retry.asked_of(project_of(project_id), workflows, job_id)
-            body = FullPassBody(**{k: asked[k] for k in FullPassBody.model_fields if k in asked})
+            # The computer is the project's choice of today, not the failed job's.
+            again = [k for k in FullPassBody.model_fields if k in asked and k != "node"]
+            body = FullPassBody(**{k: asked[k] for k in again})
             return start_full_pass(
                 project_id,
                 body,
@@ -5109,6 +5201,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         start=phone_start,
         stop=cancel_job,
         pairings=auth.pairings,
+        runs_on=lambda project: project.runs_on,
     )
     phone_passes.add_routes(protected, passes_of_phones, switch_lock, phone_of)
     phone_copies.add_routes(
