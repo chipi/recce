@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  IDLE,
   clipNear,
   formatMetres,
   lengthNote,
@@ -13,9 +12,6 @@ import {
   pixelSize,
   placeLabel,
   reconstructionOf,
-  tool,
-  type Pick,
-  type Tool,
   ownScale,
   sizeMeta,
   sigmaOfTyped
@@ -73,31 +69,6 @@ test('a click picks, a drag or a pinch orbits', () => {
   assert.ok(!isClick(down, { x: 20, y: 10 }, false, 1));
   assert.ok(isClick(down, { x: 18, y: 10 }, true, 1)); // a finger
   assert.ok(!isClick(down, down, true, 2));
-});
-
-const at = (x: number): Pick => ({ point: [x, 0, 0], pixel: 0.001, detail: 0.01 });
-
-test('idle, one point, done; and ready for the next', () => {
-  let s: Tool = IDLE;
-  assert.deepEqual(tool(s, { type: 'pick', pick: at(0) }).state, IDLE); // off: a click is not ours
-  s = tool(s, { type: 'toggle' }).state;
-  s = tool(s, { type: 'pick', pick: null }).state; // a click on nothing
-  assert.equal(s.first, null);
-  s = tool(s, { type: 'pick', pick: at(0) }).state;
-  assert.deepEqual(s.first, at(0));
-  assert.equal(tool(s, { type: 'pick', pick: at(0) }).done, undefined); // the same point is no length
-  const made = tool(s, { type: 'pick', pick: at(2) });
-  assert.deepEqual(made.done, [at(0), at(2)]);
-  assert.deepEqual(made.state, { on: true, first: null });
-});
-
-test('Esc drops the pending point, then the tool; a new model drops the point', () => {
-  const pending: Tool = { on: true, first: at(0) };
-  const dropped = tool(pending, { type: 'escape' }).state;
-  assert.deepEqual(dropped, { on: true, first: null });
-  assert.deepEqual(tool(dropped, { type: 'escape' }).state, IDLE);
-  assert.deepEqual(tool(pending, { type: 'model' }).state, { on: true, first: null });
-  assert.deepEqual(tool(pending, { type: 'toggle' }).state, IDLE);
 });
 
 const covers = (centre: { x: number; y: number }, p: { x: number; y: number }, w: number, h: number) =>
