@@ -88,6 +88,13 @@ class Inside:
     dropped: float  # the floaters' area
 
 
+def _box(tri: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The least and most of each triangle's corners, written out: numpy's reduction over an axis
+    of three is several times slower, and a dense mesh has millions."""
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+    return np.minimum(np.minimum(a, b), c), np.maximum(np.maximum(a, b), c)
+
+
 class _Classes:
     """A coarse raster of the outline: a triangle whose box meets no cell with an edge in it is
     wholly in or wholly out, and most triangles of a fine mesh are."""
@@ -144,8 +151,8 @@ def inside_of(mesh: Mesh, outline: Outline) -> Inside:
     found: list[tuple[np.ndarray, ...]] = []
     for at in range(0, len(mesh.triangles), _CHUNK):
         tri = local[mesh.triangles[at : at + _CHUNK]]
-        low, high = tri[:, :, :2].min(axis=1), tri[:, :, :2].max(axis=1)
-        near = np.abs(tri[:, :, 2].mean(axis=1)) <= outline.band
+        low, high = _box(tri[:, :, :2])
+        near = np.abs(tri[:, 0, 2] + tri[:, 1, 2] + tri[:, 2, 2]) <= 3 * outline.band
         near &= (high >= classes.low).all(axis=1) & (low <= classes.high).all(axis=1)
         index = np.flatnonzero(near)
         if not len(index):
@@ -230,8 +237,9 @@ def height_grid(
     for at in range(0, len(triangles), _CHUNK):
         tri = local[triangles[at : at + _CHUNK]]
         xy = (tri[:, :, :2] - origin) / cell - 0.5  # cell centres at whole numbers
-        first = np.maximum(np.ceil(xy.min(axis=1) - 1e-9), 0).astype(np.int64)
-        last = np.minimum(np.floor(xy.max(axis=1) + 1e-9), [nx - 1, ny - 1]).astype(np.int64)
+        low, high = _box(xy)
+        first = np.maximum(np.ceil(low - 1e-9), 0).astype(np.int64)
+        last = np.minimum(np.floor(high + 1e-9), [nx - 1, ny - 1]).astype(np.int64)
         span = np.maximum(last - first + 1, 0)
         count = span[:, 0] * span[:, 1]
         k = np.flatnonzero(count)
