@@ -14,13 +14,16 @@
   let {
     project,
     pass = null,
-    onchange
+    onchange,
+    onfail
   }: {
     project: string;
     /** An earlier pass is only read. */
     pass?: string | null;
     /** Told of what the service says, at first and after a change. */
     onchange?: (found: CheckPoints, changed: boolean) => void;
+    /** They did not load: said by the page too, where this part is folded. */
+    onfail?: (why: string) => void;
   } = $props();
 
   let found = $state.raw<CheckPoints | null>(null);
@@ -118,6 +121,7 @@
   }
   async function load(signal?: AbortSignal) {
     failed = '';
+    onfail?.('');
     try {
       took(await api.checkPoints(project, signal, pass), false);
       if (location.hash === '#check-points') {
@@ -125,7 +129,7 @@
         section?.scrollIntoView();
       }
     } catch (e) {
-      if (!signal?.aborted) failed = (e as Error).message;
+      if (!signal?.aborted) onfail?.((failed = (e as Error).message));
     }
   }
   onMount(() => {

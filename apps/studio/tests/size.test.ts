@@ -53,7 +53,7 @@ test('a length tested by surveyed points says how far off it is', () => {
   const c = card(input({ checked: placed() }), 0);
   assert.equal(c.state, 'tested');
   assert.equal(c.headline, '2 cm off.');
-  assert.equal(c.line, 'The model says 16.87 m. Measured on site: 16.85 m. Of 15 lengths tested like this, the worst was 2 cm off.');
+  assert.equal(c.line, 'The model says 16.87 m. Measured on site: 16.85 m. Between 4 surveyed spots, 15 lengths were tested; the worst was 2 cm off.');
   assert.equal(c.main?.label, 'Try another length');
   assert.deepEqual(c.draw, { kind: 'tape', a: [0, 0, 0], b: [1, 0, 0], label: '16.87 m', tone: 'good' });
   assert.equal(card(input({ checked: placed() }), 1).headline, 'Less than 1 cm off.');
@@ -91,7 +91,7 @@ test('placed on points with none kept out: nothing has tested it', () => {
   const checked = placed({ lengths: null });
   checked!.placement!.checks = { given: 0, used: 0 };
   const c = card(input({ checked }), 0);
-  assert.equal(c.headline, 'Lined up on 8 surveyed points. Nothing has tested it.');
+  assert.equal(c.headline, 'Lined up on 8 surveyed points. No surveyed spot has tested it.');
   assert.equal(c.main?.label, 'Choose test points');
   assert.equal(c.draw, null);
 });
@@ -150,8 +150,8 @@ test('spots that do not fit are always said, and opened one by one', () => {
   assert.equal(card(input({ checked }), 0).amber?.text, '2 surveyed spots do not fit the rest.');
   assert.deepEqual(spots(checked).map((s) => s.label), ['9', '5']);
   const one = spotCard(input({ checked }), 0)!;
-  assert.equal(one.headline, 'Spot 1 of 2: 12 cm away from where the surveyor put it.');
-  assert.equal(one.line, 'If you count it, the worst length is 2 cm off. Without it, the worst is 1 cm off.');
+  assert.equal(one.headline, 'Spot 9 (1 of 2): 12 cm away from where the surveyor put it.');
+  assert.equal(one.line, 'If you count it, the worst length is 2 cm off. Without it, the worst is 1 cm off. The report says what you leave out.');
   assert.equal(one.leave, true);
   assert.equal(spotCard(input({ checked, owner: false }), 0)!.leave, false);
   assert.equal(spotCard(input({ checked, readOnly: true }), 0)!.leave, false);
@@ -212,5 +212,54 @@ test('the first spot shown is the one whose leaving changes the worst length mos
   } as unknown as SizeInput['checked'];
   assert.deepEqual(spots(checked).map((s) => s.label), ['14', '15', '11']);
   assert.match(spotCard(input({ checked }), 0)!.line, /worst length is 6 cm off\. Without it, the worst is 2 cm off/);
-  assert.equal(spotCard(input({ checked }), 1)!.line, 'Leaving it out changes no tested length: the worst stays 6 cm off.');
+  assert.equal(spotCard(input({ checked }), 1)!.line, 'With or without it, the worst length is about 6 cm off. The report says what you leave out.');
+});
+
+// What the independent review of 2027-01-01 found.
+const reviewed = (over: object = {}, spot: object = {}) => {
+  const point = (label: string, role: string, error: number, far = false) => ({ label, role, error, far, at: [0, 0, 0] });
+  return {
+    result: { points: [point('1', 'check', 0.01), point('2', 'check', 0.05, false), point('14', 'check', 0.09, true)] },
+    given: { unit: 'm' },
+    placement: { state: 'placed', why: null, covers: null, aside: [], controls: { given: 5, used: 5 }, checks: { given: 3, used: 3 } },
+    lengths: { count: 3, worst: 0.02, rows: [{ from: '1', to: '2', model: 10.02, survey: 10, difference: 0.02, a: [0, 0, 0], b: [1, 0, 0] }], without: {}, ...spot },
+    ...over
+  } as unknown as SizeInput['checked'];
+};
+test('a length is green only where it fits within one in a hundred', () => {
+  const tone = (difference: number) => card(input({ checked: reviewed({}, { rows: [{ from: '1', to: '2', model: 10 + difference, survey: 10, difference, a: [0, 0, 0], b: [1, 0, 0] }] }) }), 0).draw as { tone: string };
+  assert.equal(tone(0.02).tone, 'good');
+  assert.equal(tone(1.5).tone, 'plain');
+});
+test('lengths are counted with the spots they lie between, and a spot further off than any length is said', () => {
+  const line = card(input({ checked: reviewed() }), 0).line;
+  assert.match(line, /Between 3 surveyed spots, 3 lengths were tested; the worst was 2 cm off\./);
+  assert.match(line, /The farthest spot is 9 cm from where the surveyor put it\./);
+});
+test('what a person left out is said in every state', () => {
+  const placement = { state: 'placed', why: null, covers: null, aside: ['14'], controls: { given: 5, used: 5 }, checks: { given: 0, used: 0 } };
+  const said = card(input({ checked: reviewed({ placement, lengths: null }) }), 0);
+  assert.equal(said.headline, 'Lined up on 5 surveyed points. No surveyed spot has tested it.');
+  assert.match(said.line, /1 surveyed spot is left out by you\./);
+});
+test('a mirrored survey is said at once', () => {
+  const placement = { state: 'size-only', why: 'mirror', covers: null, aside: [], controls: { given: 5, used: 5 }, checks: { given: 0, used: 0 } };
+  const checked = reviewed({ placement, lengths: null, result: { points: [] } });
+  assert.match(card(input({ checked }), 0).amber!.text, /mirror image\. Check the order of the columns/);
+});
+test('a spot is named, what leaving it does is always said, and that the report will say so', () => {
+  const at = (without: object) => spotCard(input({ checked: reviewed({}, { without }) }), 0)!;
+  assert.equal(at({}).headline, 'Spot 14 (1 of 1): 9 cm away from where the surveyor put it.');
+  assert.match(at({}).line, /Without it, the points no longer line the model up\./);
+  assert.match(at({ 14: { count: 0, worst: null } }).line, /Without it, no length is left to test\./);
+  assert.match(at({ 14: { count: 1, worst: 0.01 } }).line, /The report says what you leave out\./);
+});
+test('nothing is drawn where the surface is in another frame than the points', () => {
+  const checked = reviewed({}, {});
+  (checked!.placement as { covers: unknown }).covers = 'The placement covers the point cloud, not the fused mesh.';
+  assert.equal(spotCard(input({ checked }), 0)!.at, null);
+  assert.equal(card(input({ checked }), 0).draw, null);
+});
+test('a failure to load is said on the card', () => {
+  assert.match(card(input({ failed: 'the folder is away' }), 0).line, /did not load: the folder is away/);
 });

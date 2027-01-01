@@ -157,7 +157,7 @@ The Report opens with **Can I trust a length on this model?**
 ([ADR-0052](../adr/ADR-0052-a-models-size-is-answered-with-one-length-on-it.md)):
 
 - **The picture:** the model, turnable, with one length drawn on it (end ticks, a thick line in
-  front of the surface, a pill with the length): green where surveyed points test it, the accent
+  front of the surface, a pill with the length): green where surveyed points test it and it fits within 1%, the accent
   colour for a length given, the warning colour for one that disagrees, grey and dashed with "? m"
   without a size, a ring for a spot that does not fit. Without WebGL or a model the picture is
   absent.

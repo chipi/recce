@@ -46,6 +46,11 @@ Honesty rules:
   picture, what is wrong and what to do next. The folded line says how many things the model does not
   know, and a failure to load is said in view: folding hides no problem.
 
+- **Nothing pulls a person towards the nicer figure.** "Leave it out" and "Keep it" look alike, the
+  effect on the worst length is said beside them, and so is that the report names what was left out.
+  The lengths are counted with the spots they lie between, and where a spot is further off than any
+  length is wrong, that is said: a length does not see an error across it.
+
 ## Alternatives considered
 
 - **A map of the points**, with a shape and a colour for control, check and far points. It needs the

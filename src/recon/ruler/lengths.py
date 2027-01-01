@@ -63,6 +63,11 @@ def tested(
         listed += [worst] if worst not in listed else []
     without = {}
     for label in far:
+        if roles.get(label) == "check":
+            # The placement never used it: only its own lengths go.
+            left = [r for r in rows if label not in (r["from"], r["to"])]
+            without[label] = {"count": len(left), "worst": _worst(left)}
+            continue
         placed = control_points.placed(surveyed, positions, {**roles, label: "aside"})
         if placed["state"] != "placed":
             continue

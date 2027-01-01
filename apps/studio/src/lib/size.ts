@@ -53,6 +53,8 @@ export interface SizeInput {
   owner: boolean;
   /** An earlier pass is only read. */
   readOnly: boolean;
+  /** Why the points or the lengths did not load: said on the card, for the tables are folded. */
+  failed?: string;
 }
 
 export type Tone = 'good' | 'plain' | 'warn';
@@ -125,6 +127,10 @@ export function spots(checked: SizeInput['checked']): CheckRow[] {
 }
 
 function amber(input: SizeInput, state: Card['state']): Card['amber'] {
+  const placement = input.checked?.placement;
+  if (placement?.state === 'size-only' && placement.why === 'mirror') {
+    return { text: 'The surveyed points fit this model only as a mirror image. Check the order of the columns.', action: 'numbers' };
+  }
   const far = spots(input.checked).length;
   if (far) return { text: `${far} surveyed ${far === 1 ? 'spot does' : 'spots do'} not fit the rest.`, action: 'spots' };
   if (input.checked?.result?.misfit) return { text: 'The surveyed points do not fit this model.', action: 'numbers' };
@@ -153,7 +159,18 @@ function tape(a: V3 | null, b: V3 | null, label: string, tone: Tone): Drawing {
   return a && b ? { kind: 'tape', a, b, label, tone } : null;
 }
 
+/** What a person left out is said wherever the points speak. */
 function byPoints(input: SizeInput, index: number): Said | null {
+  const found = fromPoints(input, index);
+  const left = input.checked?.placement?.aside.length ?? 0;
+  if (!found || !left) return found;
+  return { ...found, line: `${found.line} ${many(left, 'surveyed spot')} ${left === 1 ? 'is' : 'are'} left out by you.`.trim() };
+}
+
+// A length within this share of itself is drawn in the colour of what fits.
+const FITS = 0.01;
+
+function fromPoints(input: SizeInput, index: number): Said | null {
   const { checked } = input;
   const placement = checked?.placement;
   if (!checked || !placement || (placement.state !== 'placed' && placement.state !== 'size-only')) return null;
@@ -164,21 +181,24 @@ function byPoints(input: SizeInput, index: number): Said | null {
   if (lengths && lengths.rows.length) {
     const r = at(lengths.rows, index);
     const worst = off(lengths.worst, unit);
-    const left = placement.aside.length;
-    const tested = lengths.count === 1 ? 'This is the only length tested like this.' : `Of ${lengths.count} lengths tested like this, the worst was ${worst}.`;
+    const tested = lengths.count === 1 ? 'This is the only length tested like this.' : `Between ${many(placement.checks.used, 'surveyed spot')}, ${lengths.count} lengths were tested; the worst was ${worst}.`;
+    // A length does not see an error across it, nor one that its two ends share.
+    const spot = Math.max(0, ...(checked.result?.points ?? []).filter((p) => p.role === 'check' && p.error !== null).map((p) => p.error!));
+    const farthest = spot > lengths.worst && off(spot, unit) !== worst ? ` The farthest spot is ${distance(spot, unit)} from where the surveyor put it.` : '';
+    const tone: Tone = Math.abs(r.difference) <= FITS * Math.abs(r.survey) ? 'good' : 'plain';
     return {
       state: 'tested',
       headline: `${cap(off(r.difference, unit))}.`,
-      line: `The model says ${lengthText(r.model, unit)}. Measured on site: ${lengthText(r.survey, unit)}. ${tested}${left ? ` ${many(left, 'surveyed spot')} ${left === 1 ? 'is' : 'are'} left out by you.` : ''}`,
-      tone: 'good',
+      line: `The model says ${lengthText(r.model, unit)}. Measured on site: ${lengthText(r.survey, unit)}. ${tested}${farthest}`,
+      tone,
       main: lengths.rows.length > 1 ? main('another') : null,
-      draw: tape(r.a, r.b, lengthText(r.model, unit), 'good'),
+      draw: placement.covers ? null : tape(r.a, r.b, lengthText(r.model, unit), tone),
       steps: lengths.rows.length
     };
   }
   const n = placement.controls.used;
   if (placement.state === 'size-only') {
-    return { state: 'lined-up', headline: `Sized by ${many(n, 'surveyed point')}. Nothing has tested it.`, line: 'They give the model its size, and no place or way up.', main: main('choose') };
+    return { state: 'lined-up', headline: `Sized by ${many(n, 'surveyed point')}. No surveyed spot has tested it.`, line: 'They give the model its size, and no place or way up.', main: main('choose') };
   }
   if (placement.checks.used === 1) {
     const one = checked.result?.points.find((p) => p.role === 'check' && p.error !== null);
@@ -196,7 +216,7 @@ function byPoints(input: SizeInput, index: number): Said | null {
   }
   return {
     state: 'lined-up',
-    headline: `Lined up on ${many(n, 'surveyed point')}. Nothing has tested it.`,
+    headline: `Lined up on ${many(n, 'surveyed point')}. No surveyed spot has tested it.`,
     line: 'Every usable point was used to line the model up, so none is left to test it with.',
     main: main('choose')
   };
@@ -290,7 +310,12 @@ function bySize(input: SizeInput, index: number): Said {
   }
   const source = ownSource(sized) ?? 'the model itself';
   const comparable = (known ?? []).filter((k) => k.model_m !== null);
-  if (comparable.length) return compared(at(comparable, index), source, sized.disagreement !== null, comparable.length);
+  if (comparable.length) {
+    const k = at(comparable, index);
+    // Of several, only the length that is apart is the one to look at again.
+    const apart = Math.abs(k.model_m! / k.given_m - 1) > FITS;
+    return compared(k, source, sized.disagreement !== null && apart, comparable.length);
+  }
   return {
     state: 'own',
     headline: `Its size comes from ${source}.`,
@@ -300,7 +325,9 @@ function bySize(input: SizeInput, index: number): Said {
 }
 
 export function card(input: SizeInput, index: number): Card {
-  const found = byPoints(input, index) ?? bySize(input, index);
+  const found: Said = input.failed
+    ? { state: 'unseen', headline: 'How far off it is cannot be said now.', line: `The measurements did not load: ${input.failed}` }
+    : (byPoints(input, index) ?? bySize(input, index));
   const may = input.owner && !input.readOnly;
   // Another length is only looked at; the rest changes the project.
   const button = found.main && (may || found.main.id === 'another') ? found.main : null;
@@ -323,19 +350,25 @@ export function spotCard(input: SizeInput, index: number) {
   const unit = unitOf(input);
   const found = tested(input.checked?.lengths);
   const without = found?.without[spot.label];
-  const line =
-    found && without && without.worst !== null
-      ? off(without.worst, unit) === off(found.worst, unit)
-        ? `Leaving it out changes no tested length: the worst stays ${off(found.worst, unit)}.`
-        : `If you count it, the worst length is ${off(found.worst, unit)}. Without it, the worst is ${off(without.worst, unit)}.`
-      : '';
+  const leave = input.owner && !input.readOnly;
+  const then = !found
+    ? ''
+    : !without
+      ? 'Without it, the points no longer line the model up.'
+      : without.worst === null
+        ? 'Without it, no length is left to test.'
+        : off(without.worst, unit) === off(found.worst, unit)
+          ? `With or without it, the worst length is about ${off(found.worst, unit)}.`
+          : `If you count it, the worst length is ${off(found.worst, unit)}. Without it, the worst is ${off(without.worst, unit)}.`;
+  const line = `${then}${leave ? ' The report says what you leave out.' : ''}`.trim();
   return {
     label: spot.label,
-    at: spot.at as V3,
+    // On a surface in another frame than the points a ring would lie beside the spot.
+    at: input.checked?.placement?.covers ? null : (spot.at as V3),
     index: i,
     of: list.length,
-    headline: `Spot ${i + 1} of ${list.length}: ${distance(spot.error!, unit)} away from where the surveyor put it.`,
+    headline: `Spot ${spot.label} (${i + 1} of ${list.length}): ${distance(spot.error!, unit)} away from where the surveyor put it.`,
     line,
-    leave: input.owner && !input.readOnly
+    leave
   };
 }

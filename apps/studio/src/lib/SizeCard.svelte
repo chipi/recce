@@ -18,7 +18,8 @@
     draw = $bindable(null),
     onchange,
     onnumbers,
-    ontype
+    ontype,
+    failed = ''
   }: {
     project: string;
     /** An earlier pass is only read. */
@@ -34,6 +35,8 @@
     onnumbers: (at: 'points' | 'bars') => void;
     /** Where a length is typed on the model. */
     ontype: () => void;
+    /** Why the surveyed points did not load. */
+    failed?: string;
   } = $props();
 
   let known = $state.raw<Known[] | null>(null);
@@ -44,16 +47,20 @@
   let telling = $state(false);
   let refused = $state('');
   let busy = $state(false);
+  let unread = $state('');
   let root = $state<HTMLElement>();
 
   async function lengths(signal: AbortSignal) {
     try {
       known = (await api.knownLengths(project, signal, pass)).lengths;
       owner = true;
+      unread = '';
     } catch (e) {
       if (signal.aborted) return;
       owner = mayChange(e instanceof ApiError ? e.status : null);
       known = null;
+      // 403: a phone is not given them. Anything else is a fault, and is said.
+      unread = e instanceof ApiError && e.status === 403 ? '' : (e as Error).message;
       references = await api.references(project, signal).then((got) => got.references, () => []);
     }
     read = true;
@@ -65,11 +72,11 @@
     return () => ctrl.abort();
   });
 
-  const input = $derived<SizeInput>({ checked, sized, known, references, owner, readOnly: !!pass });
+  const input = $derived<SizeInput>({ checked, sized, known, references, owner, readOnly: !!pass, failed: failed || unread });
   const said = $derived(read ? card(input, index) : null);
   const one = $derived(spot === null ? null : spotCard(input, spot));
   $effect(() => {
-    draw = one ? { kind: 'ring', at: one.at } : (said?.draw ?? null);
+    draw = one ? (one.at ? { kind: 'ring', at: one.at } : null) : (said?.draw ?? null);
   });
 
   async function focus(selector: string) {
@@ -133,7 +140,7 @@
         {#if refused}<p class="err" role="alert">{refused}</p>{/if}
       </div>
       <div class="acts spotacts">
-        {#if one.leave}<button class="go" disabled={busy} onclick={leave}>Leave it out</button>{/if}
+        {#if one.leave}<button class="alt" disabled={busy} onclick={leave}>Leave it out</button>{/if}
         <button class="alt" disabled={busy} onclick={keep}>{one.leave ? 'Keep it' : 'Next'}</button>
         <button class="alt" onclick={close}>Close</button>
       </div>

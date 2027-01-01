@@ -110,6 +110,7 @@
   const mesh = $derived(sheet?.mesh as { triangles?: number; vertices?: number; unit?: string; depth_maps?: number; bbox_min?: number[]; bbox_max?: number[] } | undefined);
   const frameDoc = $derived(sheet?.frame as { name?: string; up?: string; axes?: { up?: string } } | undefined);
   let checked = $state.raw<Checked | null>(null);
+  let pointsFailed = $state('');
   // "Can I trust a length on this model?" (ADR-0052): the picture, and under it the numbers.
   let drawing = $state.raw<Drawing>(null);
   let shownLength = $state(0);
@@ -184,15 +185,15 @@
     <section class="size" aria-label="Can I trust a length on this model?">
       <h2>Can I trust a length on this model?</h2>
       <div class="sizebox" bind:this={picture}>
-        <SizePicture project={info.id} {sheet} pass={info.pass} draw={drawing} up={checked?.placement?.up ?? null} />
-        <SizeCard project={info.id} pass={info.pass} {checked} sized={sized} bind:index={shownLength} bind:draw={drawing} onchange={changedByCard} onnumbers={toNumbers} ontype={() => goto(`/projects/${info.id}?measure=1`)} />
+        <SizePicture project={info.id} {sheet} pass={info.pass} draw={drawing} up={checked?.placement?.covers ? null : (checked?.placement?.up ?? null)} />
+        <SizeCard project={info.id} pass={info.pass} failed={pointsFailed} {checked} sized={sized} bind:index={shownLength} bind:draw={drawing} onchange={changedByCard} onnumbers={toNumbers} ontype={() => goto(`/projects/${info.id}?measure=1`)} />
       </div>
       <details class="numbers" open={numbers} ontoggle={(e) => keep(e.currentTarget.open)}>
         <summary>The numbers</summary>
         <div class="tables">
           <SizeLengths lengths={checked?.lengths ?? null} unit={checked?.given?.unit ?? 'unknown'} index={shownLength} onpick={(i) => ((shownLength = i), picture?.scrollIntoView({ block: 'nearest' }))} />
           {#key version}
-            <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) { shownLength = 0; void load(); watch(); } }} />
+            <CheckPoints project={info.id} pass={info.pass} onfail={(why) => (pointsFailed = why)} onchange={(found, changed) => { checked = found; if (changed) { shownLength = 0; void load(); watch(); } }} />
           {/key}
           <ScaleBars project={info.id} pass={info.pass} scale={sized} onchange={() => { void load(); watch(); }} />
         </div>

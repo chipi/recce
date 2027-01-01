@@ -20,7 +20,7 @@ says what to do next.
 | You read | It means |
 |---|---|
 | "2 cm off." | The length was also measured on site, and the model was not lined up on either of its ends. **Try another length** steps through them; the line under the sentence says how many were tested and how far off the worst one was. |
-| "Lined up on N surveyed points. Nothing has tested it." | Every surveyed point was used to fit the model, so none is left to test it with. **Choose test points** keeps some out. |
+| "Lined up on N surveyed points. No surveyed spot has tested it." | Every surveyed point was used to fit the model, so none is left to test it with. **Choose test points** keeps some out. |
 | "Sized by your bar ... Not tested yet." | One length gave the model its size. Mark a second one to test it. |
 | "3 mm off." with "Sized by the others it reads ..." | You gave two or more lengths, and each is compared with what the others make of it. An amber one does not fit: check the length you typed. |
 | "Its size comes from ..." | The metres come from the phone, a printed sheet or GPS, and no length you measured has been compared with them. |
