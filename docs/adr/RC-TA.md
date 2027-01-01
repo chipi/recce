@@ -1066,7 +1066,9 @@ Where no photograph the person kept has depth or a pose, a full pass sends the `
 document, `{"photos": [{"run_id", "photo_id", "east", "north", "up", "h_error_m"?, "dop"?}]}`:
 metres from the mean of the positions that have an altitude. The origin stays in the Studio's job
 record. `sfm/colmap` fits the camera centres onto the metres and applies the similarity to the
-model (`recon.gps`). To a server without the `positions` feature nothing is sent, and the Studio
+model (`recon.gps`). Where that fails and the capture times show several flights, each flight gets a
+height of its own ([ADR-0055](ADR-0055-one-gps-height-per-flight.md)); the node reads the times and
+the camera from its working copies, not from the document. To a server without the `positions` feature nothing is sent, and the Studio
 adds that to the datasheet's `limits`.
 
 **What the datasheet states.** Every product entry carries `scale`, `unit` (`m` or `model units`)
@@ -2430,10 +2432,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 26 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 27 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 8 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply`, (`splat_stats`) | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 28 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 29 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2488,7 +2490,10 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   Studio writes `frame.georeference` (`datum` `WGS84`, `axes` `east-north-up`, `origin` with
   `latitude`, `longitude` and `altitude_m`, `note`) from `offset_m` and the origin it kept. A
   nearly straight flight has a size and no georeference. Unusable GPS leaves the model as it was:
-  `scale.gps` has `usable` false, and its `statement` is in `limits`.
+  `scale.gps` has `usable` false, and its `statement` is in `limits`. Where one height a flight
+  was used ([ADR-0055](ADR-0055-one-gps-height-per-flight.md)), `scale.gps` also has `flights`
+  (`count`, `offsets_m` from the first flight in time, `jump_m`, `not_judged`), the statement says
+  the jump, and so does the georeference's `note`.
 - `mesh` is absent from a pass that made no mesh. `provenance` carries `matching` and `versions`.
 
 A set with no baseline fails the stage with a sentence for the person. A phone's path that is near
@@ -2968,6 +2973,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md) | Scale bars are given by their two marked ends | Accepted; built; run on made scenes only |
 | [ADR-0052](ADR-0052-a-models-size-is-answered-with-one-length-on-it.md) | A model's size is answered with one length drawn on it | Accepted; built; seen on made scenes only |
 | [ADR-0053](ADR-0053-the-program-centres-a-mark-on-a-printed-target.md) | The program centres a mark on a printed target, from the photograph alone | Accepted; built; measured on drawn pictures only in this build |
+| [ADR-0055](ADR-0055-one-gps-height-per-flight.md) | Photographs of several flights get one GPS height each | Accepted; built; tried on synthetic flights only in this build |
 
 ### Decisions awaiting an ADR
 
@@ -3334,3 +3340,7 @@ ADR (no RFC) once the first build confirms it:
 - **2027-01-01.** `GET /projects/{id}/photos/{run_id}/{photo_id}/target-centre`, and `centred` in
   the marks of surveyed points and bar ends, their routes and their two files (ADR-0053; the files
   stay format 1, and a Studio without it refuses a file that holds the key).
+- **2027-01-01.** Where one GPS fit fails, photographs of several flights get one height each
+  ([ADR-0055](ADR-0055-one-gps-height-per-flight.md); `scale.gps.flights`), and the corners of the
+  printed markers are read in the cameras' pixels, half a pixel from before (`sfm/colmap` 27,
+  `datasheet/full` 29).
