@@ -35,6 +35,12 @@ of the survey guide a mark: a program that places one may use the photograph alo
   one. The person sees the mark move and decides.
 - Small, blurred and steeply seen targets are left to the hand.
 
+- **Measured on real targets (2027-01-01):** 1,082 marks that surveyors made in five years of one
+  summit, with a click 0, 8 and 15 px off. It answers for 25% of them (12 to 35% by year); 98% of the
+  answers lie within 1.5 px of the surveyors' mark, 0.35 px in the middle. Of 2,388 places on plain
+  ground it took one for a target. A lower limit (0.8 to 1.15) finds no more and errs more: the
+  targets it leaves are small or seen steeply, and there the person's own click stands.
+
 ## Alternatives considered
 
 - **Placing the mark without asking.** A wrong centre would go into a file unseen.
