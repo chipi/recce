@@ -59,6 +59,7 @@ says so.
 | Known lengths between points of the model, as a file | Built, command line only (`src/recon/ruler/scale.py`) |
 | Marking a point by hand, with the other photographs offered ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)) | Built |
 | A bar given by its two marked ends, several in one scene ([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)) | Built (Studio) |
+| A surveyor's printed target: a rough click moves onto its centre, which the person saves or not ([ADR-0053](../adr/ADR-0053-the-program-centres-a-mark-on-a-printed-target.md)). It is not found by itself in a photograph | Built (Studio) |
 | Any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |
 
 ## The data sets this is built on

@@ -72,6 +72,7 @@ class Mark:
     name: str
     pixel: tuple[float, float]
     unused: str | None
+    centred: bool = False
 
 
 class Bars(Photographed):
@@ -99,7 +100,8 @@ class Bars(Photographed):
             pixel = (float(mark["x"]), float(mark["y"]))
             why = hand_marks.photograph_unfit(mark, self.catalog.get(key))
             why = why or self.unfit(key, pixel, (mark["width"], mark["height"]))
-            found.append(Mark(key, names.name_of(key, self.runs), pixel, why))
+            name = names.name_of(key, self.runs)
+            found.append(Mark(key, name, pixel, why, mark.get(hand_marks.CENTRED, False)))
         return found
 
     def usable(self, bar: dict, end: str) -> list[Mark]:

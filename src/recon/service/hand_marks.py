@@ -28,6 +28,8 @@ _FIELDS = {
     "label", "run_id", "photo_id", "sha256", "x", "y", "width", "height", "at", "shown",
     "after_figure",
 }  # fmt: skip
+# There only where the program found the mark's place, and then true (ADR-0053).
+CENTRED = "centred"
 _SHA = re.compile(r"[0-9a-f]{64}")
 
 Key = tuple[str, str]
@@ -93,10 +95,15 @@ def on_photograph(said: dict) -> bool:
     )
 
 
+def fields_of(said: dict, fields: set[str]) -> bool:
+    """Whether a kept mark has `fields`, and beside them at most `centred`, as true."""
+    return set(said) - {CENTRED} == fields and said.get(CENTRED, True) is True
+
+
 def _mark(said: object) -> dict:
     if (
         not isinstance(said, dict)
-        or set(said) != _FIELDS
+        or not fields_of(said, _FIELDS)
         or not on_photograph(said)
         or not _label(said["label"])
         or said["shown"] not in SHOWN

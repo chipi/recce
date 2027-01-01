@@ -6,19 +6,22 @@ corner of its top left pixel, the frame of check points' observations. It is nev
 
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
+import numpy as np
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 from PIL import Image, ImageOps
 
 from recon import decode, develop, limits
 from recon.project import Project
 from recon.project.layout import LocationError
+from recon.ruler import target
 from recon.ruler.load import Reconstruction, used_photographs
 from recon.safe import UnsafeNameError, safe_name
 from recon.service import renditions
@@ -29,6 +32,10 @@ LEAST_PX = 16
 MOST_SIDE = 100_000
 # Each cut decodes a whole photograph.
 _slots = threading.Semaphore(3)
+# The last photographs a centre was looked for in, in grey: marking clicks one several times.
+_KEPT = 2
+_greys: dict[tuple, np.ndarray] = {}
+_greys_lock = threading.Lock()
 
 
 class NoPictureError(ValueError):
@@ -90,6 +97,51 @@ def cut(
     return buf.getvalue(), sx * drawn
 
 
+def grey_of(source: str, upright: bool) -> np.ndarray:
+    """A picture's luminance, turned as `cut` turns it; a HEIC file in the decode worker."""
+    if limits.is_heif(Path(source)):
+        limits.register_heif()
+    with Image.open(source) as im:
+        im.draft("L", im.size)  # a JPEG's luminance alone
+        picture = ImageOps.exif_transpose(im) if upright else im
+        return np.asarray(picture.convert("L"))
+
+
+def _grey(source: str, upright: bool) -> np.ndarray:
+    stat = Path(source).stat()
+    key = (source, stat.st_mtime_ns, stat.st_size, upright)
+    # Decoded under the lock: two clicks decode a photograph once.
+    with _greys_lock:
+        found = _greys.pop(key, None)
+        if found is None:
+            args = (source, upright)
+            with _slots:
+                heif = limits.is_heif(Path(source))
+                found = decode.call(grey_of, *args) if heif else grey_of(*args)
+        _greys[key] = found
+        while len(_greys) > _KEPT:
+            del _greys[next(iter(_greys))]
+    return found
+
+
+def find_centre(
+    source: str, full: tuple[int, int], upright: bool, x: float, y: float
+) -> tuple[float, float] | None:
+    """The centre of the quartered target by (x, y), in pixels of the full size as `cut` takes
+    them; None where there is none to be sure of. ValueError outside the photograph."""
+    gray = _grey(source, upright)
+    height, width = gray.shape
+    if (full[0] > full[1]) != (width > height):
+        full = full[1], full[0]
+    sx, sy = full[0] / width, full[1] / height
+    if abs(sx / sy - 1) > 0.02:
+        raise NoPictureError("the picture's shape is not the photograph's")
+    if not (0 <= x <= full[0] and 0 <= y <= full[1]):
+        raise ValueError("outside the photograph")
+    found = target.centre(gray, x / sx, y / sy)
+    return None if found is None else (found.x * sx, found.y * sy)
+
+
 def _full_size(photo: dict) -> tuple[int, int]:
     width, height = photo["record"].get("width"), photo["record"].get("height")
     if not all(type(v) is int and v > 0 for v in (width, height)):
@@ -97,11 +149,40 @@ def _full_size(photo: dict) -> tuple[int, int]:
     return width, height
 
 
-def add_routes(
+def add_routes(  # noqa: C901 - a route table in one closure
     router: APIRouter,
     project_of: Callable[[str], Project],
     named_pass: Callable[[Request, Project, str | None], Path | None],
+    owner: list,
 ) -> None:
+    def source_of(
+        request: Request, project_id: str, run_id: str, photo_id: str, reconstruction: str | None
+    ) -> tuple[Path, dict]:
+        """The file to read a photograph's pixels from, and its catalog row."""
+        project = project_of(project_id)
+        folder = named_pass(request, project, reconstruction)
+        folder = folder or project.latest_reconstruction("full", status="done")
+        # Only names the catalog holds: never a path built from the request.
+        if not project.has_photo(run_id, photo_id):
+            raise HTTPException(404, "no such photograph")
+        photo = project.photo(run_id, photo_id)
+        sheet = Reconstruction(folder).sheet if folder else {}
+        source = picture_of(project, sheet, run_id, photo_id)
+        limits.check_pixels(source, what="the photograph")
+        return source, photo
+
+    @contextlib.contextmanager
+    def readable():
+        """404 in fixed words for a photograph that cannot be read."""
+        try:
+            yield
+        except (HTTPException, LocationError):
+            raise
+        except (NoPictureError, UnsafeNameError) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except Exception as exc:  # a damaged file, or one a decoder refuses
+            raise HTTPException(404, "the photograph cannot be read") from exc
+
     @router.get("/projects/{project_id}/photos/{run_id}/{photo_id}/region")
     def region(
         request: Request,
@@ -119,27 +200,12 @@ def add_routes(
             raise HTTPException(422, f"a region is {LEAST_PX} to {MOST_SIDE} pixels on each side")
         if not LEAST_PX <= size <= MOST_PX:
             raise HTTPException(422, f"a picture of a region is {LEAST_PX} to {MOST_PX} px")
-        project = project_of(project_id)
-        folder = named_pass(request, project, reconstruction)
-        folder = folder or project.latest_reconstruction("full", status="done")
-        # Only names the catalog holds: never a path built from the request.
-        if not project.has_photo(run_id, photo_id):
-            raise HTTPException(404, "no such photograph")
-        photo = project.photo(run_id, photo_id)
-        try:
-            sheet = Reconstruction(folder).sheet if folder else {}
-            source = picture_of(project, sheet, run_id, photo_id)
-            limits.check_pixels(source, what="the photograph")
+        with readable():
+            source, photo = source_of(request, project_id, run_id, photo_id, reconstruction)
             upright = not renditions.from_phone(photo)
             args = (str(source), (x, y, w, h), _full_size(photo), size, upright)
             with _slots:
                 made = decode.call(cut, *args) if limits.is_heif(source) else cut(*args)
-        except LocationError:
-            raise
-        except (NoPictureError, UnsafeNameError) as exc:
-            raise HTTPException(404, str(exc)) from exc
-        except Exception as exc:  # a damaged file, or one a decoder refuses
-            raise HTTPException(404, "the photograph cannot be read") from exc
         if made is None:
             raise HTTPException(422, "the region is not inside the photograph")
         data, copy_px = made
@@ -151,3 +217,29 @@ def add_routes(
             "X-Recce-Copy-Px": f"{copy_px:.4g}",
         }
         return Response(data, media_type="image/jpeg", headers=headers)
+
+    # From the photograph alone (ADR-0053): it takes no label, and answers with nothing of the
+    # survey, of other marks or of the cameras.
+    @router.get(
+        "/projects/{project_id}/photos/{run_id}/{photo_id}/target-centre", dependencies=owner
+    )
+    def target_centre(
+        request: Request,
+        project_id: str,
+        run_id: str,
+        photo_id: str,
+        x: float = Query(allow_inf_nan=False),
+        y: float = Query(allow_inf_nan=False),
+        reconstruction: str | None = None,
+    ) -> Response:
+        with readable():
+            source, photo = source_of(request, project_id, run_id, photo_id, reconstruction)
+            upright = not renditions.from_phone(photo)
+            try:
+                at = find_centre(str(source), _full_size(photo), upright, x, y)
+            except NoPictureError:
+                raise
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+        found = None if at is None else {"x": round(at[0], 2), "y": round(at[1], 2)}
+        return JSONResponse({"found": found}, headers={"Cache-Control": "private, no-cache"})
