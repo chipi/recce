@@ -1532,7 +1532,32 @@ def _preview_says_normal(groups: list[dict], preview: dict | None) -> bool:
         len(g["names"]) for g in groups if camera_meta.fisheye_rule(g["meta"]) == "camera maker"
     )
     sure = preview["placed"] - (sum(len(g["names"]) for g in groups) - guessed)
-    return sure > pass_outcome.HANDFUL and sure >= pass_outcome.POOR_BELOW * guessed
+    return _most(sure, guessed)
+
+
+def _most(placed: int, photos: int) -> bool:
+    return placed > pass_outcome.HANDFUL and placed >= pass_outcome.POOR_BELOW * photos
+
+
+def _previewed(groups: list[dict], preview: dict | None) -> list[dict]:
+    """The maker-guessed cameras to try as normal lenses first. Where the preview says which
+    photographs it placed (`placed_names`, ADR-0056) each camera is judged by its own, else all
+    of them together by the count of its largest piece (ADR-0021)."""
+    if not preview or "FISHEYE" in preview["model"]:
+        return []
+    guessed = [g for g in groups if camera_meta.fisheye_rule(g["meta"]) == "camera maker"]
+    if "placed_names" not in preview:
+        return guessed if _preview_says_normal(groups, preview) else []
+    placed = set(preview["placed_names"])
+    return [g for g in guessed if _most(len(placed & set(g["names"])), len(g["names"]))]
+
+
+def _preview_said(preview: dict, reordered: str | None) -> dict:
+    """The stats' `preview`: the names of what it placed become their number."""
+    said = {k: v for k, v in preview.items() if k != "placed_names"}
+    if "placed_names" in preview:
+        said["in_pieces"] = len(preview["placed_names"])
+    return said | ({"order_changed": reordered} if reordered else {})
 
 
 def _cameras_of(
@@ -1592,12 +1617,12 @@ def _lens_starts(
 ) -> list[tuple[str, str]]:
     """The camera model and starting parameters each group is extracted with; what chose the
     model is noted in the group."""
-    previewed = lens == "auto" and not camera_model and _preview_says_normal(groups, preview)
+    first = _previewed(groups, preview) if lens == "auto" and not camera_model else []
     starts = []
     for group in groups:
         model, group["chosen_by"] = _model_for(group, len(groups) > 1, camera_model, port, lens)
         fisheye = False if lens == "normal" and not camera_model else None
-        if previewed and group["chosen_by"] == "camera maker":
+        if group["chosen_by"] == "camera maker" and any(group is g for g in first):
             model, _ = _model_for(group, len(groups) > 1, None, port, "normal")
             group["chosen_by"], fisheye = LIVE_PREVIEW, False
         starts.append((model, _camera_params(model, group["meta"], group["size"], port, fisheye)))
@@ -1772,6 +1797,21 @@ def _failed(placed: _Placed, photos: int) -> bool:
     return not placed.main or pass_outcome.tiny(len(placed.main), photos)
 
 
+def _second_is_better(first: _Placed, second: _Placed, photos: int) -> bool:
+    """One that places over one that does not; else the more photographs in the largest model;
+    within `pass_outcome.NEAR_TIE_SHARE` of them, the smaller reprojection error; else the first."""
+    if _failed(second, photos):
+        return False
+    if _failed(first, photos):
+        return True
+    more = len(second.main) - len(first.main)
+    if abs(more) > pass_outcome.NEAR_TIE_SHARE * photos:
+        return more > 0
+    return (
+        second.rec.compute_mean_reprojection_error() < first.rec.compute_mean_reprojection_error()
+    )
+
+
 def _spot(rec: pycolmap.Reconstruction, turned: dict, main: set[str]) -> list[str]:
     """The model's photographs taken from one spot: those that only turn among themselves, or all
     where the model's cameras sit together."""
@@ -1828,7 +1868,8 @@ def _place(
     camera_model: str | None = None,
 ) -> tuple[_Placed, dict, dict[int, float], dict]:
     """The cameras placed, the lenses and priors they were placed under, and the stats' `lens`
-    block when it took the second type. Raises `_failed_solve` when no type places them."""
+    block when it tried the second type, which it does for a guessed one that places under the
+    share of a poor pass (ADR-0056). Raises `_failed_solve` when no type places them."""
     guessed = _guessed(groups)
     previewed = _tried_first(groups)
     second_type = _second_type(groups) if lens == "auto" else None
@@ -1842,25 +1883,27 @@ def _place(
         )  # fmt: skip
 
     placed = _map(db_path, folder, out, photos, threads, lenses)
-    if not _failed(placed, photos):
+    failed = _failed(placed, photos)
+    # A handful is poor too; a guessed lens type that places too little is tried as the other.
+    if not failed and (not second_type or len(placed.main) >= pass_outcome.POOR_BELOW * photos):
         return placed, lenses, priors, {}
-    found = diagnose(db_path, placed)
+    found = diagnose(db_path, placed) if failed else None
     if not second_type:
         raise _failed_solve(out, db_path, found, placed.rec)
     to, changed = second_type
     tried = ["fisheye", "normal"] if to == "normal" else ["normal", "fisheye"]
-    log.warning("no placing as a %s lens: verifying the matches again as a %s one", *tried)
+    log.warning("poor or no placing as a %s lens: verifying again as a %s one", *tried)
     # Read before `_relens` marks the cameras as tried again.
-    first_chosen_by = changed[0].get("chosen_by")
-    # On a copy: a second failure leaves the database as the first attempt's, for the diagnosis.
+    marks = [g.get("chosen_by") for g in changed]
+    # On a copy: where the second is not kept, the database stays the first attempt's.
     second = out / "database_normal.db"
     shutil.copyfile(db_path, second)
-    lenses, priors = _relens(second, groups, to, changed, port, threads)
+    again_lenses, again_priors = _relens(second, groups, to, changed, port, threads)
     try:
-        again = _map(second, folder, out, photos, threads, lenses)
+        again = _map(second, folder, out, photos, threads, again_lenses)
     except ValueError:  # no baseline under this lens, where the first one saw some
         again = _Placed({}, [], None, set(), [], set(), {})
-    if _failed(again, photos):
+    if failed and _failed(again, photos):
         both = diagnose(second, again)
         second.unlink()
         # The attempt that got further in verifying says what went wrong.
@@ -1869,9 +1912,18 @@ def _place(
         said |= {"previewed": previewed} if previewed else {}
         best = max((placed, again), key=lambda p: len(p.main))
         raise _failed_solve(out, db_path, said, best.rec)
+    block = {"tried": tried, "solved_as": to, "first_chosen_by": marks[0]}
+    if not _second_is_better(placed, again, photos):
+        second.unlink()
+        for group, mark in zip(changed, marks, strict=True):
+            group["chosen_by"] = mark
+        block |= {"solved_as": tried[0], "kept_first": True}
+        block |= {"first_placed": len(placed.main), "second_placed": len(again.main)}
+        return placed, lenses, priors, {"lens": block}
     second.replace(db_path)
-    block = {"tried": tried, "solved_as": to, "first_chosen_by": first_chosen_by}
-    return again, lenses, priors, {"lens": block}
+    if not failed:
+        block |= {"first_placed": len(placed.main), "placed": len(again.main)}
+    return again, again_lenses, again_priors, {"lens": block}
 
 
 def _matched_database(
@@ -2094,11 +2146,7 @@ def build_from_images(
         **cost,
         **({"port": port} if port else {}),
         **second,
-        **(
-            {"preview": preview | ({"order_changed": reordered} if reordered else {})}
-            if preview
-            else {}
-        ),
+        **({"preview": _preview_said(preview, reordered)} if preview else {}),
         **_video(rec, groups, db_path, main),
         **({"look_images": looked} if looked else {}),
         **scale,

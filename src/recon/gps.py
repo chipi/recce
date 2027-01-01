@@ -11,11 +11,17 @@ no projection error at any extent and nothing special about a hemisphere or the 
 The one approximation: EXIF's altitude is above sea level and is used as a height above the
 ellipsoid. The two differ by the geoid's height, which changes by at most about a decimetre per
 kilometre, and only the change matters here.
+
+A receiver or a barometer can set its height anew between two flights. Where one fit fails, the
+photographs are split into flights by the breaks in their capture times and fitted with one height
+a flight, and nothing else of its own (ADR-0055).
 """
 
 from __future__ import annotations
 
 import math
+from datetime import datetime
+from itertools import combinations
 
 import numpy as np
 
@@ -39,6 +45,17 @@ MIN_WIDTH_OVER_RESIDUAL = 5.0
 # The error of a consumer receiver that moves together over a flight. A drift that grows along
 # the way goes into the size and leaves no residual, so the residual alone understates.
 DRIFT_M = 2.0
+
+# One height a flight (ADR-0055). First guesses, tried on the figures of one real set.
+FLIGHT_BREAK_S = 120.0  # no shorter than landing, changing a battery and climbing again
+LEFT_OUT_SHARE = 0.1  # of the positions: a plain fit that leaves out more is tried by flight
+# Below either, a difference in height is the receiver's scatter and no split is used.
+FLIGHT_JUMP_M = 5.0
+JUMP_OVER_SCATTER = 3.0
+# How far the flights may differ in what a new height reading does not explain.
+FLIGHTS_SIDEWAYS_M = 3.0
+FLIGHTS_SIZE_SHARE = 0.015
+FLIGHTS_TURN_DEG = 2.0
 
 UNKNOWN_ERROR = "The size's error is not known: measure one distance to check it."
 
@@ -99,9 +116,9 @@ def offsets(fixes: dict[str, dict]) -> tuple[dict[str, dict], dict] | None:
     return said, origin
 
 
-def georeference(origin: dict, offset: list[float]) -> dict:
+def georeference(origin: dict, offset: list[float], jump_m: float | None = None) -> dict:
     """The datasheet's `frame.georeference`: where the model's zero is, `offset` east, north and
-    up metres from `origin`."""
+    up metres from `origin`. `jump_m`: how far the flights' height readings stood apart."""
     x, y, z = _centre(origin) + np.array(offset, float) @ _axes(origin)
     p, latitude = math.hypot(x, y), math.atan2(z, math.hypot(x, y) * (1 - _E2))
     for _ in range(6):
@@ -117,7 +134,13 @@ def georeference(origin: dict, offset: list[float]) -> dict:
             "altitude_m": p / math.cos(latitude) - n,
         },
         "note": "Altitude is as the files give it (above sea level by EXIF's convention, not"
-        " checked).",
+        " checked)."
+        + (
+            f" It is the first flight's reading; the flights' readings stood {_metres(jump_m)}"
+            " apart."
+            if jump_m
+            else ""
+        ),
     }
 
 
@@ -133,6 +156,20 @@ def _metres(value: float) -> str:
     return f"{value:.1f} m" if value < 10 else f"{value:.0f} m"
 
 
+def jumped(found: dict) -> str | None:
+    """What a result says of height readings that jumped between flights; None where none did."""
+    flights = found.get("flights")
+    if not flights:
+        return None
+    count, jump = flights["count"], _metres(flights["jump_m"])
+    between = "between two flights" if count == 2 else f"between {count} flights"
+    return (
+        f"The GPS height reading jumped by {'' if count == 2 else 'up to '}{jump} {between}; each"
+        " flight's own heights were used. The height of the place is the first flight's, and"
+        " heights above sea level are not known to better than the jump."
+    )
+
+
 def statement(found: dict) -> str | None:
     """A usable result in words, from its figures; None where they are not all there."""
     residual, extent = found.get("residual_m"), found.get("extent_m")
@@ -142,14 +179,15 @@ def statement(found: dict) -> str | None:
         "Metres from the GPS in the photographs' files. The GPS positions and the model typically"
         f" differ by {_metres(residual['horizontal']['median'])} sideways and"
         f" {_metres(residual['vertical']['median'])} in height, over {_metres(extent)}."
-        f" {UNKNOWN_ERROR}"
+        f"{' ' + jumped(found) if found.get('flights') else ''} {UNKNOWN_ERROR}"
     )
 
 
 def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
     """`cameras` are the solved ones (`photo_id`, `position` in model units), `positions` the
-    photographs' `east`, `north`, `up` metres by the same id. None when no placed photograph
-    carries one: there is then nothing to say."""
+    photographs' `east`, `north`, `up` metres by the same id, with `taken` (as EXIF writes it)
+    and `camera` where known. None when no placed photograph carries one: there is then nothing
+    to say."""
     usable = [c for c in cameras if c["photo_id"] in positions]
     if not usable:
         return None
@@ -164,13 +202,46 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
     target = np.array(
         [[positions[c["photo_id"]][k] for k in ("east", "north", "up")] for c in usable], float
     )
+    ids = [c["photo_id"] for c in usable]
+    plain = _plain(counts, ids, source, target)
+    if plain["usable"] and len(plain["left_out"]) <= LEFT_OUT_SHARE * len(usable):
+        return plain
+    flight = _flights([positions[i] for i in ids])
+    split = _by_flight(counts, ids, source, target, flight)
+    if isinstance(split, str):
+        if plain["usable"]:
+            return plain
+        said = f"{plain['statement']} One height a flight did not help: {split}."
+        return plain | {"statement": said}
+    if split and split["usable"] and (not plain["usable"] or split["used"] > plain["used"]):
+        return split
+    return plain
+
+
+def _plain(counts: dict, ids: list[str], source: np.ndarray, target: np.ndarray) -> dict:
+    """One similarity for every photograph."""
     found = robust_similarity(source, target)
     if found is None:
         return _refused(counts, "the cameras or their positions lie at one spot or on one line")
     kept = errors(found[0], source, target) <= LEFT_OUT_M
     if kept.sum() < 3:
         return _refused(counts, "the positions do not fit where the cameras were solved")
-    scale, rotation, shift = umeyama(source[kept], target[kept])
+    fit = umeyama(source[kept], target[kept])
+    return _judged(counts, ids, source, target, fit, kept)
+
+
+def _judged(
+    counts: dict,
+    ids: list[str],
+    source: np.ndarray,
+    target: np.ndarray,
+    fit: tuple,
+    kept: np.ndarray,
+    baseline: float | None = None,
+) -> dict:
+    """A fit and the positions it kept against the decision rule. `baseline` is the length the
+    stated uncertainty is over, where it is not the whole capture's."""
+    scale, rotation, shift = fit
     miss = scale * source[kept] @ rotation.T + shift - target[kept]
     flat, high = np.linalg.norm(miss[:, :2], axis=1), np.abs(miss[:, 2])
     both = np.linalg.norm(miss, axis=1)
@@ -181,18 +252,18 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
     extent = float(np.ptp(centred @ axes[0]))
     width = float(np.linalg.svd(centred, compute_uv=False)[1] / math.sqrt(len(centred)))
     used = int(kept.sum())
-    counts |= {
+    counts = counts | {
         "used": used,
-        "left_out": [c["photo_id"] for c, keep in zip(usable, kept, strict=True) if not keep],
+        "left_out": [i for i, keep in zip(ids, kept, strict=True) if not keep],
         "extent_m": extent,
         "residual_m": {
             name: {"median": float(np.median(v)), "max": float(v.max())}
             for name, v in (("horizontal", flat), ("vertical", high))
         },
     }
-    if used < MIN_PHOTOGRAPHS or used < MIN_KEPT_SHARE * len(usable):
+    if used < MIN_PHOTOGRAPHS or used < MIN_KEPT_SHARE * len(ids):
         return _refused(
-            counts, f"only {used} of {len(usable)} positions fit where the cameras were solved"
+            counts, f"only {used} of {len(ids)} positions fit where the cameras were solved"
         )
     if float(np.median(both)) > MAX_MEDIAN_RESIDUAL_M:
         return _refused(
@@ -209,7 +280,7 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
     # Not from random halves of the cameras: GPS errors move together over a flight, so halves
     # agree far better than the size is right. An error that grows from one end of the flight to
     # the other changes the size by its share of the flight's length.
-    relative = max(rms, DRIFT_M) / extent
+    relative = max(rms, DRIFT_M) / (baseline or extent)
     upright = width >= MIN_WIDTH_OVER_RESIDUAL * rms
     result = {
         "usable": True,
@@ -220,5 +291,186 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
         "source_mean": source[kept].mean(axis=0).tolist(),
         "target_mean": target[kept].mean(axis=0).tolist(),
         "up": rotation[2].tolist() if upright else None,
+    }
+    return result | {"statement": statement(result)}
+
+
+def _when(said: object) -> float | None:
+    """EXIF's `YYYY:MM:DD HH:MM:SS` as seconds, on the camera's own clock."""
+    try:
+        at = datetime.strptime(str(said)[:19], "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        return None
+    # Not `timestamp()`: this machine's time zone has no part in the camera's clock.
+    return (at - datetime(1970, 1, 1)).total_seconds()
+
+
+def _flights(entries: list[dict]) -> np.ndarray:
+    """Each photograph's flight, numbered in the order the flights began; -1 where it says no
+    time. A flight is one camera's photographs with no break over `FLIGHT_BREAK_S`."""
+    times: dict[str, list[tuple[float, int]]] = {}
+    for i, entry in enumerate(entries):
+        if (at := _when(entry.get("taken"))) is not None:
+            times.setdefault(str(entry.get("camera") or ""), []).append((at, i))
+    found: list[list[tuple[float, int]]] = []
+    for own in times.values():
+        last = -math.inf
+        for at, i in sorted(own):
+            if at - last > FLIGHT_BREAK_S:
+                found.append([])
+            found[-1].append((at, i))
+            last = at
+    flight = np.full(len(entries), -1)
+    for number, members in enumerate(sorted(found)):
+        flight[[i for _, i in members]] = number
+    return flight
+
+
+def _alone(source: np.ndarray, target: np.ndarray) -> tuple[tuple, np.ndarray] | None:
+    """A flight's own fit and what it kept, where it would pass by itself: enough photographs,
+    large enough against its miss, and not on a line."""
+    found = robust_similarity(source, target)
+    if found is None:
+        return None
+    kept = errors(found[0], source, target) <= LEFT_OUT_M
+    if kept.sum() < MIN_PHOTOGRAPHS or kept.sum() < MIN_KEPT_SHARE * len(source):
+        return None
+    fit = umeyama(source[kept], target[kept])
+    missed = errors(fit, source[kept], target[kept])
+    rms = float(np.sqrt(np.mean(missed**2)))
+    centred = fit[0] * (source[kept] - source[kept].mean(axis=0)) @ fit[1].T
+    spread_along = np.linalg.svd(centred, compute_uv=False) / math.sqrt(len(centred))
+    size = float(np.linalg.norm(spread_along))
+    if not (
+        fit[0] > 0
+        and float(np.median(missed)) <= MAX_MEDIAN_RESIDUAL_M
+        and size >= MIN_SIZE_OVER_RESIDUAL * rms
+        and spread_along[1] >= MIN_WIDTH_OVER_RESIDUAL * rms
+    ):
+        return None
+    return fit, kept
+
+
+def _turn(vector: np.ndarray) -> np.ndarray:
+    """The rotation about `vector` by its length, in radians."""
+    angle = float(np.linalg.norm(vector))
+    if angle < 1e-15:
+        return np.eye(3)
+    x, y, z = vector / angle
+    k = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return np.eye(3) + math.sin(angle) * k + (1 - math.cos(angle)) * k @ k
+
+
+def _joint(
+    source: np.ndarray,
+    target: np.ndarray,
+    flight: np.ndarray,
+    axes: list[int],
+    start: tuple,
+) -> tuple[tuple, np.ndarray]:
+    """`target = s R source + t + offset[flight]`, least squares by Gauss and Newton from `start`.
+    Flights are 0 to K-1, the offset of flight 0 is zero, and an offset moves along `axes` only."""
+    middle = source.mean(axis=0)
+    x = source - middle
+    scale, rotation, shift = start
+    shift = shift + scale * rotation @ middle
+    count = int(flight.max()) + 1
+    offset = np.zeros((count, 3))
+    left = target - (scale * x @ rotation.T + shift)
+    for f in range(1, count):
+        for a in axes:
+            offset[f, a] = np.median(left[flight == f, a]) - np.median(left[flight == 0, a])
+    for _ in range(50):
+        turned = x @ rotation.T
+        miss = scale * turned + shift + offset[flight] - target
+        jacobian = np.zeros((len(x), 3, 7 + (count - 1) * len(axes)))
+        for a in range(3):
+            jacobian[:, :, a] = scale * np.cross(np.eye(3)[a], turned)
+        jacobian[:, :, 3] = scale * turned
+        jacobian[:, :, 4:7] = np.eye(3)
+        for f in range(1, count):
+            for n, a in enumerate(axes):
+                jacobian[flight == f, a, 7 + (f - 1) * len(axes) + n] = 1.0
+        step = np.linalg.lstsq(jacobian.reshape(3 * len(x), -1), -miss.ravel(), rcond=None)[0]
+        rotation = _turn(step[:3]) @ rotation
+        scale *= math.exp(step[3])
+        shift = shift + step[4:7]
+        offset[1:, axes] += step[7:].reshape(count - 1, len(axes))
+        if np.abs(step).max() < 1e-10:
+            break
+    return (scale, rotation, shift - scale * rotation @ middle), offset
+
+
+def _differ(own: list[tuple], sideways: np.ndarray) -> str | None:
+    """How flights differ in what a new height reading does not explain; None where they agree."""
+    for (a, _, _), (b, _, _) in combinations(own, 2):
+        if abs(a / b - 1) > FLIGHTS_SIZE_SHARE:
+            return f"the flights differ in size by {abs(a / b - 1) * 100:.1f}%"
+    for (_, a, _), (_, b, _) in combinations(own, 2):
+        angle = math.degrees(math.acos(max(-1.0, min(1.0, (np.trace(a @ b.T) - 1) / 2))))
+        if angle > FLIGHTS_TURN_DEG:
+            return f"the flights differ by {angle:.0f} degrees in which way is up or north"
+    apart = max(float(np.linalg.norm(a - b)) for a, b in combinations(sideways, 2))
+    if apart > FLIGHTS_SIDEWAYS_M:
+        return f"the flights stand {_metres(apart)} apart sideways"
+    return None
+
+
+def _by_flight(
+    counts: dict,
+    ids: list[str],
+    source: np.ndarray,
+    target: np.ndarray,
+    flight: np.ndarray,
+) -> dict | str | None:
+    """One similarity, and for each flight a height and a small drift sideways of its own. A
+    flight that cannot be judged by itself is left out. None where there is nothing to split; a
+    reason where the flights do not agree."""
+    judged, own, members = [], [], np.zeros(len(ids), bool)
+    label = np.full(len(ids), -1)
+    for f in range(int(flight.max()) + 1):
+        at = np.flatnonzero(flight == f)
+        if found := _alone(source[at], target[at]):
+            label[at] = len(judged)
+            judged.append(at)
+            own.append(found[0])
+            members[at[found[1]]] = True
+    if len(judged) < 2:
+        return None
+    every = label >= 0
+    largest = max(range(len(judged)), key=lambda k: int(members[judged[k]].sum()))
+
+    def fitted(kept: np.ndarray) -> tuple:
+        # Sideways too: a receiver drifts by a metre or two between flights, and over a small site
+        # one place for both bends the fit. `_differ` has the limit, so a wrong join cannot hide.
+        fit, offset = _joint(source[kept], target[kept], label[kept], [0, 1, 2], own[largest])
+        return fit, offset, target - np.where(every[:, None], offset[np.maximum(label, 0)], 0.0)
+
+    kept = members
+    for _ in range(3):
+        fit, _, level = fitted(kept)
+        kept = every & (errors(fit, source, level) <= LEFT_OUT_M)
+        if any(kept[at].sum() < MIN_PHOTOGRAPHS for at in judged):
+            return None
+    fit, offset, level = fitted(kept)
+    sideways = offset[:, :2]
+    if why := _differ(own, sideways):
+        return why
+    heights = offset[:, 2]
+    jump = float(np.ptp(heights))
+    high = (fit[0] * source @ fit[1].T + fit[2] - level)[kept, 2]
+    if jump < max(FLIGHT_JUMP_M, JUMP_OVER_SCATTER * float(np.sqrt(np.mean(high**2)))):
+        return None
+    flat = [fit[0] * source[at][kept[at]] @ fit[1].T for at in judged]
+    baseline = max(float(np.linalg.norm(np.ptp(p[:, :2], axis=0))) for p in flat)
+    result = _judged(counts, ids, source, level, fit, kept, baseline)
+    if not result["usable"]:
+        return None
+    result["flights"] = {
+        "count": len(judged),
+        "offsets_m": heights.tolist(),
+        "jump_m": jump,
+        "sideways_m": max(float(np.linalg.norm(a - b)) for a, b in combinations(sideways, 2)),
+        "not_judged": int((~every).sum()),
     }
     return result | {"statement": statement(result)}

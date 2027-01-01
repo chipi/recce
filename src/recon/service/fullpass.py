@@ -48,7 +48,7 @@ import httpx
 import pi_heif
 from PIL import Image, ImageOps
 
-from recon import decode, develop, gps, limits, pointcloud, side_by_side
+from recon import decode, develop, gps, limits, pass_outcome, pointcloud, side_by_side
 from recon.project import Project, inventory, library
 from recon.project.layout import LocationError
 from recon.server.late import LAPSE_ERROR
@@ -537,7 +537,8 @@ def _preview_evidence(
     snapshot: dict, folder: Callable[[], Path | None] = _no_folder
 ) -> tuple[dict | None, str]:
     """What the preview found: how many photographs its largest model holds of how many it was
-    given, the lens model and the solved focal length. Else None, and why.
+    given, which it placed in any model of more than a handful (`placed_photos`, ADR-0056), the
+    lens model and the solved focal length. Else None, and why.
 
     A `preview.json` stored before it said its lens has the model read from the database in the
     preview's `folder`, and no focal length: only the starting one is stored."""
@@ -555,7 +556,15 @@ def _preview_evidence(
         if not model:
             return None, why
         lens = {"model": model}
-    return {"placed": max(placed.values()), "photos": len(cameras)} | lens, ""
+    found = {"placed": max(placed.values()), "photos": len(cameras)}
+    every = sorted(
+        f"{c['run_id']}/{c['photo_id']}"
+        for c in cameras
+        if c.get("registered") and placed[c.get("component")] > pass_outcome.HANDFUL
+    )
+    if every:
+        found["placed_photos"] = every
+    return found | lens, ""
 
 
 def solve_document(
@@ -1317,8 +1326,12 @@ def _place_on_map(datasheet: dict, said: dict) -> bool:
     if not all(type(v) in (int, float) and abs(v) < 1e6 for v in offset):
         return False
     frame = datasheet.get("frame")
+    flights = found.get("flights")
+    jump = flights.get("jump_m") if isinstance(flights, dict) else None
+    if type(jump) not in (int, float) or not 0 < jump < 1e6:
+        jump = None
     datasheet["frame"] = (frame if isinstance(frame, dict) else {}) | {
-        "georeference": gps.georeference(said["origin"], offset)
+        "georeference": gps.georeference(said["origin"], offset, jump)
     }
     return True
 

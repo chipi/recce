@@ -1074,7 +1074,9 @@ Where no photograph the person kept has depth or a pose, a full pass sends the `
 document, `{"photos": [{"run_id", "photo_id", "east", "north", "up", "h_error_m"?, "dop"?}]}`:
 metres from the mean of the positions that have an altitude. The origin stays in the Studio's job
 record. `sfm/colmap` fits the camera centres onto the metres and applies the similarity to the
-model (`recon.gps`). To a server without the `positions` feature nothing is sent, and the Studio
+model (`recon.gps`). Where that fails and the capture times show several flights, each flight gets a
+height of its own ([ADR-0055](ADR-0055-one-gps-height-per-flight.md)); the node reads the times and
+the camera from its working copies, not from the document. To a server without the `positions` feature nothing is sent, and the Studio
 adds that to the datasheet's `limits`.
 
 **What the datasheet states.** Every product entry carries `scale`, `unit` (`m` or `model units`)
@@ -2438,10 +2440,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 26 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 27 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 8 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply`, (`splat_stats`) | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 28 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 29 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2496,7 +2498,10 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   Studio writes `frame.georeference` (`datum` `WGS84`, `axes` `east-north-up`, `origin` with
   `latitude`, `longitude` and `altitude_m`, `note`) from `offset_m` and the origin it kept. A
   nearly straight flight has a size and no georeference. Unusable GPS leaves the model as it was:
-  `scale.gps` has `usable` false, and its `statement` is in `limits`.
+  `scale.gps` has `usable` false, and its `statement` is in `limits`. Where one height a flight
+  was used ([ADR-0055](ADR-0055-one-gps-height-per-flight.md)), `scale.gps` also has `flights`
+  (`count`, `offsets_m` from the first flight in time, `jump_m`, `not_judged`), the statement says
+  the jump, and so does the georeference's `note`.
 - `mesh` is absent from a pass that made no mesh. `provenance` carries `matching` and `versions`.
 
 A set with no baseline fails the stage with a sentence for the person. A phone's path that is near
@@ -2516,16 +2521,21 @@ fisheye. The param `lens` overrules both rules: `normal` makes no camera of the 
 `fisheye` makes every one a fisheye (`wide`, from stored jobs and older Studios, means the same).
 
 **Placing again with the other type** ([ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md)).
-Under `auto`, where placing gives no model or a handful, the lens type that was guessed is tried as
-the other, at most once a pass. Cameras that are fisheyes by their maker's name alone become normal
+Under `auto`, where placing gives no model or a handful, or the largest model holds under 65% of the
+photographs ([ADR-0056](ADR-0056-a-poor-pass-tries-the-other-lens-type.md)), the lens type that was
+guessed is tried as the other, at most once a pass. Cameras that are fisheyes by their maker's name alone become normal
 lenses. Else cameras whose file states neither a focal length nor a 35 mm equivalent, and whose
 lens name decided nothing, become fisheyes. A camera with a stated focal length stays normal. The
 matches already made are verified again and the cameras are placed again, on a copy of the database
-that takes its place where this solves. Features and descriptors are not matched a second time, and
+that takes its place where this is kept: a type that places over one that does not, else the more
+photographs in the largest model, within 2% of the photographs the smaller mean reprojection error,
+else the first. Features and descriptors are not matched a second time, and
 the second verification is not guided. The stats then carry `lens` (`tried` in the order tried,
 `solved_as`, `first_chosen_by`: `camera maker`, `live preview`, or null for a file that says
-nothing), each changed
-camera has `chosen_by` `second try`, and the datasheet says so. Where both fail, the error says both
+nothing; where the
+first placed a poor pass, also `first_placed` and `placed`, or `kept_first` true with `solved_as` the
+first type, `first_placed` and `second_placed`), each changed
+camera of a kept second has `chosen_by` `second try`, and the datasheet says so. Where both fail, the error says both
 were tried, and `diagnosis.json` holds the counts of both (`candidates`); the kept database is the
 first's.
 
@@ -2533,17 +2543,20 @@ first's.
 `sfm/colmap` reads as its input `preview` a small document, the job's `solve`: `working`, the
 preview's posed `cameras` where the solve takes them (`poses` `preview` on a capture with depth),
 and `evidence`: `placed` (the photographs of the preview's largest model), `photos` (those it was
-given), `model` and `focal_share` (the median solved focal length over the long side). A stored
+given), `placed_photos` (`<run>/<id>` of those in any of its models of more than 5), `model` and `focal_share` (the median solved focal length over the long side). A stored
 `preview.json` that says no `lens` has its `model` read from the preview's `database.db`, and no
 `focal_share` ([ADR-0026](ADR-0026-a-pass-says-when-no-preview-evidence-went.md)). No preview, one
 still being rebuilt, one that placed nothing or one whose model cannot be read gives no evidence;
 the document then has `preview`, `{"sent": false, "why": ...}`, which the stats repeat and the
 datasheet cites for a fisheye kept on its maker's name alone. Under `auto`, cameras that are
-fisheyes by their maker's name alone are tried as normal lenses first where `placed`, less the
-photographs of every other camera, is at least 65% of theirs and more than 5; `chosen_by` is then
+fisheyes by their maker's name alone are tried as normal lenses first, each camera where at least
+65% and more than 5 of its photographs are in `placed_photos`
+([ADR-0056](ADR-0056-a-poor-pass-tries-the-other-lens-type.md)); from a document without it,
+all of them together where `placed`, less the photographs of every other camera, is at least 65% of
+theirs and more than 5; `chosen_by` is then
 `live preview`, and the fisheye is the second candidate. The evidence changes nothing else, and no
-focal length is held at it. The stats carry `preview` (the evidence, with `order_changed` naming
-the camera), and `warning` says so when the pass places under half of `placed`. The job's `preview`,
+focal length is held at it. The stats carry `preview` (the evidence, with `in_pieces`, the
+number of `placed_photos`, in their place, and `order_changed` naming the camera), and `warning` says so when the pass places under half of `placed`. The job's `preview`,
 the whole snapshot, goes to the fusion, the texture and the datasheet. A job with no `solve` gives
 the solve the snapshot.
 
@@ -2977,6 +2990,8 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0052](ADR-0052-a-models-size-is-answered-with-one-length-on-it.md) | A model's size is answered with one length drawn on it | Accepted; built; seen on made scenes only |
 | [ADR-0053](ADR-0053-the-program-centres-a-mark-on-a-printed-target.md) | The program centres a mark on a printed target, from the photograph alone | Accepted; built; measured on drawn pictures only in this build |
 | [ADR-0054](ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md) | Measured shapes are kept in model units and sized when read | Accepted; the store, the service and the Studio's Live page are built; run on made meshes only |
+| [ADR-0055](ADR-0055-one-gps-height-per-flight.md) | Photographs of several flights get one GPS height each | Accepted; built; tried on synthetic flights only in this build |
+| [ADR-0056](ADR-0056-a-poor-pass-tries-the-other-lens-type.md) | A poor pass tries the other lens type, and every piece of the preview counts | Accepted; built; supersedes in part ADR-0018 and ADR-0021 |
 
 ### Decisions awaiting an ADR
 
@@ -3347,3 +3362,11 @@ ADR (no RFC) once the first build confirms it:
   `retry` and `outline`, and `GET /projects/{id}/measurements.csv`; the `shapes` table; project
   schema 6 while a project holds a shape; `measurements.csv` in a model export (ADR-0054; no stage
   version or server protocol changes; the phone's contract is unchanged).
+- **2027-01-01.** Where one GPS fit fails, photographs of several flights get one height each
+  ([ADR-0055](ADR-0055-one-gps-height-per-flight.md); `scale.gps.flights`), and the corners of the
+  printed markers are read in the cameras' pixels, half a pixel from before (`sfm/colmap` 27,
+  `datasheet/full` 29).
+- **2027-01-01.** The preview's evidence counts every piece and is read per camera, and a guessed
+  lens type that gives a poor pass is tried as the other, the better kept
+  ([ADR-0056](ADR-0056-a-poor-pass-tries-the-other-lens-type.md); `placed_photos` in the solve's
+  document; `sfm/colmap` 27, `datasheet/full` 29).

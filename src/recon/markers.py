@@ -130,14 +130,16 @@ def locate(
 ) -> Found:
     """Every marker seen by at least `min_views` photographs, triangulated corner by corner from
     those it fits within `MAX_REPROJECTION_PX`. `projections` maps a photograph's name to its 3x4
-    matrix for the image as given (pinhole)."""
+    matrix for the image as given (pinhole), in COLMAP's pixels: the top-left one's centre at
+    (0.5, 0.5)."""
     seen: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
     for name, p in projections.items():
         gray = cv2.imread(str(images[name]), cv2.IMREAD_GRAYSCALE)
         if gray is None:
             continue
         for mid, px in detect(gray).items():
-            seen.setdefault(mid, []).append((p, px))
+            # OpenCV has a pixel's centre at a whole number; the matrices, its top left corner.
+            seen.setdefault(mid, []).append((p, px + 0.5))
     found = Found()
     for mid, obs in seen.items():
         if len(obs) < min_views:

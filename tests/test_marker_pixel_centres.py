@@ -2,11 +2,11 @@
 
 COLMAP, and with it the matrices `recon.sfm` hands to `markers.locate`, has the centre of the
 top-left pixel at (0.5, 0.5). OpenCV's detector, and with it `markers.detect`, has it at (0, 0).
-`service/sheet_look` adds the half pixel; `markers.locate` does not.
+`markers.locate` and `service/sheet_look` add the half pixel.
 
 The pictures here are drawn without either library's convention: pixel (i, j) covers the square
 from (i, j) to (i + 1, j + 1) and is the mean of what the sheet shows inside it. Run this file to
-print what the half pixel does at three distances and two viewing angles.
+print how far the located corners are at three distances and two viewing angles.
 """
 
 import cv2
@@ -20,7 +20,6 @@ FIRST = 4
 FINE = 4  # samples across a pixel, per axis
 MM = 25.4 / markers.DPI  # one pixel of the sheet's own image
 K = np.array([[F, 0, W / 2], [0, F, H / 2], [0, 0, 1]])
-TO_OPENCV = np.array([[1, 0, -0.5], [0, 1, -0.5], [0, 0, 1]])
 
 
 def _printed_corners() -> dict[int, np.ndarray]:
@@ -94,8 +93,8 @@ def _measure(cameras: dict, images: dict) -> dict:
     for name, p in cameras.items():
         seen = markers.detect(cv2.imread(str(images[name]), cv2.IMREAD_GRAYSCALE))
         for mid, px in seen.items():
-            reprojection.append(markers._off_px(p, found.corners[mid], px))
-            offsets.append(px - _project(p, printed[mid]))
+            reprojection.append(markers._off_px(p, found.corners[mid], px + 0.5))
+        offsets.extend(_project(p, found.corners[m]) - _project(p, printed[m]) for m in printed)
     got = markers.scale(found)
     return {
         "off": np.concatenate(offsets).mean(axis=0),
@@ -108,30 +107,21 @@ def _measure(cameras: dict, images: dict) -> dict:
     }
 
 
-def _shifted(cameras: dict) -> dict:
-    return {name: TO_OPENCV @ p for name, p in cameras.items()}
-
-
 def test_the_detector_counts_from_the_centre_of_the_first_pixel(tmp_path):
     cameras, images = _shoot(tmp_path, 0.6, 30)
-    got = _measure(cameras, images)
-    assert got["off"] == pytest.approx([-0.5, -0.5], abs=0.1)
-    assert _measure(_shifted(cameras), images)["residual"] < got["residual"]
-
-
-def test_located_corners_are_half_a_pixel_from_the_sheet_as_things_stand(tmp_path):
-    """`markers.locate` takes OpenCV's corners into COLMAP's cameras, half a pixel off each way.
-    The correction changes what sfm/colmap computes, so it comes with the next change of that
-    stage's version (owner, 2026-12-31). It makes this test fail: rewrite it then to assert an
-    offset under 0.25 pixels."""
-    cameras, images = _shoot(tmp_path, 0.6, 30)
-    found = markers.locate(cameras, images)
     printed = _printed_corners()
-    off = np.concatenate(
-        [_project(p, found.corners[m]) - _project(p, printed[m]) for p in cameras.values()
-         for m in printed]
-    )  # fmt: skip
-    assert 0.4 < np.linalg.norm(off.mean(axis=0)) < 0.9
+    off = []
+    for name, p in cameras.items():
+        seen = markers.detect(cv2.imread(str(images[name]), cv2.IMREAD_GRAYSCALE))
+        off.extend(px - _project(p, printed[mid]) for mid, px in seen.items())
+    assert np.concatenate(off).mean(axis=0) == pytest.approx([-0.5, -0.5], abs=0.1)
+
+
+def test_located_corners_are_where_the_sheet_is(tmp_path):
+    cameras, images = _shoot(tmp_path, 0.6, 30)
+    got = _measure(cameras, images)
+    assert np.abs(got["off"]).max() < 0.1
+    assert got["residual"] < 0.35
 
 
 if __name__ == "__main__":
@@ -139,17 +129,14 @@ if __name__ == "__main__":
     import tempfile
     from pathlib import Path
 
-    print("distance tilt | convention | offset px     scatter | residual | size     check   moved")
+    print("distance tilt | offset px     scatter | residual | size     check   moved")
     for distance in (0.4, 0.8, 1.6):
         for tilt in (20, 50):
             with tempfile.TemporaryDirectory(dir=sys.argv[1]) as folder:
-                cameras, images = _shoot(Path(folder), distance, tilt)
-                for name, given in (("as now", cameras), ("half px", _shifted(cameras))):
-                    m = _measure(given, images)
-                    # The offset is against the matrices given; it is only of note "as now".
-                    print(
-                        f"{distance:>4} m {tilt:>3} | {name:>8}   |"
-                        f" {m['off'][0]:+.3f} {m['off'][1]:+.3f} {m['scatter']:.3f} |"
-                        f" {m['residual']:.3f}    | {100 * m['size']:+.3f}% {100 * m['check']:.3f}%"
-                        f" {m['moved_mm']:.3f} mm"
-                    )
+                m = _measure(*_shoot(Path(folder), distance, tilt))
+                print(
+                    f"{distance:>4} m {tilt:>3} |"
+                    f" {m['off'][0]:+.3f} {m['off'][1]:+.3f} {m['scatter']:.3f} |"
+                    f" {m['residual']:.3f}    | {100 * m['size']:+.3f}% {100 * m['check']:.3f}%"
+                    f" {m['moved_mm']:.3f} mm"
+                )

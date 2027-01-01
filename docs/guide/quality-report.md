@@ -326,6 +326,11 @@ The report then reads **Size from the photographs' GPS**, and says how far the G
 the model typically differ, sideways and in height, and over how long a stretch. It also says if
 some photographs were left out because their position did not fit.
 
+A drone's height reading can jump between two flights. Where that keeps the positions from fitting,
+Recce uses each flight's own heights, and the report says how big the jump is. The heights above sea
+level are then not known to better than that jump. Flights are told apart by a break of more than two
+minutes between photographs, so the photographs must carry their capture time.
+
 That difference is not the error of the size. A GPS error that all positions share does not show
 in it, so the size's error is not known until you measure a distance. Measure something of known
 length, or use [printed markers](#set-the-size-with-printed-markers). With markers, they give the
