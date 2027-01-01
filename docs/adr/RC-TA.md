@@ -1073,13 +1073,21 @@ The Studio reads a position at intake into the photograph's record (`gps`: `lati
 `longitude`, `source` `device`, and `altitude_m`, `dop`, `h_error_m` where the file has them). A
 phone's upload does not; a full pass reads the stored file of a photograph whose record has none.
 Where no photograph the person kept has depth or a pose, a full pass sends the `positions`
-document, `{"photos": [{"run_id", "photo_id", "east", "north", "up", "h_error_m"?, "dop"?}]}`:
+document, `{"photos": [{"run_id", "photo_id", "east", "north", "up", "h_error_m"?, "dop"?,
+"std_m"?}]}`:
 metres from the mean of the positions that have an altitude. The origin stays in the Studio's job
 record. `sfm/colmap` fits the camera centres onto the metres and applies the similarity to the
 model (`recon.gps`). Where that fails and the capture times show several flights, each flight gets a
 height of its own ([ADR-0055](ADR-0055-one-gps-height-per-flight.md)); the node reads the times and
 the camera from its working copies, not from the document. To a server without the `positions` feature nothing is sent, and the Studio
 adds that to the datasheet's `limits`.
+
+**Precise positions** ([ADR-0061](ADR-0061-precise-gps-enters-the-camera-solve.md)). The record's
+`gps` keeps `accuracy` (`rtk_flag`, `std_m` east, north, up, DJI's `position`), null where the file
+says nothing; a record from before has its file read when a pass asks. Where it says precise, the
+document's entry has `std_m`, and `sfm/colmap` adjusts the cameras to it, kept only where cameras
+held back come nearer their positions. To a server without the `precise_positions` feature the
+Studio says in `limits` that the solve could not use them.
 
 **What the datasheet states.** Every product entry carries `scale`, `unit` (`m` or `model units`)
 and `frame` (`the device's` or `the model's own`), from the frame that product was built in: the
@@ -1765,7 +1773,7 @@ Studio's `GET /servers` warns. Update in this order: the server, then the nodes 
 line), then the Studios. The database records a schema number (13), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`, `holdings`,
-`from_scratch`, `positions`, `splat_stats`, `job_node`.
+`from_scratch`, `positions`, `precise_positions`, `splat_stats`, `job_node`.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -2460,7 +2468,7 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 28 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 29 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 8 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply`, (`splat_stats`) | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
 | `datasheet/full` | 30 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
@@ -2528,6 +2536,12 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   within it, `untimed`), the statement says the jump, and so does the georeference's `note`. Over
   1 m apart sideways it says that too
   ([ADR-0058](ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md)).
+- With precise positions ([ADR-0061](ADR-0061-precise-gps-enters-the-camera-solve.md)),
+  `sfm_stats.positions`: `precise`, `placed`, `applied`, `statement` (in `limits`); where a trial
+  was made `focal_held`, `checked`, `before_m`, `after_m`; `why` where not applied; `used`,
+  `left_out` and, straight down from one height, `height_m` where applied. `scale.gps` then has
+  `precise` true. `sfm_stats.bend_risk` is true for a flight straight down from one height with no
+  precise GPS in its solve, and `limits` says it may be bent.
 - `mesh` is absent from a pass that made no mesh. `provenance` carries `matching` and `versions`.
 
 A set with no baseline fails the stage with a sentence for the person. A phone's path that is near
@@ -3039,6 +3053,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0058](ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md) | A flight's own is its height and a small drift sideways | Accepted; built; synthetic flights only; supersedes in part ADR-0055 |
 | [ADR-0059](ADR-0059-a-pass-may-name-its-render-node.md) | A pass may name its render node | Accepted; built; tried with stand-in nodes only |
 | [ADR-0060](ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ.md) | The cameras are placed twice, and a third time where the two differ | Accepted; built; made models and scenes only |
+| [ADR-0061](ADR-0061-precise-gps-enters-the-camera-solve.md) | Precise GPS enters the camera solve | Accepted; built; made flights only; supersedes in part ADR-0013 (RTK not read) |
 
 ### Decisions awaiting an ADR
 
@@ -3433,3 +3448,7 @@ ADR (no RFC) once the first build confirms it:
   where the two differ
   ([ADR-0060](ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ.md);
   `sfm.placing`; `sfm/colmap` 28, `datasheet/full` 30).
+- **2027-01-01.** Precise GPS (RTK) enters the camera solve, and a flight straight down without it
+  is warned of ([ADR-0061](ADR-0061-precise-gps-enters-the-camera-solve.md); the positions
+  document's `std_m`, the `precise_positions` feature, `sfm_stats.positions` and `bend_risk`,
+  `gps.precise` in the record; `sfm/colmap` 29, `datasheet/full` 31).
