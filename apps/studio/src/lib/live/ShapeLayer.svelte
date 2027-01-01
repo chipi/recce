@@ -9,7 +9,7 @@
   import { prefs } from '../frame.svelte.ts';
   import type { Measurer } from '../measurer.svelte.ts';
 
-  let { measurer, scene, tick, model, clear = 0 }: { measurer: Measurer; scene: StudioScene; tick: number; model: string; /** Height at the top that the view's own buttons cover. */ clear?: number } = $props();
+  let { measurer, scene, tick, clear = 0 }: { measurer: Measurer; scene: StudioScene; tick: number; /** Height at the top that the view's own buttons cover. */ clear?: number } = $props();
 
   interface Drawn {
     id: string;
@@ -122,7 +122,7 @@
   function colours(): ShapeColours {
     const css = getComputedStyle(document.documentElement);
     const of = (name: string) => css.getPropertyValue(name).trim();
-    return { above: of('--plan-weak'), below: of('--accent'), area: of('--truth'), sheet: of('--unconfirmed'), hatch: of('--pin-stroke') };
+    return { above: of('--plan-weak'), below: of('--accent'), area: of('--truth'), sheet: of('--unconfirmed'), hatch: of('--text') };
   }
   // Only the looked-at shape is filled: several tints over one another say nothing.
   const fills = $derived([...(busy ? [] : (drawn.find((s) => s.on)?.items ?? [])), ...growing].filter((i) => !['line', 'spot', 'pill'].includes(i.type)));
@@ -130,9 +130,8 @@
   $effect(() => {
     void filled;
     void prefs.theme;
-    void model;
     const made = surfaces;
-    untrack(() => made?.draw(fills, scene.surfaceShown, colours()));
+    untrack(() => made?.draw(fills, colours()));
   });
 </script>
 

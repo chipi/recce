@@ -65,27 +65,29 @@ def test_a_sphere_cap():
     assert got.seen.raw == pytest.approx(math.pi * 0.75, rel=0.005)
 
 
-def test_a_sheet_behind_beyond_the_band_is_not_counted_and_a_near_one_is():
+def test_a_sheet_behind_is_not_counted_and_a_near_one_is_said():
     far = join(SHEET, grid(-1, 3, -1, 3, 20, height=lambda x, y: x * 0 - 5))
     got = measured(far, TWO)
     assert got.surface.raw == pytest.approx(4.0)
-    assert "surfaces_overlap" not in got.reasons
+    assert "another_surface" not in got.reasons
     near = join(SHEET, grid(-1, 3, -1, 3, 20, height=lambda x, y: x * 0 - 0.5))
     got = measured(near, TWO)
-    assert got.surface.raw == pytest.approx(8.0)
+    assert got.surface.raw == pytest.approx(4.0)
     assert got.seen.raw == pytest.approx(4.0)
-    assert "surfaces_overlap" in got.reasons
+    assert "another_surface" in got.reasons
     assert measured(near, TWO, band=0.2).surface.raw == pytest.approx(4.0)
 
 
-def test_a_floater_is_dropped_and_a_large_separate_piece_is_not():
+def test_a_floater_is_dropped_and_a_large_separate_piece_is_another_surface():
     speck = grid(0.5, 0.6, 0.5, 0.6, 2, height=lambda x, y: x * 0 + 0.4)
     got = measured(join(SHEET, speck), TWO)
     assert got.surface.raw == pytest.approx(4.0)
     assert got.dropped == pytest.approx(0.01)
     assert "floaters_dropped" in got.reasons
     slab = grid(0.5, 1.0, 0.5, 1.0, 4, height=lambda x, y: x * 0 + 0.4)
-    assert measured(join(SHEET, slab), TWO).surface.raw == pytest.approx(4.25)
+    got = measured(join(SHEET, slab), TWO)
+    assert got.surface.raw == pytest.approx(4.0)
+    assert "another_surface" in got.reasons and got.dropped == 0.0
 
 
 def test_a_hole_is_counted():

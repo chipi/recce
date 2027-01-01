@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import Callable
+from functools import partial
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -79,13 +80,13 @@ class Reader:
         self.project, self.scales, self.work = project, scales, work
         latest = project.latest_reconstruction("full", status="done")
         self.latest = latest.name if latest else None
-        self._scales: dict[str, dict] = {}
+        self._scales: dict[tuple[str, bool], dict] = {}
         self._looked: dict[tuple[str, str], tuple] = {}
 
-    def scale(self, rec: str) -> dict:
-        if rec not in self._scales:
-            self._scales[rec] = self.scales.effective(rec)
-        return self._scales[rec]
+    def scale(self, rec: str, serve: bool) -> dict:
+        if (rec, serve) not in self._scales:
+            self._scales[rec, serve] = self.scales.effective(rec, serve)
+        return self._scales[rec, serve]
 
     def look(self, project: Project, rec: str, on: str) -> tuple:
         """The pass's mesh and level, read once however many shapes are on it."""
@@ -99,15 +100,20 @@ class Reader:
             raise refused
         return found
 
-    def shown(self, row: dict, start: bool) -> shape_figures.Shown:
+    def shown(self, row: dict, start: bool, answering: bool = True) -> shape_figures.Shown:
         current = row["reconstruction"] == self.latest
-        scale = self.scale(row["reconstruction"])
-        return shape_figures.shown(self.project, row, scale, self.work, current, start, self.look)
+        scale = partial(self.scale, row["reconstruction"])
+        return shape_figures.shown(
+            self.project, row, scale, self.work, current, start, self.look, answering
+        )
 
     def out(self, row: dict, owner: bool) -> dict:
         said = self.shown(row, start=owner)
         out = {
-            **{k: row[k] for k in ("id", "reconstruction", "frame", "kind", "name", "visible")},
+            **{k: row[k] for k in ("id", "reconstruction", "kind", "name", "visible")},
+            "frame": shape_figures.frame_of(
+                self.project, row["reconstruction"], str(row["source"].get("on"))
+            ),
             "created_at": row["created_at"],
             "current": row["reconstruction"] == self.latest,
             "on": row["source"].get("on"),
@@ -301,9 +307,9 @@ def add_routes(  # noqa: C901 - a route table in one closure
         """What is drawn of a shape worked out from the mesh."""
         found = reader(project_id)
         row = row_of(found, sid)
-        said = found.shown(row, start=True)
+        said = found.shown(row, start=True, answering=False)
         out = {"id": sid, "kind": row["kind"], "state": said.state}
-        out |= {"polylines": None, "holes": None, "capped": False}
+        out |= {"polylines": None, "surface": None, "capped": False}
         if said.state == "done" and row["kind"] == "section":
             lines, closed = said.found["polylines"], said.found["closed"]
             out["polylines"] = [
@@ -311,7 +317,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
             ]
             out["capped"] = bool(said.found.get("capped"))
         elif said.state == "done" and row["kind"] in ("area", "volume"):
-            out["holes"] = said.found["holes"]
+            out["surface"] = said.found["drawn"]
         return out
 
     @router.get("/projects/{project_id}/measurements.csv", dependencies=owner)

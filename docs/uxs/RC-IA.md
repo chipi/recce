@@ -355,8 +355,9 @@ The panel holds, in order:
   and delete with Undo; a row flies to it; Download the table (CSV).
 
 On the model a shape is drawn as tape and a figure that stands clear of it: a height as a drop line
-to a faint disc, a slope as a triangle with an arc, an area tinted on the surface, a volume as a
-base sheet with the surface above and below in two colours, holes hatched, a cut as its outline.
+to a faint disc, a slope as a triangle with an arc, an area with the counted surface tinted, a
+volume as a base sheet with the counted surface above and below in two colours, what is not counted
+hatched, a cut as its outline.
 The one looked at is filled and labelled large; the others are thin. Only the Studio's owner has
 tools; a paired phone has the list, the cards and the distances drawn, and an earlier pass takes
 nothing new. Opening the measuring panel closes the Size card, and the reverse. A point is picked

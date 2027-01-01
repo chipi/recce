@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from recon.project import Project, new_id
 from recon.project.store import now_iso
-from recon.service import bar_marks, bar_sizes, check_points, hand_marks, measure_api
+from recon.service import bar_marks, bar_sizes, check_points, hand_marks, measure_api, photo_views
 from recon.service.marking_views import Key, name_of, offered, quality
 from recon.service.runtime import ProjectRuntime
 
@@ -274,6 +274,8 @@ def add_routes(  # noqa: C901 - a route table in one closure
         folder = pass_of(request, project, rec)
         if end not in bar_marks.ENDS:
             raise HTTPException(404, "no such end: a or b")
+        if centred and pixel is not None:
+            centred = photo_views.is_centred(project, folder, key, pixel)
         with bar_sizes.write_lock:
             bars = kept(project)
             i = index_of(bars, bar_id)

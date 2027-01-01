@@ -132,14 +132,18 @@ level. It may ask for three spots of floor, as above.
 
 ### How much surface
 
-Click round the edge, then click the first spot again. The surface inside is coloured, and parts
-with no surface are hatched.
+Click round the edge, then click the first spot again. What is counted is coloured, and parts
+with nothing counted are hatched. Only the surface you clicked on is counted: a roof or a rock
+above it is left out, and Recce says so.
 
 ### How much heap or hole
 
 Click round the edge of a heap or a hole, on the ground beside it, then click the first spot
 again. Recce lays a base through your edge: what stands above it is one colour, what goes below it
-another. Where the model has holes, the answer lies between two figures.
+another. Only the surface you clicked on is counted. Where the model has holes, the answer lies
+between two figures: each hole is filled level with the surface round it, so a deeper pit or a
+higher peak inside a hole is not covered. A wide hole, or a surface that lies over itself, gives no
+figure.
 
 ### Cut through
 

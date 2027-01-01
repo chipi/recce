@@ -7,7 +7,7 @@ import { reconstructionOf, sigmaOfTyped, type Measurement, type Reference, type 
 import { mayChange } from './marking.ts';
 import type { ProjectStore } from './project.svelte.ts';
 import { refusedCard, type Card, type NextId, type ShapeRow } from './shapeCard.ts';
-import type { Outline, V3 } from './shapeDrawing.ts';
+import { inFrame, type Outline, type V3 } from './shapeDrawing.ts';
 
 /** The distance being typed for two points. */
 export interface SizeForm {
@@ -89,7 +89,7 @@ export class Measurer {
   readonly measured = $derived(this.shapes.filter((s) => s.id !== this.kept));
   /** The visible measurements of the model in the view: the others' frames are not its frame. */
   readonly drawn = $derived(this.distances.filter((m) => m.visible && m.reconstruction === this.shown));
-  readonly drawnShapes = $derived(this.measured.filter((s) => s.visible && s.reconstruction === this.shown));
+  readonly drawnShapes = $derived(this.measured.filter((s) => s.visible && s.reconstruction === this.shown && inFrame(s, this.on)));
 
   async load() {
     try {

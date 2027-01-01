@@ -23,7 +23,8 @@ of the survey guide a mark: a program that places one may use the photograph alo
   chessboard or a printed marker does. Otherwise it says nothing.
 - A mark saved where the finder put it is recorded with `"centred": true` in `marks.json` or
   `bars.json`, absent otherwise, and the report counts such marks of surveyed points. The Studio's
-  page says it; the service does not check it.
+  page asks for it, and the service records it only where the finder, run again when the mark is
+  saved, finds a centre within half a pixel of the mark.
 - The files stay format 1, and a file without the key reads as before.
 
 ## Consequences

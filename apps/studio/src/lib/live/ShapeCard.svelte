@@ -22,10 +22,10 @@
     {#if covering && card.covers}<p class="note">{card.covers}</p>{/if}
     {#if card.two}
       <ul class="legend" aria-label="The colours on the model">
-        <li><i class="above"></i>Stands above</li>
-        <li><i class="below"></i>Goes below</li>
-        <li><i class="base"></i>The ground round the edge</li>
-        <li><i class="hole"></i>No surface here</li>
+        <li><i class="above"></i>Counted, above the flat base</li>
+        <li><i class="below"></i>Counted, below it</li>
+        <li><i class="base"></i>The flat base through your clicks</li>
+        <li><i class="hole"></i>Nothing counted here</li>
       </ul>
     {/if}
     {#each card.notes as note (note)}<p class="note">{note}</p>{/each}
@@ -60,7 +60,7 @@
   .above { background: var(--plan-weak); }
   .below { background: var(--accent); }
   .base { background: var(--unconfirmed); }
-  .hole { background: repeating-linear-gradient(45deg, var(--pin-stroke) 0 2px, var(--plan-weak) 2px 5px); border: 1px solid var(--border-strong); }
+  .hole { background: repeating-linear-gradient(45deg, var(--text) 0 2px, transparent 2px 5px); border: 1px solid var(--border-strong); }
   .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   button { font: inherit; font-size: var(--fs-lg); min-height: 44px; padding: 0 var(--sp-4); border-radius: var(--r-3); cursor: pointer; border: 1px solid transparent; }
   button:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 2px; }

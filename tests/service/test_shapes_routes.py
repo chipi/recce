@@ -252,12 +252,15 @@ def test_a_dense_mesh_whose_up_was_not_checked_gives_no_level_figure(client, app
 
     rec = fake_pass(app, pid, limits=[UP_NOT_CHECKED])
     below = {"point": spots([[2, 2, 1]])[0], "below": spots([[0.5, 0.5, 0]])[0], "floor": FLOOR}
-    assert code_of(add(client, pid, rec, "height", below)) == "up_not_checked"
+    assert figures(made(client, pid, rec, "height", below))["height"]["value"] > 0
+    assert code_of(add(client, pid, rec, "height", below | {"floor": None})) == "bad_shape"
     assert code_of(add(client, pid, rec, "volume", {"corners": RIM})) == "up_not_checked"
     ends = {"ends": spots([[0, 2, 0], [4, 2, 0]])}
     assert code_of(add(client, pid, rec, "section", ends)) == "up_not_checked"
-    row = made(client, pid, rec, "area", {"corners": FLOOR, "floor": FLOOR})
+    row = made(client, pid, rec, "area", {"corners": FLOOR})
     assert set(figures(row)) == {"surface"} and "up_not_checked" in notes(row)
+    row = made(client, pid, rec, "area", {"corners": FLOOR, "floor": FLOOR})
+    assert set(figures(row)) == {"surface", "seen_from_above"}
     row = made(client, pid, rec, "height", {"point": spots([[2, 2, -1]])[0], "plane": FLOOR})
     assert figures(row)["height"]["value"] == pytest.approx(1.0, rel=0.02)
     assert "side_unknown" in notes(row)
@@ -290,10 +293,10 @@ def test_volume_area_and_section_are_worked_out_and_sized(client, app, pid):
 
 
 def test_the_outline_for_drawing(client, app, pid):
-    rec = fake_pass(app, pid, block_on_floor(skip=lambda x, y: (x < 1.5) & (y < 1.5)))
+    rec = fake_pass(app, pid, block_on_floor(skip=lambda x, y: (x < 1.3) & (y < 1.3)))
     volume = made(client, pid, rec, "volume", {"corners": RIM})
     got = client.get(f"{API}/projects/{pid}/shapes/{volume['id']}/outline").json()
-    holes = got["holes"]
+    holes = got["surface"]
     assert holes["nx"] <= 128 and holes["ny"] <= 128 and holes["empty"]
     assert len(holes["u"]) == 3 and holes["cell"] > 0 and got["polylines"] is None
     section = made(client, pid, rec, "section", {"ends": spots([[0, 2, 0], [4, 2, 0]])})
@@ -302,7 +305,7 @@ def test_the_outline_for_drawing(client, app, pid):
     assert len(line["points"][0]) == 3 and line["closed"] is False and got["capped"] is False
     sid = add(client, pid, rec, "path", PATH).json()["id"]
     got = client.get(f"{API}/projects/{pid}/shapes/{sid}/outline").json()
-    assert got["polylines"] is None and got["holes"] is None
+    assert got["polylines"] is None and got["surface"] is None
 
 
 def floor_with_hole(share):
@@ -347,7 +350,8 @@ def test_a_range_covers_the_size_and_the_clicks_and_not_the_holes_alone():
     one = {"raw": 6.0, "raw_sigma": 0.0, "reasons": []}
     none = {"raw": 0.0, "raw_sigma": 0.0, "reasons": []}
     found = {
-        "kind": "volume", "empty_share": 0.04, "reasons": ["holes"],
+        "kind": "volume", "empty_share": 0.04, "reasons": ["holes"], "told": True,
+        "twice_share": 0.0, "unjoined_share": 0.0, "widest_hole": 0.1,
         "above": one, "below": none, "above_range": (5.9, 6.1), "below_range": (0.0, 0.0),
     }  # fmt: skip
     ranges = [
@@ -383,7 +387,7 @@ def test_a_rough_surface_gives_the_coarse_copys_area_and_says_so(client, app, pi
     row = made(client, pid, rec, "area", {"corners": FLOOR})
     assert "rough_surface" in notes(row)
     assert figures(row)["surface"]["value"] < 0.9
-    assert any("finer model" in n["text"] for n in row["notes"])
+    assert any("smoothed copy" in n["text"] for n in row["notes"])
 
 
 def test_a_size_from_gps_has_no_plus_minus(client, app, pid):

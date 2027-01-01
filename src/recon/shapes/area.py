@@ -1,7 +1,8 @@
 """The area of the surface inside an outline, and the same seen from above.
 
-What it cannot do: tell a surface from another nearer the base plane than the band (both are
-counted, and `surfaces_overlap` says so); give an area that holds at every fineness of a rough
+Only the surface the corners were clicked on is counted (recon.shapes.joined).
+
+What it cannot do: give an area that holds at every fineness of a rough
 surface (`coarse` is the area of a copy merged on a grid a hundredth of the outline's width, and
 `rough_surface` says the two differ by more than a tenth); count what has no surface.
 """
@@ -16,13 +17,14 @@ import shapely
 
 from recon.shapes import RefusedError
 from recon.shapes.figure import Figure, Size, figure
+from recon.shapes.joined import counted_of
 from recon.shapes.mesh import Mesh, mesh_of
 from recon.shapes.outline import (
     GRID_CELLS,
     Outline,
     corner_pull,
+    drawn_of,
     height_grid,
-    holes_of,
     inside_of,
     outline_of,
     polygon_of,
@@ -30,7 +32,6 @@ from recon.shapes.outline import (
 from recon.shapes.plane import unit
 
 _ROUGH = 1.1
-_OVERLAP = 1.2
 _HOLES = 0.01
 _COARSE_CELLS = 50  # to the outline's radius
 _TALL = 4
@@ -42,11 +43,14 @@ class Area:
     seen: Figure  # from above, along `seen_along`: overlaps once
     coarse: Figure  # the surface's, on the coarsened copy
     coarse_cell: float  # model units
-    no_surface_share: float  # of the outline
+    no_surface_share: float  # of the outline: none that is counted
+    unjoined_share: float  # of that, where there is only a surface not joined to the clicked one
+    twice_share: float  # of the outline, where the counted surface lies over itself
+    told: bool  # whether the clicked surface could be told
     dropped: float  # floaters' area, model units squared
     band: float  # model units
     reasons: tuple[str, ...]
-    holes: dict  # outline.holes_of
+    drawn: dict  # outline.drawn_of
 
 
 def area(
@@ -63,22 +67,21 @@ def area(
     default `up`. RefusedError: outline_of's and no_surface."""
     outline = outline_of(corners, sigma, up, band)
     found = inside_of(mesh, outline)
-    surface = float(found.area.sum())
-    triangles = mesh.triangles[found.index]
-    grid = height_grid(outline.local(mesh.vertices), triangles, outline.shape, cells)
+    local = outline.local(mesh.vertices)
+    of = counted_of(mesh, outline, found, local, cells)
+    surface = float(found.area[of.main].sum())
+    triangles = mesh.triangles[found.index[of.main]]
+    grid = of.grid
 
     s = outline.sigmas
-    reasons = [*outline.plane.reasons]
+    reasons = [*outline.plane.reasons, *of.reasons]
     if grid.empty_share > _HOLES:
         reasons.append("holes")
     if found.dropped:
         reasons.append("floaters_dropped")
-    covered = grid.filled.sum() * grid.cell_area
-    if found.flat.sum() > _OVERLAP * max(covered, grid.cell_area):
-        reasons.append("surfaces_overlap")
 
     cell = float(shapely.minimum_bounding_radius(outline.shape)) / _COARSE_CELLS
-    coarse = _coarse_area(mesh, outline, cell)
+    coarse = _coarse_area(mesh, outline, cell, found.index[~of.main])
     if surface > _ROUGH * coarse:
         reasons.append("rough_surface")
 
@@ -95,20 +98,24 @@ def area(
         figure(coarse, picking, size, 2, reasons),
         cell,
         grid.empty_share,
+        of.unjoined_share,
+        of.twice_share,
+        of.told,
         found.dropped,
         outline.band,
         reasons,
-        holes_of(outline, grid),
+        drawn_of(outline, grid),
     )
 
 
-def _coarse_area(mesh: Mesh, outline: Outline, cell: float) -> float:
+def _coarse_area(mesh: Mesh, outline: Outline, cell: float, left_out: np.ndarray) -> float:
     """The area inside of the same surface with its vertices merged, in each square of side `cell`
     on the base plane and _TALL of it in height, into their mean. Taller than wide, so that noise
     square to the surface is averaged away; surfaces closer than that become one."""
     # Past the outline by a few cells: merging pulls an open border inward.
     wide = replace(outline, shape=outline.shape.buffer(3 * cell), band=outline.band + 3 * cell)
-    used, faces = np.unique(mesh.triangles[inside_of(mesh, wide).index], return_inverse=True)
+    index = np.setdiff1d(inside_of(mesh, wide).index, left_out, assume_unique=True)
+    used, faces = np.unique(mesh.triangles[index], return_inverse=True)
     v = mesh.vertices[used]
     local = outline.local(v)
     at = np.floor((local - local.min(axis=0)) / (cell * np.array([1, 1, _TALL]))).astype(np.int64)

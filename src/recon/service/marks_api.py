@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, StrictBool
 from recon.project import Project
 from recon.project.store import now_iso
 from recon.ruler import control_points, marking, names
-from recon.service import check_points, hand_marks, measure_api
+from recon.service import check_points, hand_marks, measure_api, photo_views
 from recon.service.marking_views import Key, Photographed, name_of, offered, quality
 from recon.service.runtime import ProjectRuntime
 
@@ -286,6 +286,11 @@ def add_routes(  # noqa: C901 - a route table in one closure
         pixel: tuple[float, float] | None,
         centred: bool = False,
     ) -> dict:
+        if centred and pixel is not None:
+            project = project_of(project_id)
+            folder = named_pass(request, project, rec)
+            folder = folder or project.latest_reconstruction("full", status="done")
+            centred = photo_views.is_centred(project, folder, key, pixel)
         with check_points._write_lock:
             found = opened(request, project_id, rec)
             # A mark of a label gone from the points file can still be removed.

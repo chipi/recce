@@ -117,3 +117,14 @@ test('floor spots that did not settle it are said, with what helps', () => {
   assert.deepEqual(again.next.map((n) => n.id), ['floor']);
   assert.deepEqual(refusedCard('level_unknown', 'x.').notes, []);
 });
+
+test('floor spots are offered where three of them would give what is missing', () => {
+  assert.deepEqual(refusedCard('floor_needed', 'x').next.map((n) => n.id), ['floor']);
+  const row: ShapeRow = {
+    id: 'a', kind: 'area', name: 'n', visible: true, current: true, state: 'done', reason: null, covers: null, size_from: '',
+    figures: [{ figure: 'surface', title: 'Area', value: 2, unit: 'm2', plus_minus: null, range: null }],
+    notes: [{ code: 'up_not_checked', text: 't' }]
+  };
+  assert.deepEqual(cardOf(row).next.map((n) => n.id), ['floor']);
+  for (const code of ['lies_twice', 'not_joined', 'big_hole']) assert.deepEqual(refusedCard(code, 'x').next.map((n) => n.id), ['again']);
+});
