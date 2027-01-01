@@ -19,6 +19,8 @@ export interface ShapeRow {
   id: string;
   /** Not told to a phone, nor are `on` and `shape`. */
   reconstruction?: string;
+  /** Which frame of a pass with two its spots are in; null where it has one. */
+  frame?: 'dense' | 'fused' | null;
   kind: ShapeKind;
   name: string;
   visible: boolean;
@@ -129,10 +131,10 @@ function told(row: ShapeRow): { main: string; plus: string; line: string } {
 }
 
 const FAILED = ['interrupted', 'cancelled', 'out_of_memory', 'stopped', 'timed_out', 'failed'];
-const OF_THE_SPOTS = ['bad_shape', 'bad_points', 'not_finite', 'bad_sigma', 'too_few_spots', 'too_many_spots', 'too_close', 'in_a_line', 'outline_crosses', 'bad_band', 'bad_plane', 'no_surface', 'too_thin', 'end_off_outline', 'mostly_holes'];
+const OF_THE_SPOTS = ['bad_shape', 'bad_points', 'not_finite', 'bad_sigma', 'too_few_spots', 'too_many_spots', 'too_close', 'in_a_line', 'outline_crosses', 'bad_band', 'bad_plane', 'no_surface', 'too_thin', 'end_off_outline', 'mostly_holes', 'not_joined', 'lies_twice', 'big_hole'];
 
 function wayOn(code: string) {
-  if (code === 'level_unknown') return next('floor');
+  if (code === 'level_unknown' || code === 'floor_needed') return next('floor');
   if (FAILED.includes(code)) return next('retry');
   if (code === 'points_or_splat' || code === 'other_frame') return next('mesh');
   return OF_THE_SPOTS.includes(code) ? next('again') : [];
@@ -152,7 +154,7 @@ export function cardOf(row: ShapeRow): Card {
     return { ...refusedCard(row.reason?.code ?? 'failed', row.reason?.text ?? ''), state: row.state, notes: row.notes.map((n) => n.text) };
   }
   const codes = row.notes.map((n) => n.code);
-  const ids: NextId[] = [...(codes.includes('no_size') ? (['size'] as const) : []), ...(codes.includes('level_unknown') ? (['floor'] as const) : [])];
+  const ids: NextId[] = [...(codes.includes('no_size') ? (['size'] as const) : []), ...(codes.includes('level_unknown') || codes.includes('up_not_checked') ? (['floor'] as const) : [])];
   return {
     ...told(row),
     state: 'done',

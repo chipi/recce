@@ -612,7 +612,7 @@
 
 <section class={['view', measurer.clicking && 'clicking']} aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
-  {#if scene && !planBlock}<ShapeLayer {measurer} {scene} tick={frameTick} model="{loadedMesh} {loadedSurface} {shownProduct}" clear={toolsHeight} />{/if}
+  {#if scene && !planBlock}<ShapeLayer {measurer} {scene} tick={frameTick} clear={toolsHeight} />{/if}
   <MeasureLayer {measurer} />
   {#if scene && sizeOpen && meshShown && shownRec === sizedOn && !planBlock}
     <TapeLayer {scene} draw={sizeDraw} tick={frameTick} />

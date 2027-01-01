@@ -22,10 +22,10 @@
     {#if covering && card.covers}<p class="note">{card.covers}</p>{/if}
     {#if card.two}
       <ul class="legend" aria-label="The colours on the model">
-        <li><i class="above"></i>Stands above</li>
-        <li><i class="below"></i>Goes below</li>
-        <li><i class="base"></i>The ground round the edge</li>
-        <li><i class="hole"></i>No surface here</li>
+        <li><i class="above"></i>Counted, above the flat base</li>
+        <li><i class="below"></i>Counted, below it</li>
+        <li><i class="base"></i>The flat base through your clicks</li>
+        <li><i class="hole"></i>Nothing counted here</li>
       </ul>
     {/if}
     {#each card.notes as note (note)}<p class="note">{note}</p>{/each}

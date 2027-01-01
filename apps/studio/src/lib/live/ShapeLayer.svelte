@@ -9,7 +9,7 @@
   import { prefs } from '../frame.svelte.ts';
   import type { Measurer } from '../measurer.svelte.ts';
 
-  let { measurer, scene, tick, model, clear = 0 }: { measurer: Measurer; scene: StudioScene; tick: number; model: string; /** Height at the top that the view's own buttons cover. */ clear?: number } = $props();
+  let { measurer, scene, tick, clear = 0 }: { measurer: Measurer; scene: StudioScene; tick: number; /** Height at the top that the view's own buttons cover. */ clear?: number } = $props();
 
   interface Drawn {
     id: string;
@@ -130,9 +130,8 @@
   $effect(() => {
     void filled;
     void prefs.theme;
-    void model;
     const made = surfaces;
-    untrack(() => made?.draw(fills, scene.surfaceShown, colours()));
+    untrack(() => made?.draw(fills, colours()));
   });
 </script>
 

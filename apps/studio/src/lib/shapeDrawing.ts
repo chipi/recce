@@ -4,17 +4,25 @@ import type { Bench, Spot } from './bench.ts';
 import { amount, tableRow, type ShapeRow } from './shapeCard.ts';
 
 export type V3 = [number, number, number];
-export interface Holes {
+/** What the service counted of an area or a volume: cells on the flat base, in the model's frame.
+ * `empty` is runs of [row, first column, how many] with no counted surface; `counted` runs of
+ * [row, first column, heights along `normal`]. */
+export interface Surface {
   origin: number[];
   u: number[];
   v: number[];
+  normal: number[];
+  /** A point of the flat base, and how far from it a surface is still looked for. */
+  base: number[];
+  band: number;
   cell: number;
   nx: number;
   ny: number;
   empty: number[][];
+  counted: [number, number, number[]][];
 }
 export interface Outline {
-  holes: Holes | null;
+  surface: Surface | null;
   polylines: { points: number[][]; closed: boolean }[] | null;
 }
 
@@ -23,13 +31,13 @@ export type Item =
   | { type: 'line'; points: V3[]; closed?: boolean; dashed?: boolean; ends?: boolean }
   /** `over`: the figure stands above all of these on the screen; `beside`: to the right of `at`. */
   | { type: 'pill'; at: V3; text: string; over?: V3[]; beside?: boolean }
-  /** The model's own surface inside the outline, coloured; `two`: above and below the base apart. */
-  | { type: 'tint'; corners: V3[]; up: V3; two: boolean }
+  /** The counted surface, coloured; `two`: above and below the base apart. */
+  | { type: 'tint'; surface: Surface; two: boolean }
   | { type: 'sheet'; corners: V3[]; normal: V3 }
   | { type: 'triangle'; corners: V3[] }
   | { type: 'disc'; at: V3; up: V3; radius: number }
-  /** Over cells with no surface: drawn at the height the model has at each run's two ends. */
-  | { type: 'hatch'; up: V3; runs: { segments: [V3, V3][]; rim: [V3, V3] }[] };
+  /** Over cells with no counted surface, at the height counted beside them. */
+  | { type: 'hatch'; segments: [V3, V3][] };
 
 const add = (a: number[], b: number[]): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const sub = (a: number[], b: number[]): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -69,28 +77,87 @@ export function arcOf(corners: V3[], up: V3): { at: V3; points: V3[]; middle: V3
   return { at, points, middle: point(turn / 2) };
 }
 
-/** Diagonal strokes over every run of cells with no surface. */
-export function holeLines(holes: Holes, strokes = 3): [V3, V3][] {
-  const at = (x: number, y: number) => add(holes.origin, add(times(holes.u, x * holes.cell), times(holes.v, y * holes.cell)));
+// The most cells a side a mask may have (the service's MASK_SIDE): no loop here goes further,
+// whatever a stored figure says.
+const SIDE = 128;
+const MOST_RUNS = SIDE * (SIDE / 2 + 1);
+const held = (value: number, most: number) => (Number.isFinite(value) ? Math.max(0, Math.min(Math.floor(value), most)) : 0);
+const size = (s: Surface) => [held(s.nx, SIDE), held(s.ny, SIDE)];
+
+/** The height counted in each cell, by row * nx + column. */
+function heightsOf(s: Surface): Map<number, number> {
+  const [nx, ny] = size(s);
+  const out = new Map<number, number>();
+  for (const [row, first, heights] of s.counted.slice(0, MOST_RUNS)) {
+    if (!(row >= 0 && row < ny && first >= 0 && first < nx)) continue;
+    const count = held(heights.length, nx - first);
+    for (let i = 0; i < count; i += 1) out.set(row * nx + first + i, heights[i]);
+  }
+  return out;
+}
+
+/** The place `x` cells along and `y` down the mask, `height` over the base. */
+const placeOf = (s: Surface) => (x: number, y: number, height: number): V3 =>
+  add(s.origin, add(add(times(s.u, x * s.cell), times(s.v, y * s.cell)), times(s.normal, height)));
+
+/** Two triangles a counted cell, its corners at the highest of the counted cells that share them
+ * and a little over, so that the model does not hide them; `above`: which side of the base each
+ * cell stands. */
+export function tintCells(s: Surface): { positions: number[]; above: boolean[] } {
+  const [nx] = size(s);
+  const heights = heightsOf(s);
+  const at = placeOf(s);
+  const node = (x: number, y: number) => {
+    let high = -Infinity;
+    for (const row of [y - 1, y])
+      for (const column of [x - 1, x]) {
+        const found = column >= 0 && column < nx && row >= 0 ? heights.get(row * nx + column) : undefined;
+        if (found !== undefined && found > high) high = found;
+      }
+    return at(x, y, high + s.cell * 0.15);
+  };
+  const positions: number[] = [];
+  const above: boolean[] = [];
+  for (const [key, height] of heights) {
+    const x = key % nx;
+    const y = (key - x) / nx;
+    const [a, b, c, d] = [node(x, y), node(x + 1, y), node(x + 1, y + 1), node(x, y + 1)];
+    positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+    above.push(height >= 0);
+  }
+  return { positions, above };
+}
+
+/** Diagonal strokes over every run of cells with no counted surface, at the height counted at
+ * the run's two ends. */
+export function holeLines(s: Surface, strokes = 3): [V3, V3][] {
+  const [nx, ny] = size(s);
+  const heights = heightsOf(s);
+  const at = placeOf(s);
   const out: [V3, V3][] = [];
-  for (const [row, first, count] of holes.empty) {
+  for (const [row, first, many] of s.empty.slice(0, MOST_RUNS)) {
+    if (!(row >= 0 && row < ny && first >= 0 && first < nx)) continue;
+    const count = held(many, nx - first);
+    const beside = [first - 1, first + count].map((x) => (x >= 0 && x < nx ? heights.get(row * nx + x) : undefined)).filter((h) => h !== undefined);
+    const lift = (beside.length ? Math.max(...beside) : 0) + s.cell * 0.2;
     // x + y = k across the run's box, which is `count` wide and one high.
     for (let k = 1 / strokes; k < count + 1; k += 2 / strokes) {
       const low = Math.max(0, k - 1);
       const high = Math.min(count, k);
-      if (high > low) out.push([at(first + low, row + (k - low)), at(first + high, row + (k - high))]);
+      if (high > low) out.push([at(first + low, row + (k - low), lift), at(first + high, row + (k - high), lift)]);
     }
   }
   return out;
 }
 
-/** A run's strokes, and the middles of the cells on either side of it. */
-function holeRuns(holes: Holes) {
-  const at = (x: number, y: number) => add(holes.origin, add(times(holes.u, x * holes.cell), times(holes.v, y * holes.cell)));
-  return holes.empty.map(([row, first, count]) => ({
-    segments: holeLines({ ...holes, empty: [[row, first, count]] }),
-    rim: [at(first - 0.5, row + 0.5), at(first + count + 0.5, row + 0.5)] as [V3, V3]
-  }));
+/** A cut's lines, no more of them than the service keeps. */
+function linesOf(lines: Outline['polylines']) {
+  let left = 13_000;
+  return (lines ?? []).slice(0, 500).map((l) => {
+    const points = l.points.slice(0, left);
+    left -= points.length;
+    return { points, closed: l.closed };
+  }).filter((l) => l.points.length);
 }
 
 const points = (value: Spot | Spot[] | undefined): V3[] => (Array.isArray(value) ? value.map((s) => s.at) : value ? [value.at] : []);
@@ -145,17 +212,21 @@ export function drawingOf(row: ShapeRow, outline: Outline | null, up: V3): Item[
     case 'area':
     case 'volume': {
       const corners = points(shape.corners);
-      const base = baseOf(corners, level);
       const volume = row.kind === 'volume';
-      if (volume) out.push({ type: 'sheet', corners: corners.map((p) => flat(p, base)), normal: base.normal });
-      out.push({ type: 'tint', corners, up: base.normal, two: volume });
-      if (outline?.holes?.empty.length) out.push({ type: 'hatch', up: base.normal, runs: holeRuns(outline.holes) });
+      // Only what the service used is coloured: its cells and its flat base.
+      const surface = outline?.surface;
+      const base = surface ? { origin: surface.base as V3, normal: surface.normal as V3 } : baseOf(corners, level);
+      if (surface) {
+        if (volume) out.push({ type: 'sheet', corners: corners.map((p) => flat(p, base)), normal: base.normal });
+        out.push({ type: 'tint', surface, two: volume });
+        if (surface.empty.length) out.push({ type: 'hatch', segments: holeLines(surface) });
+      }
       const big = volume ? (tableRow(row).what === 'Hole' ? 'below' : 'above') : 'surface';
       return [...out, { type: 'line', points: corners, closed: true }, ...marks(corners), ...pill(base.origin, label(row, big), { over: corners })];
     }
     case 'section': {
       const ends = points(shape.ends);
-      const lines = outline?.polylines ?? [];
+      const lines = linesOf(outline?.polylines ?? null);
       if (!lines.length) return [...out, { type: 'line', points: ends, dashed: true }, ...marks(ends)];
       for (const l of lines) out.push({ type: 'line', points: l.points as V3[], closed: l.closed });
       const all = lines.flatMap((l) => l.points as V3[]);
@@ -195,6 +266,12 @@ export function previewOf(s: Bench, up: V3 = [0, 0, 1]): Item[] {
   return [...out, ...marks(spots, closing)];
 }
 
+/** Whether a view of the product `on` stands as the shape was clicked: a pass with two frames
+ * says which of them (`frame`), any other says nothing. */
+export function inFrame(shape: { frame?: 'dense' | 'fused' | null }, on: string): boolean {
+  return !shape.frame || shape.frame === (on === 'mesh' || on === 'mesh_textured' ? 'fused' : 'dense');
+}
+
 export interface Flat {
   /** In model units from the outline's left and from its highest point: y runs down the page. */
   lines: [number, number][][];
@@ -205,9 +282,10 @@ export interface Flat {
 /** A cut seen square on: across is the way from the first end to the second, up is up. */
 export function flatCut(lines: Outline['polylines'], ends: V3[], up: V3): Flat | null {
   if (!lines?.length) return null;
+  const kept = linesOf(lines);
   const along = sub(ends[1], ends[0]);
   const across = unit(sub(along, times(up, dot(along, up))));
-  const seen = lines.map((l) => {
+  const seen = kept.map((l) => {
     const p = l.points.map((q) => [dot(q, across), dot(q, up)] as [number, number]);
     return l.closed ? [...p, p[0]] : p;
   });

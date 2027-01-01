@@ -8,6 +8,7 @@
   import { api } from '../api.ts';
   import { formatMetres, formatUnits, lengthNote } from '../measure.ts';
   import { elsewhere, plusOfLength, tableRow } from '../shapeCard.ts';
+  import { inFrame } from '../shapeDrawing.ts';
   import type { Measurer } from '../measurer.svelte.ts';
 
   let { measurer, onfly }: { measurer: Measurer; onfly: (id: string) => void } = $props();
@@ -18,7 +19,7 @@
       const plus = m.length_m === null ? '' : plusOfLength(m.length_m, m.uncertainty_m);
       return { id: m.id, shape: false, name: m.name, visible: m.visible, away: elsewhere(m, measurer.shown), reconstruction: m.reconstruction, what: 'Length', figure, plus };
     }),
-    ...measurer.measured.map((s) => ({ id: s.id, shape: true, name: s.name, visible: s.visible, away: elsewhere(s, measurer.shown), reconstruction: s.reconstruction, ...tableRow(s) }))
+    ...measurer.measured.map((s) => ({ id: s.id, shape: true, name: s.name, visible: s.visible, away: elsewhere(s, measurer.shown) || (inFrame(s, measurer.on) ? '' : 'on the other model'), reconstruction: s.reconstruction, ...tableRow(s) }))
   ]);
   const may = $derived(measurer.owner === true);
 
