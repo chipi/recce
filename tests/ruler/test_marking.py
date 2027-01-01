@@ -9,7 +9,7 @@ import numpy as np
 import pycolmap
 import pytest
 
-from recon.ruler import marking
+from recon.ruler import marking, target
 from recon.ruler.control_points import View
 from recon.ruler.load import Camera
 
@@ -310,17 +310,20 @@ def test_marks_that_disagree_wildly_never_give_a_number_that_is_none():
         assert found.why or np.isfinite([*found.point, *found.covariance.ravel()]).all()
 
 
+def public_of(module) -> dict:
+    return {
+        name: tuple(inspect.signature(thing).parameters)
+        for name, thing in vars(module).items()
+        if inspect.isfunction(thing)
+        and thing.__module__ == module.__name__
+        and not name.startswith("_")
+    }
+
+
 def test_no_public_function_takes_a_surveyed_position():
     """A guide made from the surveyed answer would lead the marks to it. A new parameter or
     function has to be written down here, and judged."""
-    public = {
-        name: tuple(inspect.signature(thing).parameters)
-        for name, thing in vars(marking).items()
-        if inspect.isfunction(thing)
-        and thing.__module__ == marking.__name__
-        and not name.startswith("_")
-    }
-    assert public == {
+    assert public_of(marking) == {
         "position": ("marks", "shots", "noise_px"),
         "left_out": ("marks", "shots"),
         "guide": ("marks", "shots", "photograph", "noise_px"),
@@ -328,3 +331,5 @@ def test_no_public_function_takes_a_surveyed_position():
         "offers": ("marks", "shots"),
         "pixel_size": ("at", "shot"),
     }
+    # The one function that places a mark from the photograph (ADR-0053): a picture and a click.
+    assert public_of(target) == {"centre": ("gray", "x", "y")}
