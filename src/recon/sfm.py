@@ -2304,7 +2304,9 @@ def build_from_images(
     # After the placing check and the lens centre: it adjusts the model those left.
     straightened, adjusted = {}, None
     if precise_positions and positions and not port:
-        rec, straightened, adjusted = sfm_precise.straighten(rec, positions, threads)
+        rec, straightened, adjusted = sfm_precise.straighten(
+            rec, positions, threads, focal_state=focal["state"]
+        )
     used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
     focal["pixels"] = round(float(rec.cameras[max(rec.cameras, key=used.count)].params[0]), 1)
     if port:

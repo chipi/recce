@@ -123,8 +123,14 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     limits += _unjudged(found.get("flights") or {})
     unjudged = (found.get("flights") or {}).get("not_judged", 0)
     if (left := len(found.get("left_out") or []) - unjudged) > 0:
+        # Precise positions that did not correct the solve: a bent model misses good ones too.
+        left_as_solved = (sfm.get("positions") or {}).get("applied") is False
         limits.append(
-            f"{_count(left)} had a GPS position that does not fit where the pictures put"
+            f"{_count(left)}: GPS and camera as solved stand far apart, so"
+            f" {'its' if left == 1 else 'their'} GPS was left out of the size; a bent model or a"
+            " wrong position can cause this."
+            if left_as_solved
+            else f"{_count(left)} had a GPS position that does not fit where the pictures put"
             f" {'it' if left == 1 else 'them'}; left out of the fit."
         )
     if not found.get("up_applied"):

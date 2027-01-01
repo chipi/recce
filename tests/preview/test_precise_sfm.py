@@ -25,8 +25,9 @@ def bent():
     return nadir()
 
 
-def _straighten(flight, positions):
-    return sfm_precise.straighten(flight.rec, positions, 4)
+def _straighten(flight, positions, focal="undetermined"):
+    """The made solves let the focal length run, which is what `undetermined` says of it."""
+    return sfm_precise.straighten(flight.rec, positions, 4, focal_state=focal)
 
 
 def _split(flight, offset, first=56):
@@ -143,7 +144,7 @@ def test_straight_down_from_exactly_one_height_the_focal_length_is_held():
 def test_a_model_that_already_agrees_is_left(bent):
     first, _, _ = _straighten(bent, bent.positions())
 
-    again, said, _ = sfm_precise.straighten(first, bent.positions(), 4)
+    again, said, _ = sfm_precise.straighten(first, bent.positions(), 4, focal_state="undetermined")
 
     assert again is first and said["why"] == "the cameras already agree with them"
     assert sfm_precise.statement(said).startswith("The cameras already agreed")
@@ -156,7 +157,7 @@ def test_the_height_doubt_is_said():
     free = sfm_precise.statement(said | {"focal_held": False})
 
     assert "cameras it did not use are 6 cm off, before 39 cm." in held
-    assert "How high the ground is was not settled" in held and "70 cm of height" in held
+    assert "The focal length was kept" in held and "70 cm of height" in held
     assert "may be off by 70 cm or more" in free
 
 
@@ -303,7 +304,7 @@ HELD = range(2, 112, 5)  # every fifth position, from the third
 
 def _sound_solve():
     flight = nadir(**SOUND)
-    first, _, _ = sfm_precise.straighten(flight.rec, flight.positions(), 4)
+    first, _, _ = _straighten(flight, flight.positions())
     return flight, first
 
 
@@ -311,7 +312,7 @@ def test_a_model_that_agrees_is_not_warned_of_and_is_placed_by_the_precise_posit
     flight, first = _sound_solve()
     positions = flight.positions()
 
-    again, said, adjusted = sfm_precise.straighten(first, positions, 4)
+    again, said, adjusted = sfm_precise.straighten(first, positions, 4, focal_state="undetermined")
 
     assert again is first and said["why"] == sfm_precise.AGREES
     assert adjusted is not None and len(adjusted) == 112
@@ -399,3 +400,94 @@ def test_what_is_said_of_a_refusal_is_plain(why):
 
     assert "behind the cameras" not in text
     assert len(re.findall(r"\b(?:not|no)\b", text)) <= 1, text
+
+
+# a few strips straight down, bent by metres (the trial on part of a real flight, 2027-01-01)
+
+
+@pytest.fixture(scope="module")
+def strips():
+    """90 photographs in three strips 45 m apart, the lens distortion wrong in the solve and the
+    focal length the file's: a dome of metres, every position good."""
+    return nadir(
+        rows=3, columns=30, spacing=(13.0, 45.0), relief=1.0, jitter=0.3,
+        mapped_k1=0.02, mapped_focal=1.0, hold_focal=True,
+    )  # fmt: skip
+
+
+def _focal(rec):
+    return rec.cameras[1].params[0]
+
+
+def test_a_bent_model_of_few_strips_loses_no_good_position(strips):
+    assert ground_error(strips, strips.rec)[0] > 4.0
+
+    rec, said, adjusted = _straighten(strips, strips.positions(), "from-prior")
+
+    assert said["applied"] and said["left_out"] == [] and said["focal_held"]
+    assert _focal(rec) == _focal(strips.rec) and ground_error(strips, rec)[0] < 0.1
+    rec, upright = _upright(rec)
+    placed, _ = sfm._place_by_gps(rec, adjusted, upright, precise=True)
+    assert placed["usable"] and placed["left_out"] == []
+
+
+@pytest.mark.parametrize("by", [2.0, 5.0])
+def test_wrong_positions_in_a_bent_model_of_few_strips_are_still_found(strips, by):
+    wrong = [8, 31, 55, 76]  # none held back
+    shift = np.zeros((90, 3))
+    shift[wrong, 0] = by
+
+    rec, said, _ = _straighten(strips, strips.positions(shift=shift), "from-prior")
+
+    assert said["applied"] and said["left_out"] == [strips.names[i] for i in wrong]
+    assert ground_error(strips, rec)[0] < 0.1
+
+
+def test_many_wrong_positions_in_a_bent_model_are_refused(strips):
+    wrong = np.random.default_rng(3).choice(90, 30, replace=False)
+    shift = np.zeros((90, 3))
+    shift[wrong] = np.random.default_rng(4).normal(0, 8, (30, 3))
+
+    rec, said, _ = _straighten(strips, strips.positions(shift=shift), "from-prior")
+
+    assert rec is strips.rec and not said["applied"]
+
+
+def test_a_determined_focal_length_moved_too_far_is_tried_again_held():
+    # Seen straight down from exactly one height, a freed focal length runs off.
+    flat = nadir(jitter=0.0, mapped_focal=1.0, hold_focal=True, lens=SOUND["lens"])
+
+    rec, said, _ = _straighten(flat, flat.positions(), "determined")
+
+    assert said["applied"] and said["focal_held"] and _focal(rec) == _focal(flat.rec)
+
+
+def test_a_determined_focal_length_that_barely_moves_is_freed():
+    flight = nadir(tilt=20.0)
+
+    rec, said, _ = _straighten(flight, flight.positions(), "determined")
+
+    assert said["applied"] and not said["focal_held"] and _focal(rec) != _focal(flight.rec)
+
+
+def test_a_refusal_for_too_many_positions_puts_it_on_neither():
+    text = sfm_precise.statement({"applied": False, "why": sfm_precise.TOO_MANY})
+
+    assert "fault of either" in text
+
+
+def test_a_held_focal_length_is_said_with_the_height():
+    said = {"applied": True, "after_m": 0.06, "before_m": 2.4, "height_m": 1.2, "left_out": []}
+
+    text = sfm_precise.statement(said | {"focal_held": True})
+
+    assert "The focal length was kept as the solve had it" in text
+    assert "each percent of error in it is 1.2 m of height" in text
+
+
+def test_a_small_block_of_few_strips_keeps_every_position_in_the_first_screen():
+    flight = nadir(rows=4, columns=10, points=1500)
+
+    _, said, _ = _straighten(flight, flight.positions())
+
+    assert said["applied"] and said["left_out"] == []
