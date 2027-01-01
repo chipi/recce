@@ -116,11 +116,11 @@ test('two lengths are told as the others make of them; one that disagrees warns'
   const sized = scale({ state: 'from-bars', factor: 1 });
   const first = card(input({ sized, known: [known[0], bar('Green', { others_m: 1.6 })] }), 0);
   assert.equal(first.headline, '3 mm off.');
-  assert.equal(first.line, 'Your bar Blue is 1.641 m. Sized by the others it reads 1.644 m.');
-  assert.equal(card(input({ sized, known: [known[0], known[1]] }), 0).line, 'Your bar Blue is 1.641 m. Sized by the others it reads 1.644 m.'.replace('1.644 m.', '1.644 m. The others include your bar Red, which does not fit.'));
+  assert.equal(first.line, 'Your bar Blue is 1.641 m. Sized by the other it reads 1.644 m.');
+  assert.equal(card(input({ sized, known: [known[0], known[1]] }), 0).line, 'Your bar Blue is 1.641 m. Sized by the other it reads 1.644 m.'.replace('1.644 m.', '1.644 m. The others include your bar Red, which does not fit.'));
   const second = card(input({ sized, known }), 1);
   assert.equal(second.tone, 'warn');
-  assert.equal(second.line, 'Your bar Red is 2 m. Sized by the others it reads 1.900 m. Check the length you typed.');
+  assert.equal(second.line, 'Your bar Red is 2 m. Sized by the other it reads 1.900 m. Check the length you typed.');
   assert.equal(second.draw?.kind === 'tape' && second.draw.tone, 'warn');
 });
 
@@ -262,4 +262,16 @@ test('nothing is drawn where the surface is in another frame than the points', (
 });
 test('a failure to load is said on the card', () => {
   assert.match(card(input({ failed: 'the folder is away' }), 0).line, /did not load: the folder is away/);
+});
+
+// Seen on a real reef, 2027-01-01: two bars marked in two photographs each.
+test('two bars that agree are said to agree only as well as their marks tell', () => {
+  const known = [bar('W', { said: '0.5 m', given_m: 0.5, others_m: 0.500408 }), bar('SE', { said: '0.5 m', given_m: 0.5, others_m: 0.499592 })];
+  const sized = scale({ state: 'from-bars', factor: 0.81, uncertainty: 0.0092, bars: { given: 3, used: 2, aside: 0, disagreeing: [], notes: [] } });
+  const c = card(input({ sized, known }), 0);
+  assert.equal(c.headline, 'Your lengths agree within 9 mm.');
+  assert.equal(c.line, 'Your bar W is 0.5 m. Sized by the other it reads 0.500 m. Your marks tell it no better than that.');
+  assert.equal(c.amber?.text, '1 of your bars cannot be used yet.');
+  const apart = card(input({ sized, known: [bar('W', { said: '0.5 m', given_m: 0.5, others_m: 0.52 }), known[1]] }), 0);
+  assert.equal(apart.headline, '2 cm off.');
 });

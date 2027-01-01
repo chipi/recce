@@ -142,6 +142,10 @@ function amber(input: SizeInput, state: Card['state']): Card['amber'] {
   if (out.length && state !== 'compared') {
     return { text: `${out.length === 1 ? `Your bar ${out[0]} does` : `${out.length} of your bars do`} not fit the rest.`, action: 'numbers' };
   }
+  const bars = input.sized?.bars as { given?: number; used?: number; aside?: number } | null | undefined;
+  const waiting = (bars?.given ?? 0) - (bars?.used ?? 0) - (bars?.aside ?? 0);
+  // Only where others are used: with none, the card itself says what the first bar lacks.
+  if (waiting > 0 && bars?.used) return { text: `${waiting} of your bars cannot be used yet.`, action: 'numbers' };
   return null;
 }
 
@@ -248,17 +252,21 @@ function sizedBy(k: Known): Said {
   };
 }
 
-function againstOthers(k: Known, known: Known[]): Said {
+function againstOthers(k: Known, known: Known[], relative: number | null): Said {
   const tone = k.disagrees ? 'warn' : 'plain';
   const steps = known.length;
   // A length that fits is sized by one that does not: said, so that the figure is not laid on it.
   const bad = known.filter((other) => other !== k && other.disagrees);
   const among =
     !k.disagrees && bad.length ? ` The others include ${bad.length === 1 ? theBar(bad[0]).replace(/^Your/, 'your').replace(/^The/, 'the') : `${bad.length} lengths`}, which ${bad.length === 1 ? 'does' : 'do'} not fit.` : '';
+  // Two lengths may agree by luck better than their marks can tell: no more is said than those do.
+  const sure = relative === null ? 0 : 2 * relative * k.given_m;
+  const apart = Math.abs(k.others_m! - k.given_m);
+  const lucky = !k.disagrees && apart < sure;
   return {
     state: 'compared',
-    headline: `${cap(off(k.others_m! - k.given_m, 'm', 'bar'))}.`,
-    line: `${theBar(k)} is ${k.said}. Sized by the others it reads ${lengthText(k.others_m!, 'm', 3)}.${among}${k.disagrees ? ' Check the length you typed.' : ''}`,
+    headline: lucky ? `Your lengths agree within ${distance(sure, 'm', 'bar')}.` : `${cap(off(k.others_m! - k.given_m, 'm', 'bar'))}.`,
+    line: `${theBar(k)} is ${k.said}. Sized by the ${steps === 2 ? 'other' : 'others'} it reads ${lengthText(k.others_m!, 'm', 3)}.${among}${k.disagrees ? ' Check the length you typed.' : ''}${lucky ? ' Your marks tell it no better than that.' : ''}`,
     tone,
     main: main('another'),
     draw: tape(k.a, k.b, k.said, tone),
@@ -302,7 +310,7 @@ function bySize(input: SizeInput, index: number): Said {
   if (given) {
     if (!known?.length) return forPhone(input, index);
     const k = at(known, index);
-    return known.length === 1 || k.others_m === null ? sizedBy(k) : againstOthers(k, known);
+    return known.length === 1 || k.others_m === null ? sizedBy(k) : againstOthers(k, known, sized.uncertainty ?? null);
   }
   if (sized.state === 'from-points') {
     // What tests them is in the points' own answer, which is not here: nothing is said of it.
