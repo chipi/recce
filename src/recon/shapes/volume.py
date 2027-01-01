@@ -23,7 +23,14 @@ from scipy import ndimage
 
 from recon.shapes.figure import Figure, Size, figure
 from recon.shapes.mesh import Mesh
-from recon.shapes.outline import GRID_CELLS, HeightGrid, height_grid, inside_of, outline_of
+from recon.shapes.outline import (
+    GRID_CELLS,
+    HeightGrid,
+    height_grid,
+    holes_of,
+    inside_of,
+    outline_of,
+)
 
 _HOLES = 0.001
 
@@ -43,6 +50,7 @@ class Volume:
     cell: float  # model units
     band: float  # model units
     reasons: tuple[str, ...]
+    holes: dict  # outline.holes_of
 
 
 def volume(
@@ -100,6 +108,7 @@ def volume(
         grid.cell,
         outline.band,
         reasons,
+        holes_of(outline, grid),
     )
 
 

@@ -1115,6 +1115,36 @@ def points_scale(project: Project, rec: str, serve: bool = True) -> dict | None:
     }
 
 
+def level_up(project: Project, folder: Path) -> tuple[list[float], float | None] | None:
+    """Up of a pass the points place, in the model's frame, and how sure in degrees: the typical
+    error at the check points over the narrower spread of the control points. None where the
+    points do not turn it; no degrees where no check point says how far off they are. Made from
+    the size's own uncertainty, which `points_scale` records as served (ADR-0050)."""
+    found = _placement_of(project, folder)
+    if found is None or found[1]["state"] != "placed" or found[1]["up"] is None:
+        return None
+    result, placement = found
+    size = points_scale(project, folder.name)
+    if size is None or size["relative"] is None:
+        return placement["up"], None
+    try:
+        inputs = _inputs(project)
+    except (OSError, ValueError):
+        return placement["up"], None
+    roles = roles_in_force(project, inputs.surveyed, inputs.seen)["roles"]
+    usable = [r["label"] for r in result["points"] if r["usable"] and r["label"] in inputs.surveyed]
+    control = np.array([inputs.surveyed[n] for n in usable if roles.get(n) == "control"])
+    if len(control) < 3:
+        return placement["up"], None
+    wide = spread(np.array([inputs.surveyed[n] for n in usable]))
+    narrow = np.linalg.svd(control - control.mean(axis=0), compute_uv=False)[1]
+    narrow /= np.sqrt(len(control))
+    if not narrow > 0:
+        return placement["up"], None
+    off = size["relative"] * wide
+    return placement["up"], float(np.degrees(np.arctan2(off, narrow)))
+
+
 def export_placement(
     project: Project, rec: str, mm_per_unit: float | None, source: str
 ) -> dict | None:

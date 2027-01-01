@@ -22,6 +22,7 @@ from recon.shapes.outline import (
     Outline,
     corner_pull,
     height_grid,
+    holes_of,
     inside_of,
     outline_of,
     polygon_of,
@@ -45,6 +46,7 @@ class Area:
     dropped: float  # floaters' area, model units squared
     band: float  # model units
     reasons: tuple[str, ...]
+    holes: dict  # outline.holes_of
 
 
 def area(
@@ -96,6 +98,7 @@ def area(
         found.dropped,
         outline.band,
         reasons,
+        holes_of(outline, grid),
     )
 
 

@@ -31,6 +31,7 @@ GRID_CELLS = 250_000
 _MOST_GRID = 4_000_000  # the grid's box, which a thin slanted outline fills poorly
 _CLASSES = 256
 _CHUNK = 1 << 20  # triangles at once
+MASK_SIDE = 128  # cells a side of the holes' mask, for drawing
 
 
 @dataclass(frozen=True)
@@ -273,3 +274,29 @@ def height_grid(
 def corner_pull(uv: np.ndarray) -> np.ndarray:
     """How much the outline's area changes for each corner moved by one unit, at most."""
     return np.linalg.norm(np.roll(uv, -1, axis=0) - np.roll(uv, 1, axis=0), axis=1) / 2
+
+
+def holes_of(outline: Outline, grid: HeightGrid) -> dict:
+    """Where the outline has no surface, as a mask no larger than MASK_SIDE cells a side, in the
+    model's frame: cell (row, column) is the square at origin + column*cell*u + row*cell*v.
+    `empty` is runs of [row, first column, how many]; a cell is empty where any part of it is."""
+    empty = grid.inside & np.isnan(grid.top)
+    ny, nx = empty.shape
+    k = max(1, math.ceil(max(nx, ny) / MASK_SIDE))
+    padded = np.zeros((-(-ny // k) * k, -(-nx // k) * k), bool)
+    padded[:ny, :nx] = empty
+    small = padded.reshape(padded.shape[0] // k, k, padded.shape[1] // k, k).any(axis=(1, 3))
+    edges = np.diff(np.pad(small.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    rows, start = np.nonzero(edges == 1)
+    _, end = np.nonzero(edges == -1)
+    x0, y0 = outline.shape.bounds[:2]
+    plane = outline.plane
+    return {
+        "origin": (plane.origin + x0 * plane.e1 + y0 * plane.e2).tolist(),
+        "u": plane.e1.tolist(),
+        "v": plane.e2.tolist(),
+        "cell": grid.cell * k,
+        "nx": small.shape[1],
+        "ny": small.shape[0],
+        "empty": [[int(r), int(a), int(b - a)] for r, a, b in zip(rows, start, end, strict=True)],
+    }
