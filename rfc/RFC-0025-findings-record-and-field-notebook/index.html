@@ -1,0 +1,7751 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Recce, an open-source photogrammetry reconstruction engine; concept package, reference docs and working notes.">
+      
+      
+      
+        <link rel="canonical" href="https://chipi.github.io/recce/rfc/RFC-0025-findings-record-and-field-notebook/">
+      
+      
+        <link rel="prev" href="../RFC-0024-ai-pathways/">
+      
+      
+        <link rel="next" href="../RFC-0026-lens-port-and-the-trial/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>RFC-0025 Findings record and field notebook - Recce</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#rfc-0025-the-projects-findings-record-and-the-field-notebook-on-the-phone" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Recce" class="md-header__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Recce
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              RFC-0025 Findings record and field notebook
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Recce" class="md-nav__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Recce
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../guide/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User guide
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/first-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and first start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/first-project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/quality-report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read the quality report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/compare-passes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Passes, list and compare
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/render-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Render nodes and the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/phone/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The iPhone app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/share-and-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share and export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage, protection and archives
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/backup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up a catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/capture-tips/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture tips
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect your own agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../photogrammetry/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry (Recce)
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Photogrammetry (Recce)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-00-introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-00 Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-02-project-concept/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-02 Project Concept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-03-data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-03 Data Catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-04-technical-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-04 Technical Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-05-design-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-05 Design System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-brief/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Brief
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-architecture-sketch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture sketch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-use-cases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use cases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../prd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Product
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/RC-PA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-PA Product reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0001-large-sets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0001 Large sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0002-the-phone-in-the-field/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0002 The phone in the field
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0003-from-photographs-to-a-finished-result/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0003 From photographs to a finished result
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0004-true-measures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0004 True measures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../uxs/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UX
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    UX
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/RC-IA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-IA Information architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/UXS-0001-compare-two-passes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UXS-0001 Compare two passes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/UXS-0002-the-plan-before-the-next-pass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UXS-0002 The plan before the next pass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Technical reference and decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Technical reference and decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/RC-TA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-TA Technical architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0001-preview-poses-from-the-device/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 Preview poses from the device
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0002-confirm-per-photograph-by-triangulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 Confirm each photograph by triangulation at its device pose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0003-confirmation-limit-is-an-angle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 The confirmation limit is an angle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0004-catalogs-and-storage-locations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Catalogs and storage locations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0005-where-an-import-may-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Where an import may read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0006-where-a-catalogs-parts-live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Where a catalog's parts live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0007-forgetting-a-location/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Forgetting a location
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0008-tasks-go-to-the-node-that-finishes-first/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Which node runs a task
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0009-the-server-serves-its-shares/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 Share links and what is kept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0010-refuse-or-say-what-photographs-do-not-determine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 What photographs do not determine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0011-the-owner-manages-nodes-and-data-from-the-studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0011 Nodes and server data from the Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0012 Project names and joined servers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0013 Size from GPS in photographs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0014 The focal-length test and points behind a camera
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0015-a-collapsed-refit-is-not-a-measurement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0015 A collapsed re-fit is not a measurement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0016 A photograph that joins on few points
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0017-the-focal-test-keeps-points-of-every-photograph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0017 The focal test keeps points of every photograph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0018 A guessed lens type is tried as the other
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0019-the-dense-mesh-fits-itself-to-the-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0019 The dense mesh fits itself to the node
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0020 A memory failure takes evidence, and another node only if it is roomier
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0021-the-preview-is-evidence-for-the-full-pass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0021 The preview is evidence for the full pass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0022-a-pass-delivers-what-succeeded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0022 A pass delivers what succeeded
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0023-a-failed-attempts-work-is-used-again/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0023 A retry resumes and a memory failure is remembered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0024-a-weak-photograph-is-judged-in-every-round/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0024 A weak photograph is judged in every round
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0025-a-node-keeps-the-matching-database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0025 A node keeps the matching database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0026-a-pass-says-when-no-preview-evidence-went/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0026 A pass says when no preview evidence went
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0027-the-dense-mesh-holds-what-the-cameras-saw/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0027 The dense mesh holds what the cameras saw
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0028-the-dense-mesh-is-cut-only-to-the-subject/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0028 The dense mesh is cut only to the subject
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0029-a-late-beat-does-not-cost-a-node-its-task/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0029 A late heartbeat does not cost a node its task
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0030-few-points-is-also-few-beside-the-other-photographs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0030 Few points is also few beside the other photographs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0031-a-memory-limit-binds-only-its-own-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0031 A memory limit reached on one system does not bar a node of another
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0032-the-servers-database-has-a-write-ahead-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0032 The server's database has a write-ahead log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0033-a-pass-may-make-only-cameras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0033 A pass may make only cameras
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0034-two-passes-share-a-frame-by-their-cameras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0034 Two passes are brought into one frame by their cameras
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0035 Each phase of the camera solve has its own threads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0036-a-paired-phone-may-start-and-stop-passes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0036 A paired phone may start and stop passes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0037 A pass brings a rough surface with its evidence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0038 A side never photographed is told from the cameras
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0039 A render node fits the laptop it is on
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0040 A catalog is backed up as one streamed zip
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0041 The principal point is found where the photographs tell it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0042-a-pass-records-everything-that-was-chosen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0042 A pass records everything that was chosen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0043-the-studio-runs-its-own-server-and-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0043 The Studio runs its own server and node
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0044-two-programs-are-fetched-from-their-makers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0044 Two programs are fetched from their makers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0045-the-only-computer-works-on-battery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0045 The only computer works on battery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0046-native-programs-are-run-as-they-are-and-named/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0046 Native programs, the point distance and the program's name
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0047-the-app-is-passed-on-under-the-gpl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0047 The app is passed on under the GPL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0048 Check points are given to a project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0049-control-points-place-a-model-when-it-is-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0049 Control points place a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0050 Points are marked by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0051 Scale bars by their marked ends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0052-a-models-size-is-answered-with-one-length-on-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0052 A size is answered with one length
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0053-the-program-centres-a-mark-on-a-printed-target/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0053 The program centres a mark on a target
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0054 Measured shapes are sized when read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0055-one-gps-height-per-flight/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0055 One GPS height a flight
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0056-a-poor-pass-tries-the-other-lens-type/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0056 A poor pass tries the other lens type
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0057 No one radial term for want of a file's data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0058 A flight's own is its height and a drift sideways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0059-a-pass-may-name-its-render-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0059 A pass may name its render node
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0060 The cameras are placed twice to check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0061-precise-gps-enters-the-camera-solve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0061 Precise GPS enters the camera solve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_63" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFCs
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_63" id="__nav_6_63_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_63_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_63">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    RFCs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0001-preview-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0001 The preview's budget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0002-coverage-rule-thresholds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0002 The coverage rule's thresholds
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0003-partitioning-large-registrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0003 Partitioning large registrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0004-rented-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0004 Rented agents: provider and access rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0005-when-renting-pays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0005 When renting pays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0006-when-an-original-travels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0006 When an original must travel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0007-one-project-on-two-computers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0007 One project on two computers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0008-texturing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0008 Texturing quality
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0009-refraction-and-housing-ports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0009 Refraction through housing ports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0010-the-develop-module/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0010 The develop module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0011-point-level-of-detail/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0011 The point level-of-detail format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0012-next-best-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0012 Capture advice: next-best view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0013-recipe-selection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0013 Recipe selection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0014-benchmark-set/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0014 The benchmark set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0015-dense-path-on-macs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0015 A dense path on Macs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0016-sharing-with-live-lidar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0016 Sharing with live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0017-photo-identity-in-outgoing-documents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0017 Photo identity in outgoing documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0018-structured-model-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0018 The structured model's format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0019-robot-link/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0019 The robot link
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0020-render-agents-anywhere/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0020 Render agents anywhere
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0021-shared-render-capacity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0021 Shared render capacity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0022-integrity-and-hostile-payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0022 Integrity and hostile payloads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0023-studio-desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0023 The Studio as a desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0024-ai-pathways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0024 AI pathways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0025 Findings record and field notebook
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0025 Findings record and field notebook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-question" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The question
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-exists-2026-12-27" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What exists (2026-12-27)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What exists (2026-12-27)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-rules-and-the-level-each-works-at" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The rules and the level each works at
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-project-keeps-things" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a project keeps things
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-phone-shows-of-the-analysis-today" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the phone shows of the analysis today
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-cases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use cases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-use-cases-ask-of-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the use cases ask of the design
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proposed-design-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposed design (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Proposed design (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-the-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A. The finding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b-where-the-record-lives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B. Where the record lives
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c-what-the-rules-and-the-pass-have-to-start-producing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C. What the rules and the pass have to start producing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#d-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        D. Notes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e-the-plan-for-the-next-round" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E. The plan for the next round
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-the-field-notebook-on-the-phone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F. The field notebook on the phone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#g-the-studios-screens" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        G. The Studio's screens
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#h-machines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H. Machines
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#i-testing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        I. Testing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#j-out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        J. Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-first-version-and-what-follows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The first version and what follows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closing-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closing evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-this-closes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How this closes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions-for-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions for the owner
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0026-lens-port-and-the-trial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0026 Lens, port and the trial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0027-rented-render-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0027 Rented render nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0028-the-pass-as-a-graph-of-small-tasks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0028 The pass as a graph of small tasks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0029-points-and-gps-inside-the-solve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0029 Points and GPS inside the camera solve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../live-lidar/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live lidar scouting
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../live-lidar/concept/LL-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LL-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_8" id="__nav_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/step0-closeout-2026-11-27/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 close-out report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/RC-audit-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC audit, 2026-12-23
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/ruler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The ruler: how a reconstruction is measured
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/run-a-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a server on its own machine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/hardware-and-parallelism/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware and parallelism
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gpu-rental-p7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU rental for RC-P7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/robotics-lab-contract/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Robotics-lab contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gap-list-interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gap list as an interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/capture-set-amendments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture-set amendments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/photogrammetry-primer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry primer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tools-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/product-feature-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product feature analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/public-datasets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Public datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/licence-inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licence inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Release notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/0.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../LICENSING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../wip/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working notes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_11" id="__nav_11_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Working notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/step0-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 status and findings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-benchmark-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater benchmark spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-matching-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, matching, lenses and scale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-overnight-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, an end-to-end result (overnight)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-products-and-nodes-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, products and render nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-landscape-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-metashape-underwater-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, Metashape and underwater
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-fable-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of the concept-phase start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/verification-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verification of open facts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/build-plan-e2e-2026-12-22/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build plan: end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/visual-ideas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visual ideas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-flows-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater flows: dive to print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-cameras-scale-print-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: cameras, scale, print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-2026-12-31/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open work, 2026-12-31
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-rows-checked-2026-12-31/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open rows checked against the code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-items-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open items, 2026-12-24
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-workflows-develop-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: workflows and develop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-catalogs-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: catalogs and storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-learned-matcher-2026-12-25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: a learned matcher (version 2)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of 2026-12-24
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-ux-inspiration-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, UX inspiration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-drone-phone-datasets-2026-11-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, drone and phone datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/v2-plan-2026-12-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: version 2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/easy-start-plan-2026-12-30/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: the easy start of 0.2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-pipeline-and-nodes-2026-12-28/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review: pipeline and nodes (2026-12-28)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/v3-plan-2026-12-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: version 3, rough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/guide-plan-0.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The user guide for 0.2: review and plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/readme-0.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    README for 0.2 (proposal)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-question" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The question
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-exists-2026-12-27" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What exists (2026-12-27)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What exists (2026-12-27)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-rules-and-the-level-each-works-at" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The rules and the level each works at
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-project-keeps-things" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a project keeps things
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-the-phone-shows-of-the-analysis-today" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the phone shows of the analysis today
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-cases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use cases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-use-cases-ask-of-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the use cases ask of the design
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proposed-design-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposed design (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Proposed design (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-the-finding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A. The finding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b-where-the-record-lives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B. Where the record lives
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c-what-the-rules-and-the-pass-have-to-start-producing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C. What the rules and the pass have to start producing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#d-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        D. Notes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e-the-plan-for-the-next-round" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E. The plan for the next round
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-the-field-notebook-on-the-phone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F. The field notebook on the phone
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#g-the-studios-screens" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        G. The Studio's screens
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#h-machines" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H. Machines
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#i-testing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        I. Testing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#j-out-of-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        J. Out of scope
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-first-version-and-what-follows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The first version and what follows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closing-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closing evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-this-closes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How this closes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decisions-for-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decisions for the owner
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="rfc-0025-the-projects-findings-record-and-the-field-notebook-on-the-phone">RFC-0025: The project's findings record, and the field notebook on the phone<a class="headerlink" href="#rfc-0025-the-projects-findings-record-and-the-field-notebook-on-the-phone" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>Status · Draft v0.2 · 2026-12-27 · the owner approved the design as amended by an independent
+review (accepted in principle); it closes into an ADR when its closing evidence exists
+TA anchor · <a href="../../adr/RC-TA/#components">RC-TA §components/studio-engine</a> · §components/studio-ui · §components/capture-app · §contracts/engine-api · §constraints/C4 · §constraints/C8
+Related · <a href="../RFC-0024-ai-pathways/">RFC-0024</a> · <a href="../../reference/gap-list-interface/">gap-list interface</a> · <a href="../../reference/ruler/">the ruler</a> · <a href="../RFC-0019-robot-link/">RFC-0019</a> · <a href="../RFC-0007-one-project-on-two-computers/">RFC-0007</a> · <a href="../../photogrammetry/concept/RC-03-data-catalog/">RC-03 §3</a> · <a href="../../wip/v2-plan-2026-12-26/">v2 plan</a>
+Closes into · ADR (pending)
+Why this is an RFC · What counts as the same finding after a new pass, what may be called closed, where a person's notes live and how a phone that was offline brings them back each have several workable shapes, and a wrong one loses notes or reports progress that did not happen.</p>
+</blockquote>
+<h2 id="the-question">The question<a class="headerlink" href="#the-question" title="Permanent link">&para;</a></h2>
+<p>How does Recce keep what it found about a project, and what a person noted, from one capture round
+to the next, and put the next round's plan on the phone?</p>
+<p>It answers two asks of the owner (2026-12-27). One shape for all findings, raised to the project
+and tracked across passes and capture rounds. And the field notebook of the
+<a href="../../wip/v2-plan-2026-12-26/">v2 plan</a> (Stream 2, item 5): after a round the person writes notes;
+Recce combines them with what it found into one checklist and a plan; both travel to the phone,
+where the plan is read and notes are written. <a href="../RFC-0024-ai-pathways/">RFC-0024</a> leaves this out
+(its use case U2) because it has to work with no model and reaches the phone.</p>
+<p>The record is also the coach's own validation data: it says whether, after the action a person
+ticked, the finding it answers is closed. That is evidence, one pass against one pass, for the guard
+<a href="../RFC-0024-ai-pathways/">RFC-0024</a> sets on a coach made of rules in its closing evidence: a finding
+that does not track the figure it claims to explain is removed.</p>
+<h2 id="what-exists-2026-12-27">What exists (2026-12-27)<a class="headerlink" href="#what-exists-2026-12-27" title="Permanent link">&para;</a></h2>
+<h3 id="the-rules-and-the-level-each-works-at">The rules and the level each works at<a class="headerlink" href="#the-rules-and-the-level-each-works-at" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Where</th>
+<th>Level</th>
+<th>Kept</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gap list</td>
+<td><code>src/recon/gaps/</code> (<code>build_gaps</code>)</td>
+<td>A live preview</td>
+<td><code>gaps.json</code> in the preview's reconstruction folder (<code>service/runtime.py</code>)</td>
+</tr>
+<tr>
+<td>Advice for the next capture</td>
+<td><code>src/recon/advice.py</code></td>
+<td>A preview snapshot, its gap list and the latest full pass's datasheet</td>
+<td>Not kept; computed per request (<code>Runtime.advice</code>)</td>
+</tr>
+<tr>
+<td>Why a photograph was not placed</td>
+<td><code>src/recon/photo_reason.py</code></td>
+<td>One photograph of a full pass</td>
+<td>Measures and reasons in the datasheet's <code>sfm</code> block</td>
+</tr>
+<tr>
+<td>Limits</td>
+<td><code>stages/datasheet.py</code></td>
+<td>A full pass</td>
+<td><code>limits</code> in <code>datasheet.json</code>: sentences without codes</td>
+</tr>
+<tr>
+<td>Readiness stamps ("fit for")</td>
+<td><code>apps/studio/src/lib/readiness.ts</code></td>
+<td>A datasheet, in the browser</td>
+<td>Not kept; no stamp is computed in <code>src/recon</code></td>
+</tr>
+<tr>
+<td>Coach</td>
+<td><code>src/recon/coach/</code> (commit <code>0fca586</code>)</td>
+<td>A full pass, a preview beside it, a scorecard if given</td>
+<td>A JSON file the caller names (<code>recon coach analyse --out</code>)</td>
+</tr>
+<tr>
+<td>Scorecard</td>
+<td><code>src/recon/ruler/</code></td>
+<td>A reconstruction</td>
+<td>A folder the caller names</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The gap list's lifecycle in the <a href="../../reference/gap-list-interface/">interface note</a> (claims,
+  <code>dismissed</code>, <code>still_open</code>, the verbs brief, plan, release and diff) is design. The code writes
+  <code>open</code> and <code>closed</code>, and <code>matched_from</code> is always empty (<code>gaps/__init__.py</code>).</li>
+<li>Gap ids are stable within one preview session only. <code>GapTracker</code> lives in memory and starts at
+  <code>gap-0001</code>; a restarted Studio replays the stored photographs into a new preview reconstruction
+  (<code>service/runtime.py</code>, <code>_rebuild</code>, <code>_ensure_session</code>).</li>
+<li>The list shows at most five places of each region kind (<code>MAX_PER_KIND</code>) and counts the rest in
+  <code>left_out</code>.</li>
+<li>The coach's finding is <code>id</code>, <code>title</code>, <code>severity</code> (<code>blocks</code>, <code>weakens</code>, <code>note</code>), <code>evidence</code> (each
+  with <code>what</code>, <code>value</code>, <code>unit</code>, <code>source</code>), at most 50 <code>photographs</code> with a count of <code>more</code>,
+  <code>because</code>, <code>actions</code> and an optional <code>where</code> (<code>coach/findings.py</code>). Actions come from a menu with
+  a <code>kind</code> of <code>capture</code>, <code>processing</code> or <code>reference</code> and <code>recce_can</code> (<code>coach/actions.py</code>).</li>
+<li>The coach borrows: it takes the newest <code>gaps.json</code> beside the pass that shares a run
+  (<code>coach/facts.py</code>), reads a gap's nearest photograph out of its sentence, and imports private
+  names of <code>advice.py</code> (<code>coach/findings.py</code>). No Studio route or page for it is found.</li>
+</ul>
+<h3 id="how-a-project-keeps-things">How a project keeps things<a class="headerlink" href="#how-a-project-keeps-things" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A catalog (<code>recce/catalog.sqlite3</code>, <code>project/store.py</code>) with runs, photographs, reconstructions,
+  jobs, shares and a <code>history</code> table with <code>who</code> and <code>client</code>. The <code>runs</code> table's <code>notes</code>
+  column records which phone made a run (<code>service/app.py</code>); no table of a person's notes or of
+  findings is found.</li>
+<li>Each pass is a folder under <code>recce/reconstructions/</code>, with <code>datasheet.json</code>, <code>cameras.json</code>
+  and the products (<code>service/fullpass.py</code>).
+  <a href="../../photogrammetry/concept/RC-03-data-catalog/">RC-03 §3</a> already counts notes
+  among what only the catalog holds.</li>
+<li>An export is a zip of the photographs, the catalog, the project's other files and, unless left
+  out, the reconstructions (<code>ProjectStore.export</code>). An import refuses a catalog with a table it
+  does not know (<code>project/archive.py</code>, <code>_TABLES</code>).</li>
+<li>Catalogs and storage locations: <a href="../../adr/ADR-0004-catalogs-and-storage-locations/">ADR-0004</a>,
+  <a href="../../adr/ADR-0006-where-a-catalogs-parts-live/">ADR-0006</a>.</li>
+</ul>
+<h3 id="what-the-phone-shows-of-the-analysis-today">What the phone shows of the analysis today<a class="headerlink" href="#what-the-phone-shows-of-the-analysis-today" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Screen</th>
+<th>Shows</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Capture</td>
+<td>A coverage veil from the phone's own mesh; NEXT with the first gap, else the advice's few words; gap markers in the room, arrows, a floor map; "Slower" and "Also from higher or lower"</td>
+<td><code>apps/ios/README.md</code>, <code>CaptureScreen.swift</code></td>
+</tr>
+<tr>
+<td>End of run</td>
+<td>Counts of the run and why photographs were held; "Next time" with the advice (title, what to do, why); the open gaps on a floor map with cards and their photograph; "Capture the gaps"</td>
+<td><code>StartEnd.swift</code>, <code>GapViews.swift</code></td>
+</tr>
+<tr>
+<td>Results</td>
+<td>The latest full pass: the model, the placed count and scale, the first warning, what it is fit for, its limits, and each photograph that was not placed with its sentence</td>
+<td><a href="../../uxs/RC-IA/#a-projects-results-on-the-phone">RC-IA</a>, <code>apps/studio/src/routes/phone/</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The advice and the gaps are held in memory (<code>AppState.swift</code>, <code>LiveRun.swift</code>); no file write of
+  either is found. While the Studio does not answer, the project list read last is shown greyed
+  and no capture starts (<code>Projects.swift</code>, <code>canStart</code>). A run is made at the Studio at the first
+  photograph (<code>AppState.openRun</code>); photographs of a run already made wait on the phone.</li>
+<li>A gap has a marker only when its runs began since the app started: ARKit starts a new world at
+  each launch and the app saves none (<code>apps/ios/README.md</code>).</li>
+<li>A phone's token may read projects, gaps, advice, datasheets, photographs and thumbnails, make
+  projects and runs, send photographs and delete a run (<code>service/auth.py</code>, <code>ROUTES</code>). The gate
+  removes this machine's paths from what a phone is answered (<code>service/redact.py</code>).</li>
+<li>The demo answers from files in the app (<code>Sources/Demo/</code>, <code>StudioBrowsing</code>) and keeps nothing.</li>
+</ul>
+<h2 id="use-cases">Use cases<a class="headerlink" href="#use-cases" title="Permanent link">&para;</a></h2>
+<p><strong>Where</strong>: Phone, Studio, Machine. <strong>When</strong>: 1 (first slice), 2 (next), L (later), X (recommended
+against).</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Who: wants</th>
+<th>Where</th>
+<th>Reads, does</th>
+<th>What can go wrong</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>N1</td>
+<td>Shot a room yesterday, goes back today: reads the plan on the way, ticks items while shooting, notes a locked door</td>
+<td>Phone</td>
+<td>Plan, ticks (2), a note on an item (2)</td>
+<td>No marker in the room for yesterday's places; the person expects one</td>
+<td>1 (read), 2 (write)</td>
+</tr>
+<tr>
+<td>N2</td>
+<td>Diver planning the next dive on the boat, offline, with last dive's findings</td>
+<td>Phone</td>
+<td>The kept notebook; reorders, skips</td>
+<td>The phone does not hold it because nobody opened the project ashore</td>
+<td>1 (read), 2 (write)</td>
+</tr>
+<tr>
+<td>N3</td>
+<td>Camera or GoPro set with no live preview, such as halls of a museum visit shot for pictures, with limited time next visit</td>
+<td>Studio, Phone</td>
+<td>Coach findings, hand-added items, own order</td>
+<td>No gap list exists, so the plan names photographs, not places; a picture set is judged as a coverage set</td>
+<td>1</td>
+</tr>
+<tr>
+<td>N4</td>
+<td>Hands the plan to another person who will shoot</td>
+<td>Studio</td>
+<td>A printable page of items with pictures</td>
+<td>Pictures of a private place leave; pairing a friend's phone gives it every phone right</td>
+<td>3 (page)</td>
+</tr>
+<tr>
+<td>N5</td>
+<td>Three passes: what did each change buy</td>
+<td>Studio</td>
+<td>History of passes and findings</td>
+<td>A difference within run-to-run variation read as progress</td>
+<td>1 (counts)</td>
+</tr>
+<tr>
+<td>N6</td>
+<td>An agent asked where the project stands (RFC-0024 U6)</td>
+<td>Machine</td>
+<td>Findings, states, plan, notes</td>
+<td>A note read as an instruction</td>
+<td>2</td>
+</tr>
+<tr>
+<td>N7</td>
+<td>A robot's planner takes gaps as goals (U23) and claims them (U24)</td>
+<td>Machine</td>
+<td>Places; a claim</td>
+<td>A claim read as done; a viewpoint inside a wall</td>
+<td>L</td>
+</tr>
+<tr>
+<td>N8</td>
+<td>The coach's "what to shoot" becomes checklist items; "what to run" stays in the Studio</td>
+<td>Studio, Phone</td>
+<td>Actions by kind</td>
+<td>A processing action on a phone that cannot run it</td>
+<td>1</td>
+</tr>
+<tr>
+<td>N9</td>
+<td>A note is wrong or outdated</td>
+<td>Studio, Phone</td>
+<td>Edit, delete; the date and the pass it was written after</td>
+<td>An old note steers the next round</td>
+<td>1</td>
+</tr>
+<tr>
+<td>N10</td>
+<td>"That wall is meant to be blank": dismisses a finding, and the next pass raises it</td>
+<td>Studio</td>
+<td>Dismiss with a reason</td>
+<td>It nags again; or a real loss stays hidden behind an old dismissal</td>
+<td>1</td>
+</tr>
+<tr>
+<td>N11</td>
+<td>A round ends: which items did it answer</td>
+<td>Phone</td>
+<td>The preview's evaluation</td>
+<td>"Done" said of what only a full pass can judge</td>
+<td>2</td>
+</tr>
+<tr>
+<td>N12</td>
+<td>Notes edited on the phone and in the Studio while apart</td>
+<td>Both</td>
+<td>Sync</td>
+<td>One text overwrites the other</td>
+<td>2</td>
+</tr>
+<tr>
+<td>N13</td>
+<td>Looks at the model at a desk and pins a note to a spot</td>
+<td>Studio</td>
+<td>A note on a place</td>
+<td>The place moves in the next pass's frame</td>
+<td>2</td>
+</tr>
+<tr>
+<td>N14</td>
+<td>Takes a picture as a note: the door's sign, the tide table</td>
+<td>Phone</td>
+<td>A note picture</td>
+<td>It enters the reconstruction or a share</td>
+<td>3</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Recommended against or left out</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A model adds, ticks, closes or dismisses items</td>
+<td>A dropped or invented gap costs a second visit; a model may reword only</td>
+</tr>
+<tr>
+<td>An item ticks itself from where the phone stands</td>
+<td>The phone does not know where it is across app sessions, and standing somewhere is not shooting it</td>
+</tr>
+<tr>
+<td>A walking route through the items</td>
+<td>Recce knows no free space; the order is severity and capture order</td>
+</tr>
+<tr>
+<td>Reminders and push notifications</td>
+<td>The Studio has no way to reach a phone that is away, and no case needs one</td>
+</tr>
+<tr>
+<td>Notes or findings in a share</td>
+<td>A share is public to whoever holds the link; notes hold private remarks</td>
+</tr>
+<tr>
+<td>Voice notes</td>
+<td>Audio files, playback and size, for a case the keyboard's dictation covers; later</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-the-use-cases-ask-of-the-design">What the use cases ask of the design<a class="headerlink" href="#what-the-use-cases-ask-of-the-design" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>Cases</th>
+<th>Sections</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One shape, whatever the source</td>
+<td>N5, N6, N8</td>
+<td>A</td>
+</tr>
+<tr>
+<td>Identity across passes that admits when it does not know</td>
+<td>N5, N10, N11</td>
+<td>A</td>
+</tr>
+<tr>
+<td>Works for photographs alone, with no gap list</td>
+<td>N3</td>
+<td>A, E</td>
+</tr>
+<tr>
+<td>A person's acts kept apart from computed results, never overwritten</td>
+<td>N9, N10, N12</td>
+<td>B, D, F</td>
+</tr>
+<tr>
+<td>Readable and writable with no Studio in reach</td>
+<td>N1, N2</td>
+<td>F</td>
+</tr>
+<tr>
+<td>Stated limits of "done"</td>
+<td>N5, N11</td>
+<td>A, E</td>
+</tr>
+</tbody>
+</table>
+<h2 id="proposed-design-proposed">Proposed design <em>(proposed)</em><a class="headerlink" href="#proposed-design-proposed" title="Permanent link">&para;</a></h2>
+<h3 id="a-the-finding">A. The finding<a class="headerlink" href="#a-the-finding" title="Permanent link">&para;</a></h3>
+<p><strong>The coach is the single producer</strong> of the record. It already consumes the gap list and the advice
+(<code>coach/facts.py</code>, <code>coach/findings.py</code>), so no second component maps their outputs into findings.</p>
+<p>The coach's shape, plus four fields:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rule</code></td>
+<td>The rule's id (<code>photographs-not-placed</code>, <code>gaps-not-seen</code>) and the rule set's version</td>
+</tr>
+<tr>
+<td><code>source</code></td>
+<td>What the coach took it from: its own measures, <code>gaps</code>, or later <code>limit</code> and <code>stamp</code></td>
+</tr>
+<tr>
+<td><code>subject</code></td>
+<td>What it is about: the project, a set of photographs, or a place</td>
+</tr>
+<tr>
+<td><code>place</code></td>
+<td>A record-made id, the frame and reconstruction it is given in, position, radius, the photographs that saw it, the nearest photograph</td>
+</tr>
+</tbody>
+</table>
+<p>Rules stay where they are. The coach fills the record from their outputs:</p>
+<ul>
+<li>One subject has one finding. A photograph's reason (<code>photo_reason</code>) is evidence inside
+  "not placed", not a finding each; the gap list's one gap per unjoined photograph folds into the
+  same finding. An advice item is the live view's wording, not a second finding, where a coach
+  rule or a gap covers its subject; its id maps to the same action menu.</li>
+<li>Gap levels map as the coach maps them: <code>major</code> to <code>weakens</code>, <code>minor</code> to <code>note</code>.</li>
+<li>Each region gap is a finding with a place. The coach's one finding per gap kind is their group
+  heading.</li>
+<li>Limits and stamps join later (section C). The Report shows them from the datasheet as today.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>One shape, one finding per subject (proposed)</th>
+<th>Each source keeps its own list, shown side by side</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Gives</td>
+<td>One state and one dismissal per problem</td>
+<td>No mapping code; each rule set unchanged</td>
+</tr>
+<tr>
+<td>Costs</td>
+<td>A mapping per source, maintained</td>
+<td>The same wall listed by gap list, coach and advice, dismissed three times</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The first slice matches without place identity.</strong> Photographs alone are the main case, and
+nothing closes a place for them until a full pass produces places. In slice 1 a finding is matched
+by <code>(rule id, subject)</code>, where the subject is a set of photographs or the project; its states are
+<code>new</code>, <code>open</code>, <code>gone</code>, <code>returned</code> and <code>not_checked</code>, beside the person's <code>dismissed</code>, and a
+dismissal is by <code>(rule, subject)</code>. <code>gone</code> stands where the table below says <code>closed</code>, with the same
+proof. A finding that comes back is <code>returned</code>, not <code>new</code> (owner, 2026-12-27): its notes, ticks and
+history stay with it, and the record counts how many times it has returned. A finding that keeps
+returning says that what was tried does not answer it, which is the coach's own evidence against
+the action it proposed. Matching places by the
+similarity alignment comes when a full pass produces places. The coach gives some already, without a
+new gap stage (<code>coach/facts.py</code>): <code>thin_places</code>, up to five centres where most of the surface seen
+by fewer than three cameras lies, and <code>far_places</code>, up to five centres where most of the sparse
+points far from the mesh lie (no <code>far_places</code> without sparse points). They are positions in the
+model's frame, with no id, radius or nearest photograph, shown with their finding and not matched.</p>
+<p><strong>Identity.</strong> What is stable: the rule's id, a photograph's <code>(run_id, photo_id)</code>, the capture
+order. What is not: gap ids across preview sessions, the frame across passes (a photographs-only
+pass has its own origin, scale and orientation, <code>service/pass_cameras.py</code>; phone runs of different
+app sessions start in different ARKit worlds).</p>
+<table>
+<thead>
+<tr>
+<th>Subject</th>
+<th>The same finding when</th>
+<th>The photograph set</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Project (size unknown, model in pieces)</td>
+<td>Same rule</td>
+<td>None</td>
+</tr>
+<tr>
+<td>Photographs</td>
+<td>Same rule</td>
+<td>State, not identity: the change is "11 no longer listed, 3 new"</td>
+</tr>
+<tr>
+<td>Place (after slice 1)</td>
+<td>Same kind, and the two centres lie within their radii after the frames are aligned</td>
+<td>Kept with the place</td>
+</tr>
+</tbody>
+</table>
+<p>Two rules hold for every subject. An ambiguous match, one to many after a split or a merge, is
+<code>not_checked</code>, with the reason. A change of a rule's version does not restart identity:
+<code>(rule id, subject)</code> stays and the finding is marked "rule changed", so that notes and ticks are not
+orphaned.</p>
+<p>Frames are aligned by the similarity over shared camera centres that the Studio and the ruler
+already use (<code>pass_cameras.similarity</code>). It needs enough shared cameras and a fit that holds; when
+there is none, places are not matched, and the record says so.</p>
+<p>The alternative for places, keeping the gap tracker's ids by saving it with the project, costs
+less and breaks at the first restart before the change, at a re-solve that moves the frame and at
+a full pass, which has no tracker.</p>
+<p><strong>States.</strong></p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>Set when</th>
+<th>By</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>new</code></td>
+<td>First evaluation that has it</td>
+<td>Record</td>
+</tr>
+<tr>
+<td><code>open</code></td>
+<td>Still there</td>
+<td>Record</td>
+</tr>
+<tr>
+<td><code>closed</code></td>
+<td>The rule ran again with its inputs and no longer fires (proof below)</td>
+<td>Record</td>
+</tr>
+<tr>
+<td><code>returned</code></td>
+<td>Was closed, fires again; the record keeps the number of returns</td>
+<td>Record</td>
+</tr>
+<tr>
+<td><code>not_checked</code></td>
+<td>The newer evaluation could not judge it: no gap list, frames not aligned, inputs missing, the place ranked out of a list whose <code>left_out</code> counts that kind</td>
+<td>Record</td>
+</tr>
+<tr>
+<td><code>dismissed</code></td>
+<td>The person waived it, with a reason</td>
+<td>Person</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What closed needs.</strong> Absence is not proof. The same rule version ran with the same inputs:</p>
+<ul>
+<li>A photograph finding: its photographs are now placed, or confirmed. Photographs rejected or
+  trashed are reported as "removed", not as solved.</li>
+<li>A place: the newer surface exists inside its region, the gap's own <code>close_when</code> is met for the
+  photographs that see it (the nearest one among them), and the newer list has no gap of that
+  kind there.</li>
+<li>A rule whose version changed closes nothing in the first evaluation under the new version; its
+  findings keep their identity and are marked "rule changed".</li>
+</ul>
+<p>In the first version a full pass has no gap list, so only a preview closes places.</p>
+<p><strong>Across passes and rounds.</strong> Each evaluation names the reconstruction, the runs it covers and the
+settings it was made with. The record reports what differs from the evaluation before: runs added,
+settings changed, items ticked, findings closed, new and returned, photographs that moved between
+"listed" and "not listed". It says "after", never "because": one pass against one pass cannot
+tell a change from run-to-run variation (<a href="../../reference/ruler/">the ruler</a> compares three with
+three). Figures shown for progress are counts from the record; a scorecard comparison joins when
+scorecards are stored with a project (later, as files beside each reconstruction).</p>
+<p><strong>Dismissal.</strong> It holds across passes. A dismissed finding that gains photographs it did not list
+at the time, or rises in severity, comes back once, marked "dismissed before", with the old reason.
+The alternative, dismissed for ever, hides a corridor lost later behind "that wall is blank". The
+gap-list note's rule stays: an agent's token cannot dismiss.</p>
+<h3 id="b-where-the-record-lives">B. Where the record lives<a class="headerlink" href="#b-where-the-record-lives" title="Permanent link">&para;</a></h3>
+<p>In two places, by what made it:</p>
+<ul>
+<li><strong>Computed evaluations</strong>, the findings of a pass, are JSON files beside the reconstruction they
+  judge, as <code>gaps.json</code> already is beside a preview (<code>service/runtime.py</code>).</li>
+<li><strong>A person's acts</strong>, notes, dismissals, ticks and the plan's order, are tables in the project's
+  catalog, matched to findings by <code>(rule id, subject)</code>.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Hybrid (accepted)</th>
+<th>Everything in the catalog</th>
+<th>Everything as JSON files</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Writes</td>
+<td>One transaction for a person's acts; an evaluation is a file of its own</td>
+<td>One transaction; phone, Studio and a pass can write at once</td>
+<td>A lock and a merge to write</td>
+</tr>
+<tr>
+<td>Export and copy</td>
+<td>A person's acts travel with the catalog; evaluations travel with the results</td>
+<td>Travels with the catalog, with or without results</td>
+<td>Travels if kept outside the reconstructions</td>
+</tr>
+<tr>
+<td>Cost</td>
+<td>Computed findings leave with their reconstruction; the schema cost below, for the person's part only</td>
+<td>Large recomputable rows in the catalog; the schema cost for all of it</td>
+<td>An older Studio ignores the files, and a person can read them</td>
+</tr>
+</tbody>
+</table>
+<p><strong>The cost of the person's part.</strong> The catalog's schema number is <code>PROJECT_SCHEMA</code> in
+<code>project/store.py</code>. A newer Studio raises it in <code>recce/project.json</code> when it first opens and
+migrates a project (<code>_migrate</code>, <code>_repair</code>, <code>_raise_schema</code>), and an older Studio then refuses the
+project: "it was made by a newer Recce: update the Studio" (<code>Project.__init__</code>). So, unless the
+raise is made to wait for a person's first act, it applies to every project a newer Studio opens,
+with or without a note. An older Studio also refuses to import an archive whose catalog holds a
+table it does not know, so the new tables join <code>_TABLES</code> in <code>project/archive.py</code>. The evaluation
+files raise nothing: an older Studio ignores them.</p>
+<ul>
+<li><strong>Written</strong> when the coach is run. Wiring it to the end of every preview run and full pass waits
+  for a measurement of what it costs, a condition of slice 1: the coach renders up to 300 cameras
+  and measures up to 600 photographs (<code>MAX_RENDERED</code>, <code>MAX_MEASURED</code> in <code>coach/facts.py</code>). It runs
+  off the request thread; a failed evaluation leaves the last record and says so.</li>
+<li><strong>Recomputed</strong>: the current findings, from the newest evaluation's inputs. <strong>History</strong>: what
+  each evaluation listed, kept as long as its reconstruction, and everything a person did, kept in
+  the catalog. An evaluation cannot be recomputed once its reconstruction is deleted.</li>
+<li><strong>Size for 10,000 photographs</strong> (arithmetic, not measured): tens of findings per evaluation; a
+  finding that lists all 10,000 photographs takes under 1 MB; five such findings over ten
+  evaluations take about 50 MB at most. The record keeps every photograph, so the coach's cap of 50
+  is a cap of what is shown, not of what is stored.</li>
+<li><strong>Export</strong> carries a person's acts, notes included, and the evaluations with the reconstructions
+  unless those are left out. The export dialog offers "without notes" (2).</li>
+</ul>
+<h3 id="c-what-the-rules-and-the-pass-have-to-start-producing">C. What the rules and the pass have to start producing<a class="headerlink" href="#c-what-the-rules-and-the-pass-have-to-start-producing" title="Permanent link">&para;</a></h3>
+<p>R4 and R5 come first: the nearest photograph as a field, and public wording from the advice. The gap
+list already has the field (<code>place.from</code>, <code>gaps/__init__.py</code>), and the coach is being changed to
+read it.</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Requirement</th>
+<th>Produced by</th>
+<th>Cost</th>
+<th>Needed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>R1</td>
+<td>A pass names the preview it goes with</td>
+<td>The snapshot the Studio sends; <code>stages/datasheet.py</code> writes it</td>
+<td>One field</td>
+<td>First</td>
+</tr>
+<tr>
+<td>R2</td>
+<td>A phone-pose pass keeps which photographs the pictures confirmed</td>
+<td>The same; the snapshot's <code>held</code> list</td>
+<td>A list in the datasheet</td>
+<td>First</td>
+</tr>
+<tr>
+<td>R3</td>
+<td>The coach gives every photograph of a finding, and its places with their photographs</td>
+<td><code>coach/findings.py</code></td>
+<td>Small; larger output</td>
+<td>First</td>
+</tr>
+<tr>
+<td>R4</td>
+<td>The nearest photograph of a gap is read as a field. The gap list writes it as <code>place.from</code> (<code>gaps/__init__.py</code>) for surface and edge gaps</td>
+<td><code>coach/findings.py</code>; no stage change</td>
+<td>Small</td>
+<td>First</td>
+</tr>
+<tr>
+<td>R5</td>
+<td>The advice's wording of a gap kind is a public function</td>
+<td><code>advice.py</code></td>
+<td>Small</td>
+<td>First</td>
+</tr>
+<tr>
+<td>R6</td>
+<td>A gap list and coverage for a full pass, for phone and photographs-only projects</td>
+<td>A new stage from the mesh and cameras</td>
+<td>Compute per pass, not measured; thresholds are <a href="../RFC-0002-coverage-rule-thresholds/">RFC-0002</a>'s</td>
+<td>Later</td>
+</tr>
+<tr>
+<td>R7</td>
+<td>Limits carry stable codes</td>
+<td><code>stages/datasheet.py</code></td>
+<td>Each limit sentence gets an id</td>
+<td>Later</td>
+</tr>
+<tr>
+<td>R8</td>
+<td>Readiness stamps computed in the engine, so the record and the Report agree</td>
+<td>A move from <code>readiness.ts</code></td>
+<td>A port with its tests</td>
+<td>Later</td>
+</tr>
+<tr>
+<td>R9</td>
+<td>Which photographs saw each sparse point, and each photograph's lens</td>
+<td>The camera stage (<code>stages/sfm_colmap.py</code>)</td>
+<td>A file that grows with points times views</td>
+<td>Later</td>
+</tr>
+<tr>
+<td>R10</td>
+<td>Stage times, peak memory and the node's allowance in the project's files</td>
+<td><code>service/fullpass.py</code>, from the server</td>
+<td>A small file per pass</td>
+<td>Later</td>
+</tr>
+<tr>
+<td>R11</td>
+<td>Per-photograph measures of lens haze and an obstructed lens</td>
+<td><code>photo_reason.measure</code>, in the camera stage</td>
+<td>Thresholds need data</td>
+<td>Later</td>
+</tr>
+<tr>
+<td>R12</td>
+<td>A phone-pose pass keeps the sparse points the pictures confirmed</td>
+<td>The preview snapshot's <code>points</code>, carried into the pass</td>
+<td>A file per pass</td>
+<td>Later</td>
+</tr>
+</tbody>
+</table>
+<p>Until R6, a photographs-only project has findings about photographs, pieces, matching, lens, size
+and coverage figures, and no places from a gap list.</p>
+<h3 id="d-notes">D. Notes<a class="headerlink" href="#d-notes" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code></td>
+<td>Made where the note is written</td>
+</tr>
+<tr>
+<td><code>text</code></td>
+<td>Plain text, at most 2,000 characters</td>
+</tr>
+<tr>
+<td><code>written_at</code>, <code>edited_at</code>, <code>by</code></td>
+<td>Time on the device; the Studio, a named phone, later a named agent</td>
+</tr>
+<tr>
+<td><code>about</code></td>
+<td>Nothing, a finding, a place, or a photograph</td>
+</tr>
+<tr>
+<td><code>after</code></td>
+<td>The latest pass or run when it was written</td>
+</tr>
+<tr>
+<td><code>for_next</code></td>
+<td>Whether it is a plan item</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>A place is kept as position, frame and reconstruction, with the nearest photograph, so it stays
+  findable when the frames cannot be aligned.</li>
+<li>Delete leaves a marker, so that sync does not bring the note back; a deleted note can be
+  restored. Edits keep the earlier text.</li>
+<li>Nothing deletes an old note. It shows its date and "written before the pass of 3 January"
+  (the dates come from the record).</li>
+<li><strong>A note picture</strong> (3) is the current capture frame flagged as a note, or is taken only outside a
+  run. The capture owns the camera: after an interruption ARKit looks for the room for 15 s and then
+  a new run starts (<code>apps/ios/README.md</code>, "What the phone guards"), so a note picture taken on
+  another screen during a run can end it. It is kept under <code>recce/notes/</code>, apart from the runs. It
+  is never a capture photograph, enters no pass and no share, and does not count as a photograph of the project. The
+  alternative, a flag on an ordinary photograph, costs less and puts a tide table into the
+  reconstruction the first time a filter is missed.</li>
+<li><strong>Untrusted text.</strong> A note an agent or a model reads is data: in named fields, length limited,
+  never part of an instruction (<a href="../RFC-0024-ai-pathways/">RFC-0024</a> section E).</li>
+</ul>
+<h3 id="e-the-plan-for-the-next-round">E. The plan for the next round<a class="headerlink" href="#e-the-plan-for-the-next-round" title="Permanent link">&para;</a></h3>
+<p>Plain code builds it from open findings that have <code>capture</code> or <code>reference</code> actions, notes marked
+<code>for_next</code>, and items added by hand. <code>processing</code> actions are listed in the Studio only, with a
+Run button where Recce can; the phone shows their number.</p>
+<ul>
+<li><strong>An item</strong>: the action's words, the finding it answers, a picture and a place where known, and
+  a state: <code>to do</code>, <code>done</code>, or <code>skipped</code> with a reason. Without a marker in the room it shows its
+  nearest photograph at 512 px by default.</li>
+<li><strong>Order</strong>: the person's own order, once set. Before that: severity, then capture order of the
+  nearest photograph, so neighbours in the walk sit together.</li>
+<li><strong>A tick is not proof.</strong> "Done" is the person's; "confirmed" appears only when an evaluation
+  closes the finding. An item ticked whose finding stays open says "you marked this done; still
+  seen".</li>
+<li>A regenerated plan keeps each item's state and order by the finding's identity.</li>
+<li><strong>A model</strong> may reword items under RFC-0024's honesty rule (section F): the plan item id is the
+  anchor, one text per item. It adds, removes and reorders nothing. With no model the plan is
+  complete.</li>
+</ul>
+<p>The alternative, a free checklist that findings are copied into once, is simpler and goes stale
+at the next pass: nothing connects an item to whether it was answered.</p>
+<h3 id="f-the-field-notebook-on-the-phone">F. The field notebook on the phone<a class="headerlink" href="#f-the-field-notebook-on-the-phone" title="Permanent link">&para;</a></h3>
+<p><strong>What travels</strong>, per project: the plan, the open and dismissed findings, the notes, a small
+picture and a place for each. No mesh, no points, no photographs at full size. With the existing
+thumbnails (192 px, and 512 px for an opened item) a notebook of 100 items is a few megabytes
+(estimate, not measured).</p>
+<p><strong>When</strong>: on opening a project while the Studio answers, and on <strong>Take this project with me</strong>,
+which fetches everything and says when it is complete and from what date. Not at pairing: no
+project is chosen then. The alternative, every project synced in the background, needs no
+foresight and costs space, time and a background job for projects nobody returns to.</p>
+<p><strong>Offline</strong>: read (1); tick, skip with a reason, write and edit notes, reorder (2); take a note
+picture (3). The tick is designed for one thumb, because the camera is in the other hand. The
+notebook does not make capture work offline: a run is still made at the Studio (out of
+scope).</p>
+<p><strong>During capture</strong> (2): the NEXT line keeps the live gap first; with none, the first open plan
+item. An item whose place lies in the current ARKit world gets the marker a gap has. An item from
+an earlier app session gets its photograph ("start where this was taken", at 512 px), not a marker:
+the phone cannot know where it is. Saving ARKit's world map would change that and is later work.</p>
+<p><strong>End of a run</strong> (2): "This round: 3 items no longer listed by the live preview", from the
+preview's evaluation, with "a full pass confirms". Items the preview cannot judge stay as ticked.</p>
+<p><strong>Coming back.</strong> The phone keeps a list of its changes, each with an id, and sends them when the
+Studio answers; sending one twice changes nothing. A change for a project the open catalog does not
+list is held, as a run is (<code>UploadQueue.swift</code>). The rule that loses nothing:</p>
+<table>
+<thead>
+<tr>
+<th>Met</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The same note edited in both places</td>
+<td>Both texts kept, as two notes, the phone's marked "also edited"</td>
+</tr>
+<tr>
+<td>Deleted in one place, edited in the other</td>
+<td>The edit wins; the note is back</td>
+</tr>
+<tr>
+<td>Item states from both</td>
+<td>Both kept and shown with the device named, as notes are; no device's time chooses one</td>
+</tr>
+<tr>
+<td>The finding was closed by a pass meanwhile</td>
+<td>The tick or note attaches to the closed finding and is shown in its history</td>
+</tr>
+</tbody>
+</table>
+<p>This is the log-and-merge that <a href="../RFC-0007-one-project-on-two-computers/">RFC-0007</a> proposes,
+small enough to build for these two tables first. The alternative, the Studio's copy wins, is a
+page of code less and discards a note written on a boat.</p>
+<p><strong>What a phone may do.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Today</th>
+<th>Adds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Read projects and analysis, capture, send, delete a run</td>
+<td>Read the notebook (1); add, edit and delete notes, tick and skip items (2); send a note picture (3)</td>
+</tr>
+</tbody>
+</table>
+<p>A friend's paired phone has every phone right, the writes included: the Studio does not tell one
+paired phone from another in what it may do (<code>service/auth.py</code>, <code>ROUTES</code>).</p>
+<p>Dismissing a finding stays in the Studio: skip is the field's answer, and dismissal changes what
+every later evaluation reports. The notebook routes send note text as written, outside the path
+redaction: the words are the person's. <strong>On this phone</strong> in Settings
+lists each notebook kept, its size and its unsent changes;
+pairing with another Studio asks first, as it does for runs.</p>
+<p><strong>The demo</strong> answers a sample notebook from the app (<code>DemoStudio</code>); ticks and notes last until the
+demo closes. An older Studio answers 404 and the app shows no notebook.</p>
+<h3 id="g-the-studios-screens">G. The Studio's screens<a class="headerlink" href="#g-the-studios-screens" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Plan</strong> (new page, <code>/projects/{id}/plan</code>, a tab between Report and Jobs). Top: "Since the last
+  pass": closed, new, returned, not checked, with what was added or changed. Then the plan: rows
+  with a drag handle, a thumbnail, the item, its state, a note button; "Add item". Then "In the
+  Studio": processing actions with Run. Then notes, newest first. A counts line gives the findings
+  open, closed and new after each evaluation. Buttons: Print (3).</li>
+<li><strong>Findings</strong> (on the same page, a second view): filters by state and severity; a card with
+  title, why, evidence, photographs (opening the Library filtered to them), "Show in the model",
+  actions, Dismiss with a reason, Add note. Dismissed findings are listed under their own filter.
+  This is the Studio's page for the coach, which has none today.</li>
+<li>A <strong>Passes</strong> view, one row per evaluation, is cut: the counts line suffices.</li>
+<li><strong>Live view</strong>: each gap card gains its state (new, seen before, dismissed) and "Add note".
+  Dismissed gaps are hidden behind "Show dismissed".</li>
+<li><strong>Next capture</strong> (the live view's panel): the advice as today, then "From your plan: 3 items".</li>
+<li><strong>Report</strong>: unchanged in content; one line, "7 findings, 2 new", links to Findings.</li>
+</ul>
+<p>The alternative, no new page and the record folded into the live view and the Report, adds no
+navigation and leaves notes and history without a home.</p>
+<h3 id="h-machines">H. Machines<a class="headerlink" href="#h-machines" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>An agent</strong> (RFC-0024 U6): read tools <code>list_findings</code>, <code>get_plan</code> and <code>list_notes</code> over
+  <code>agent-view</code> routes, listed in the agent route table, with note text in marked fields (2).
+  Writing notes comes with an acting scope; dismissing never does.</li>
+<li><strong>A robot's planner</strong>: a claim on a place (<code>client</code>, <code>plan_ref</code>, <code>until</code>, as the gap-list note
+  defines <code>mark_gap_planned</code>) is a row beside a person's tick. A claim says planned, not done, and
+  expires. Gaps stay what a planner reads for goals; the record adds which are dismissed. Frame
+  and <code>usable_as_goal</code> rules are the gap list's, unchanged. Later, with RFC-0019.</li>
+</ul>
+<h3 id="i-testing">I. Testing<a class="headerlink" href="#i-testing" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Matching, on fixtures: the same passes twice (nothing new, nothing closed); photographs added
+  that place the lost ones; a frame turned and scaled; no shared cameras (not checked); a place
+  ranked out of the list (not checked); a rule version raised.</li>
+<li>A test that no evaluation changes a note, a tick or a dismissal.</li>
+<li>Matching in slice 1: an ambiguous match is not checked; a rule version raised keeps notes and
+  ticks on their finding.</li>
+<li>Sync, on a fixture: each row of the conflict table; a change sent twice; a change for a project
+  in another catalog.</li>
+<li>An export and import round trip with notes, and with a note picture from slice 3; a share holds
+  neither.</li>
+<li>The route table test covers the new routes for phone and agent tokens.</li>
+<li>On a phone: the notebook read in flight mode.</li>
+</ul>
+<h3 id="j-out-of-scope">J. Out of scope<a class="headerlink" href="#j-out-of-scope" title="Permanent link">&para;</a></h3>
+<p>Capture with no Studio in reach; saving ARKit's world map; several people with their own notes and
+rights; notes in shares; voice; a walking route; a model that writes items; the sync of a whole
+project between two computers (RFC-0007).</p>
+<h2 id="the-first-version-and-what-follows">The first version and what follows<a class="headerlink" href="#the-first-version-and-what-follows" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Slice</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>The record from the coach, which reads the preview's gap list; matching by <code>(rule id, subject)</code>; dismissal; R4 and R5 first, then R1 to R3; text notes and the plan in the Studio; the phone reads the plan and notes, kept for offline. Condition: the coach's run time is measured before it runs by itself</td>
+</tr>
+<tr>
+<td>2</td>
+<td>The phone writes: ticks, skips, notes, the sync rules; "answered this round"; agent read tools</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Limits and stamps as findings (R7, R8); the full-pass gap list (R6); scorecards with a project; robot claims; model rewording; note pictures; printing the plan</td>
+</tr>
+</tbody>
+</table>
+<p>Place matching comes when a full pass produces places (section A).</p>
+<p>Slice 1 serves a photographs-only project (N3) through the coach, which needs no gap list. Slice 1
+without the phone is smaller by the notebook route and an iOS screen and answers only half of the
+owner's ask.</p>
+<h2 id="alternatives-considered">Alternatives considered<a class="headerlink" href="#alternatives-considered" title="Permanent link">&para;</a></h2>
+<p>Each section states its own. Over the whole:</p>
+<ul>
+<li><strong>Notes only, no record.</strong> A notes field per project and a list on the phone. Small, and it
+  delivers no progress, no plan from findings and no dismissal that holds.</li>
+<li><strong>Extend the gap list to hold everything.</strong> One document that software already reads. Gaps are a
+  preview's places with a geometry; photograph, lens and size findings have none, and the list is
+  replaced at each preview.</li>
+<li><strong>Recompute, keep nothing.</strong> Always consistent with the newest rules; no history, no states, and
+  no place for a person's answer.</li>
+<li><strong>The phone holds the notebook and the Studio reads it.</strong> Works with no sync rules until the
+  second phone, or a note written at the desk.</li>
+</ul>
+<h2 id="trade-offs">Trade-offs<a class="headerlink" href="#trade-offs" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Computed findings are deleted with their reconstruction; only a person's acts outlive it.</li>
+<li>A record is one more thing that can disagree with the newest pass; each entry names its
+  evaluation.</li>
+<li>Matching places is inexact; the design prefers "not checked" to a false "closed", so progress is
+  under-reported.</li>
+<li>A schema raise, for the person's acts, keeps an older Studio from opening the project.</li>
+<li>The phone holds pictures and remarks about a place; a lost phone holds them too.</li>
+</ul>
+<h2 id="open-questions">Open questions<a class="headerlink" href="#open-questions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The time the coach takes on 10,000 photographs, at each pass</td>
+<td>Measure before it runs by itself, a condition of slice 1; its samples are capped (<code>coach/facts.py</code>)</td>
+</tr>
+<tr>
+<td>How far two centres may lie apart and be one place (after slice 1)</td>
+<td>The gap tracker's rule (radii), checked on a phone set shot twice</td>
+</tr>
+<tr>
+<td>Whether a scale that changes between passes (a typed distance) breaks matching</td>
+<td>No: the similarity absorbs scale; verify on a fixture</td>
+</tr>
+</tbody>
+</table>
+<h2 id="closing-evidence">Closing evidence<a class="headerlink" href="#closing-evidence" title="Permanent link">&para;</a></h2>
+<ol>
+<li>A test on fixtures gives each state, and no <code>closed</code> without its proof.</li>
+<li>On one of the owner's sets, three passes with photographs added between them: the record's
+   closed, new and not checked findings, each checked by eye, the wrong ones written down.</li>
+<li>A phone takes a project along, is switched to flight mode and shows the plan and notes (slice
+   1); ticks and notes made offline arrive with a concurrent Studio edit kept (slice 2).</li>
+<li>The owner shoots a second round from the plan and says whether it was the list wanted in the
+   field.</li>
+</ol>
+<p>Closing gate: owner captures.</p>
+<p><strong>Independent review.</strong> By the owner's standing instruction (2026-12-27), the first outcomes of each
+stage go to an independent review before conclusions are presented as settled.</p>
+<h2 id="how-this-closes">How this closes<a class="headerlink" href="#how-this-closes" title="Permanent link">&para;</a></h2>
+<p>An ADR for the finding, its identity and states and where the record lives; an ADR for the
+notebook, the phone's rights and the sync rule.</p>
+<h2 id="decisions-for-the-owner">Decisions for the owner<a class="headerlink" href="#decisions-for-the-owner" title="Permanent link">&para;</a></h2>
+<p><strong>Decided (owner, 2026-12-27): all twelve as recommended, with the amendments of an independent
+review</strong> of this draft and RFC-0024: "RFC is good, consider it approved". The amendments are marked
+below; the sections above read as amended. The review ran no code and did not look at the
+photographs.</p>
+<p>Further amendments: the coach is the single producer (section A); an ambiguous match is not checked
+and a rule's new version keeps identity (A); the run cost is measured before the coach runs by
+itself (B); the field notebook's note picture, two-device states, a friend's phone, the 512 px
+photograph and the one-thumb tick (D, E, F); the Passes view is cut, and printing and note pictures
+move to slice 3.</p>
+<ol>
+<li>Is there one record with one finding per subject, fed by the existing rules, which stay where
+   they are? (Recommended: yes.)</li>
+<li>Does the record live in the project's catalog, accepting that an older Studio cannot open the
+   project afterwards? (Recommended: yes.) <em>Amended: a hybrid. Computed evaluations are JSON files
+   beside their reconstruction; a person's acts are in the catalog, and the cost applies to them
+   (section B).</em></li>
+<li>May Recce say "not checked" rather than "closed" whenever it cannot prove a finding answered,
+   and "after", never "because of", for progress between passes? (Recommended: yes.)</li>
+<li>Does a dismissed finding return once when it grows or worsens? (Recommended: yes.)</li>
+<li>Is the first slice the record, states, dismissal, notes and plan in the Studio, and a
+   read-only, offline notebook on the phone? (Recommended: yes; writing on the phone is slice 2.)</li>
+<li>Do ticks stay separate from "confirmed", so that only an evaluation closes a finding?
+   (Recommended: yes.)</li>
+<li>Does a phone get only a skip, with dismissal in the Studio? (Recommended: yes.)</li>
+<li>Does the phone keep a project's notebook when the project is opened or on "Take this project
+   with me", not every project in the background? (Recommended: yes.)</li>
+<li>When the same note is edited in two places, are both kept? (Recommended: yes.)</li>
+<li>Are note pictures kept apart from the capture, never in a pass or a share? (Recommended:
+    yes.)</li>
+<li>Does a full pass's own gap list (R6) wait for slice 3, so that photographs-only projects have
+    no places until then? (Recommended: yes; the alternative moves a new stage with unmeasured
+    thresholds ahead of the notebook.) <em>Amended: slice 1 has no place identity at all; findings are
+    matched by <code>(rule id, subject)</code>. The coach's <code>thin_places</code> and <code>far_places</code> are shown, not
+    matched.</em></li>
+<li>Do the plan and notes work with no model, a model only rewording items? (Recommended: yes.)</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT, Marko Dragoljevic and contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.indexes", "navigation.tracking", "navigation.top", "search.highlight", "search.suggest", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,8410 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Recce, an open-source photogrammetry reconstruction engine; concept package, reference docs and working notes.">
+      
+      
+      
+        <link rel="canonical" href="https://chipi.github.io/recce/rfc/RFC-0027-rented-render-nodes/">
+      
+      
+        <link rel="prev" href="../RFC-0026-lens-port-and-the-trial/">
+      
+      
+        <link rel="next" href="../RFC-0028-the-pass-as-a-graph-of-small-tasks/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>RFC-0027 Rented render nodes - Recce</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#rfc-0027-rented-render-nodes-pools-budgets-and-how-a-machine-is-started" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Recce" class="md-header__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Recce
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              RFC-0027 Rented render nodes
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Recce" class="md-nav__button md-logo" aria-label="Recce" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Recce
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/chipi/recce" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    chipi/recce
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../guide/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User guide
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/first-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and first start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/first-project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/quality-report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read the quality report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/compare-passes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Passes, list and compare
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/render-nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Render nodes and the server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/phone/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The iPhone app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/share-and-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share and export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage, protection and archives
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/backup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Back up a catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/capture-tips/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture tips
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect your own agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../photogrammetry/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry (Recce)
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Photogrammetry (Recce)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-00-introduction/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-00 Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-02-project-concept/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-02 Project Concept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-03-data-catalog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-03 Data Catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-04-technical-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-04 Technical Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-05-design-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-05 Design System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-brief/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Brief
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-architecture-sketch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture sketch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../photogrammetry/concept/RC-use-cases/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use cases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../prd/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Product
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/RC-PA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-PA Product reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0001-large-sets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0001 Large sets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0002-the-phone-in-the-field/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0002 The phone in the field
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0003-from-photographs-to-a-finished-result/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0003 From photographs to a finished result
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../prd/PRD-0004-true-measures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PRD-0004 True measures
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../uxs/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UX
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    UX
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/RC-IA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-IA Information architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/UXS-0001-compare-two-passes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UXS-0001 Compare two passes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../uxs/UXS-0002-the-plan-before-the-next-pass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UXS-0002 The plan before the next pass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Technical reference and decisions
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Technical reference and decisions
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/RC-TA/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC-TA Technical architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0001-preview-poses-from-the-device/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0001 Preview poses from the device
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0002-confirm-per-photograph-by-triangulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0002 Confirm each photograph by triangulation at its device pose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0003-confirmation-limit-is-an-angle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0003 The confirmation limit is an angle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0004-catalogs-and-storage-locations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0004 Catalogs and storage locations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0005-where-an-import-may-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0005 Where an import may read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0006-where-a-catalogs-parts-live/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0006 Where a catalog's parts live
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0007-forgetting-a-location/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0007 Forgetting a location
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0008-tasks-go-to-the-node-that-finishes-first/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0008 Which node runs a task
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0009-the-server-serves-its-shares/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0009 Share links and what is kept
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0010-refuse-or-say-what-photographs-do-not-determine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0010 What photographs do not determine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0011-the-owner-manages-nodes-and-data-from-the-studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0011 Nodes and server data from the Studio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0012-a-projects-name-goes-only-to-a-server-the-studio-owns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0012 Project names and joined servers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0013 Size from GPS in photographs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0014 The focal-length test and points behind a camera
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0015-a-collapsed-refit-is-not-a-measurement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0015 A collapsed re-fit is not a measurement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0016-a-photograph-that-joins-on-few-points-is-placed-again/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0016 A photograph that joins on few points
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0017-the-focal-test-keeps-points-of-every-photograph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0017 The focal test keeps points of every photograph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0018 A guessed lens type is tried as the other
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0019-the-dense-mesh-fits-itself-to-the-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0019 The dense mesh fits itself to the node
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0020 A memory failure takes evidence, and another node only if it is roomier
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0021-the-preview-is-evidence-for-the-full-pass/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0021 The preview is evidence for the full pass
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0022-a-pass-delivers-what-succeeded/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0022 A pass delivers what succeeded
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0023-a-failed-attempts-work-is-used-again/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0023 A retry resumes and a memory failure is remembered
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0024-a-weak-photograph-is-judged-in-every-round/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0024 A weak photograph is judged in every round
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0025-a-node-keeps-the-matching-database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0025 A node keeps the matching database
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0026-a-pass-says-when-no-preview-evidence-went/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0026 A pass says when no preview evidence went
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0027-the-dense-mesh-holds-what-the-cameras-saw/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0027 The dense mesh holds what the cameras saw
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0028-the-dense-mesh-is-cut-only-to-the-subject/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0028 The dense mesh is cut only to the subject
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0029-a-late-beat-does-not-cost-a-node-its-task/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0029 A late heartbeat does not cost a node its task
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0030-few-points-is-also-few-beside-the-other-photographs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0030 Few points is also few beside the other photographs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0031-a-memory-limit-binds-only-its-own-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0031 A memory limit reached on one system does not bar a node of another
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0032-the-servers-database-has-a-write-ahead-log/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0032 The server's database has a write-ahead log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0033-a-pass-may-make-only-cameras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0033 A pass may make only cameras
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0034-two-passes-share-a-frame-by-their-cameras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0034 Two passes are brought into one frame by their cameras
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0035-each-phase-of-the-camera-solve-has-its-own-threads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0035 Each phase of the camera solve has its own threads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0036-a-paired-phone-may-start-and-stop-passes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0036 A paired phone may start and stop passes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0037-a-pass-brings-a-rough-surface-with-its-evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0037 A pass brings a rough surface with its evidence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0038-a-side-never-photographed-is-told-from-the-cameras/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0038 A side never photographed is told from the cameras
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0039-a-render-node-fits-the-laptop-it-is-on/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0039 A render node fits the laptop it is on
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0040-a-catalog-is-backed-up-as-one-streamed-zip/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0040 A catalog is backed up as one streamed zip
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0041 The principal point is found where the photographs tell it
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0042-a-pass-records-everything-that-was-chosen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0042 A pass records everything that was chosen
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0043-the-studio-runs-its-own-server-and-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0043 The Studio runs its own server and node
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0044-two-programs-are-fetched-from-their-makers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0044 Two programs are fetched from their makers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0045-the-only-computer-works-on-battery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0045 The only computer works on battery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0046-native-programs-are-run-as-they-are-and-named/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0046 Native programs, the point distance and the program's name
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0047-the-app-is-passed-on-under-the-gpl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0047 The app is passed on under the GPL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0048-check-points-are-given-to-a-project-and-judged-in-the-studio/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0048 Check points are given to a project
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0049-control-points-place-a-model-when-it-is-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0049 Control points place a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0050 Points are marked by hand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0051 Scale bars by their marked ends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0052-a-models-size-is-answered-with-one-length-on-it/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0052 A size is answered with one length
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0053-the-program-centres-a-mark-on-a-printed-target/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0053 The program centres a mark on a target
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0054 Measured shapes are sized when read
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0055-one-gps-height-per-flight/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0055 One GPS height a flight
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0056-a-poor-pass-tries-the-other-lens-type/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0056 A poor pass tries the other lens type
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0057 No one radial term for want of a file's data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0058 A flight's own is its height and a drift sideways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0059-a-pass-may-name-its-render-node/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0059 A pass may name its render node
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0060 The cameras are placed twice to check
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/ADR-0061-precise-gps-enters-the-camera-solve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADR-0061 Precise GPS enters the camera solve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_63" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFCs
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_63" id="__nav_6_63_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_63_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_63">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    RFCs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0001-preview-budget/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0001 The preview's budget
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0002-coverage-rule-thresholds/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0002 The coverage rule's thresholds
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0003-partitioning-large-registrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0003 Partitioning large registrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0004-rented-agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0004 Rented agents: provider and access rule
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0005-when-renting-pays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0005 When renting pays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0006-when-an-original-travels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0006 When an original must travel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0007-one-project-on-two-computers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0007 One project on two computers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0008-texturing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0008 Texturing quality
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0009-refraction-and-housing-ports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0009 Refraction through housing ports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0010-the-develop-module/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0010 The develop module
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0011-point-level-of-detail/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0011 The point level-of-detail format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0012-next-best-view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0012 Capture advice: next-best view
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0013-recipe-selection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0013 Recipe selection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0014-benchmark-set/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0014 The benchmark set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0015-dense-path-on-macs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0015 A dense path on Macs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0016-sharing-with-live-lidar/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0016 Sharing with live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0017-photo-identity-in-outgoing-documents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0017 Photo identity in outgoing documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0018-structured-model-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0018 The structured model's format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0019-robot-link/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0019 The robot link
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0020-render-agents-anywhere/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0020 Render agents anywhere
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0021-shared-render-capacity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0021 Shared render capacity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0022-integrity-and-hostile-payloads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0022 Integrity and hostile payloads
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0023-studio-desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0023 The Studio as a desktop app
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0024-ai-pathways/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0024 AI pathways
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0025-findings-record-and-field-notebook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0025 Findings record and field notebook
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0026-lens-port-and-the-trial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0026 Lens, port and the trial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0027 Rented render nodes
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0027 Rented render nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-question" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The question
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The question">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-this-takes-over-from-earlier-rfcs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this takes over from earlier RFCs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-exists-2026-12-28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What exists (2026-12-28)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gpu-rental-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU rental services
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#higgsfield-from-its-connector-on-the-owners-account-2026-12-28-nothing-rented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Higgsfield, from its connector on the owner's account (2026-12-28, nothing rented)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wrapper-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wrapper layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-machine-is-given-its-boot-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a machine is given its boot line
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-stops-the-bill" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What stops the bill
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#findings-that-shape-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Findings that shape the design
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proposed-design-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposed design (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Proposed design (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-a-pool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A. A pool
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b-four-levels-of-provisioning-least-code-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B. Four levels of provisioning, least code first
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c-the-boot-line-and-the-pairing-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C. The boot line and the pairing code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#d-stopping-is-deleting-and-it-is-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        D. Stopping is deleting, and it is verified
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interruption-is-not-the-tasks-failure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interruption is not the task's failure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e-budgets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E. Budgets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F. Keys
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#g-what-may-leave-the-house" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        G. What may leave the house
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#h-a-disposable-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H. A disposable node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#i-the-setting-that-turns-rented-nodes-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        I. The setting that turns rented nodes on
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#j-what-this-adds-to-the-render-nodes-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        J. What this adds to the Render nodes page
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#not-built-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not built now
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#order-of-building-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Order of building (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Order of building (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#conditions-before-the-hetzner-proof-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conditions before the Hetzner proof runs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closing-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closing evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-this-closes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How this closes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changelog
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decided-by-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decided by the owner
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0028-the-pass-as-a-graph-of-small-tasks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0028 The pass as a graph of small tasks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RFC-0029-points-and-gps-inside-the-solve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RFC-0029 Points and GPS inside the camera solve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../live-lidar/concept/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Live lidar scouting
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7" id="__nav_7_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Live lidar scouting
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../live-lidar/concept/LL-01-vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LL-01 Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_8" id="__nav_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/step0-closeout-2026-11-27/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 close-out report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/RC-audit-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RC audit, 2026-12-23
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/ruler/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The ruler: how a reconstruction is measured
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/run-a-server/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run a server on its own machine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/hardware-and-parallelism/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardware and parallelism
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gpu-rental-p7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU rental for RC-P7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/robotics-lab-contract/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Robotics-lab contract
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/gap-list-interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gap list as an interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/capture-set-amendments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture-set amendments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/photogrammetry-primer/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Photogrammetry primer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tools-overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/product-feature-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product feature analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/public-datasets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Public datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/licence-inventory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licence inventory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release notes
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Release notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../releases/0.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../LICENSING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../wip/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Working notes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_11" id="__nav_11_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Working notes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/step0-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Step 0 status and findings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-benchmark-spec/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater benchmark spec
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-matching-2026-12-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, matching, lenses and scale
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-overnight-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, an end-to-end result (overnight)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-products-and-nodes-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan, products and render nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-landscape-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, landscape
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-metashape-underwater-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, Metashape and underwater
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-fable-2026-11-23/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of the concept-phase start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/verification-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Verification of open facts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/build-plan-e2e-2026-12-22/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build plan: end to end
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/visual-ideas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visual ideas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/underwater-flows-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Underwater flows: dive to print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-cameras-scale-print-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: cameras, scale, print
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-2026-12-31/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open work, 2026-12-31
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-rows-checked-2026-12-31/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open rows checked against the code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/open-items-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Open items, 2026-12-24
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-workflows-develop-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: workflows and develop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-catalogs-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: catalogs and storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/plan-learned-matcher-2026-12-25/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: a learned matcher (version 2)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-2026-12-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review of 2026-12-24
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-ux-inspiration-2026-11-24/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, UX inspiration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/research-drone-phone-datasets-2026-11-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Research, drone and phone datasets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/v2-plan-2026-12-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: version 2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/easy-start-plan-2026-12-30/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: the easy start of 0.2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/review-pipeline-and-nodes-2026-12-28/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review: pipeline and nodes (2026-12-28)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/v3-plan-2026-12-26/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plan: version 3, rough
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/guide-plan-0.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The user guide for 0.2: review and plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../wip/readme-0.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    README for 0.2 (proposal)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-question" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The question
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The question">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-this-takes-over-from-earlier-rfcs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What this takes over from earlier RFCs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-exists-2026-12-28" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What exists (2026-12-28)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gpu-rental-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU rental services
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#higgsfield-from-its-connector-on-the-owners-account-2026-12-28-nothing-rented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Higgsfield, from its connector on the owner's account (2026-12-28, nothing rented)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wrapper-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wrapper layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-a-machine-is-given-its-boot-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a machine is given its boot line
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-stops-the-bill" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What stops the bill
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#findings-that-shape-the-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Findings that shape the design
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#proposed-design-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Proposed design (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Proposed design (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-a-pool" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A. A pool
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#b-four-levels-of-provisioning-least-code-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B. Four levels of provisioning, least code first
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#c-the-boot-line-and-the-pairing-code" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C. The boot line and the pairing code
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#d-stopping-is-deleting-and-it-is-verified" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        D. Stopping is deleting, and it is verified
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interruption-is-not-the-tasks-failure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interruption is not the task's failure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#e-budgets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E. Budgets
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#f-keys" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F. Keys
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#g-what-may-leave-the-house" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        G. What may leave the house
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#h-a-disposable-node" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H. A disposable node
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#i-the-setting-that-turns-rented-nodes-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        I. The setting that turns rented nodes on
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#j-what-this-adds-to-the-render-nodes-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        J. What this adds to the Render nodes page
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#not-built-now" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Not built now
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#order-of-building-proposed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Order of building (proposed)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Order of building (proposed)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#conditions-before-the-hetzner-proof-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conditions before the Hetzner proof runs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#alternatives-considered" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alternatives considered
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#trade-offs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Trade-offs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#open-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open questions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#closing-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Closing evidence
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-this-closes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How this closes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changelog
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decided-by-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decided by the owner
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="rfc-0027-rented-render-nodes-pools-budgets-and-how-a-machine-is-started">RFC-0027: Rented render nodes: pools, budgets and how a machine is started<a class="headerlink" href="#rfc-0027-rented-render-nodes-pools-budgets-and-how-a-machine-is-started" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>Status · Draft v0.2 · 2026-12-28 · revised after an independent review
+TA anchor · <a href="../../adr/RC-TA/">RC-TA §components/render-agent</a> · §stack/rental · §constraints/C6
+Related · <a href="../RFC-0004-rented-agents/">RFC-0004</a> · <a href="../RFC-0005-when-renting-pays/">RFC-0005</a> · <a href="../RFC-0020-render-agents-anywhere/">RFC-0020</a> · <a href="../RFC-0021-shared-render-capacity/">RFC-0021</a> · <a href="../RFC-0028-the-pass-as-a-graph-of-small-tasks/">RFC-0028</a> · <a href="../../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node/">ADR-0020</a> · <a href="../../reference/run-a-server/">run a server</a> · <a href="../../reference/gpu-rental-p7/">GPU rental spec</a> · <a href="../../wip/v2-plan-2026-12-26/#notes-from-the-owner-on-2026-12-28-recorded-as-backlog">v2 plan</a>
+Closes into · ADR (pending)
+Why this is an RFC · It decides where keys are kept, how money is spent and what data leaves the house; it adds a dependency and an external program; and it changes what a node is, from a machine the person keeps to one that is thrown away.</p>
+</blockquote>
+<h2 id="the-question">The question<a class="headerlink" href="#the-question" title="Permanent link">&para;</a></h2>
+<p>Today a render node is a machine the person has, paired by hand with one line. How do nodes on
+rented machines work?</p>
+<ul>
+<li>Cloud accounts (AWS, Azure, Google and others), with the person's own credentials and
+  infrastructure-as-code recipes.</li>
+<li>GPU machines rented by the hour from rental services, Higgsfield among them.</li>
+<li>What is the easiest and most standard way to reach the providers, does a wrapper library exist,
+  and what is the least code that gets one node up, installed, connected and used?</li>
+</ul>
+<p><strong>The key property: a node only connects out over HTTPS. It needs no inbound port</strong>
+(<a href="../../photogrammetry/concept/RC-04-technical-architecture/">RC-04 §3.3</a>). So provisioning is:
+start a stock Linux machine with one boot line. No SSH, no firewall rule on the node.</p>
+<p>The other side of that property: the rented machine must reach the home side. It takes its build and
+its work from the Recce server. A server behind a home router is not reachable from a cloud without a
+route (section C).</p>
+<h3 id="what-this-takes-over-from-earlier-rfcs">What this takes over from earlier RFCs<a class="headerlink" href="#what-this-takes-over-from-earlier-rfcs" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Earlier text</th>
+<th>This RFC</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../RFC-0004-rented-agents/">RFC-0004</a>: OpenTofu is chosen; which provider comes first</td>
+<td>Keeps OpenTofu for breadth; proposes one direct adapter as the first proof, before it</td>
+</tr>
+<tr>
+<td>RFC-0004: the pairing key is single use and expires with the job</td>
+<td>Proposes how (section C) and how the login ends (section D)</td>
+</tr>
+<tr>
+<td>RFC-0004: how a rented agent reaches a server at home</td>
+<td>Stays in RFC-0004. This RFC depends on the answer</td>
+</tr>
+<tr>
+<td><a href="../RFC-0005-when-renting-pays/">RFC-0005</a>: when renting pays</td>
+<td>Unchanged. Section E records the cost that RFC-0005 needs</td>
+</tr>
+<tr>
+<td>§constraints/C6: renting a GPU needs a human's go each time</td>
+<td>Kept. A queue that starts machines by itself changes C6 (open question)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-exists-2026-12-28">What exists (2026-12-28)<a class="headerlink" href="#what-exists-2026-12-28" title="Permanent link">&para;</a></h2>
+<p>The code is described as of this date.</p>
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Where</th>
+<th>Today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Pairing</td>
+<td>Render nodes page, <code>recon agent pair</code></td>
+<td>By hand: one line with a one-time code</td>
+</tr>
+<tr>
+<td>Installer</td>
+<td><code>scripts/install-agent.sh</code>. The server serves it and the agent build at <code>/install/agent.sh</code> and <code>/install/agent/</code> where it holds a build (<code>add_routes</code> in <code>service/install.py</code>, called in <code>server/app.py</code>); a Studio serves the same routes. That a server installed by the server installer holds a build is not verified</td>
+<td>Linux x86-64 and ARM64, macOS on Apple silicon. Fetches a standalone Python and every wheel, checked by hash, then pairs and installs a service</td>
+</tr>
+<tr>
+<td>Node download</td>
+<td><a href="../../reference/run-a-server/">Run a server</a></td>
+<td>219 to 365 MB</td>
+</tr>
+<tr>
+<td>Needs</td>
+<td>the same page</td>
+<td>Linux with glibc 2.34 or newer, <code>curl</code>, <code>tar</code>; no root</td>
+</tr>
+<tr>
+<td>Service</td>
+<td><code>recon agent install</code></td>
+<td>A systemd user unit, or launchd on a Mac</td>
+</tr>
+<tr>
+<td>Pairing code</td>
+<td><code>server/config.py</code>, <code>server/members.py</code></td>
+<td>One code in force at a time (plus one stored by <code>recon server pair-code</code>), single use, 300 s (<code>pairing_ttl_s</code>); the installer reserves it, which keeps it up to one hour from when it was made (<code>RESERVED_S</code>)</td>
+</tr>
+<tr>
+<td>A node's login</td>
+<td><a href="../../adr/RC-TA/">RC-TA</a>, contract 3</td>
+<td>A token that lasts until the node is unpaired</td>
+</tr>
+<tr>
+<td>Node limits</td>
+<td><a href="../RFC-0020-render-agents-anywhere/">RFC-0020</a></td>
+<td>Memory, threads, GPU, stages, cache size and age; drain before an update</td>
+</tr>
+<tr>
+<td>A lost node</td>
+<td><code>_reap</code> in <code>server/coordinator.py</code></td>
+<td>Its 60 s lease lapses and the task is offered again. The lapse spends one of 3 attempts (<code>max_attempts</code>), and the last one fails the task</td>
+</tr>
+<tr>
+<td>Tool probe</td>
+<td><code>probe</code> in <code>agent/capabilities.py</code>, <code>agent/__main__.py</code></td>
+<td>Once, when the agent starts. Checking again is being built (ADR-0023)</td>
+</tr>
+<tr>
+<td>Placement</td>
+<td><code>lease</code> in the coordinator</td>
+<td>Blind to price. A job can name its nodes (<code>targets</code>, by node name)</td>
+</tr>
+<tr>
+<td>Node history and "marked down"</td>
+<td><code>machine_of</code> in <code>server/scores.py</code></td>
+<td>Keyed by an id the node keeps in its settings, else its host name or its node name</td>
+</tr>
+<tr>
+<td>Dense mesh tool</td>
+<td><code>mesh/openmvs</code></td>
+<td>OpenMVS (AGPL) as an external process: programs on <code>PATH</code>, or a Docker image on the node</td>
+</tr>
+<tr>
+<td><code>stays_home</code></td>
+<td><code>project.json</code></td>
+<td>Written; no placement rule reads it (§constraints/C6)</td>
+</tr>
+<tr>
+<td>Render nodes page for owned nodes</td>
+<td>Studio</td>
+<td>Built: the pipeline picture, the attention list, the table with sorting and filtering, one node's detail (<a href="../../uxs/RC-IA/">RC-IA</a>)</td>
+</tr>
+<tr>
+<td>The setting "Rented render nodes"</td>
+<td><code>service/studio_settings.py</code></td>
+<td>Built, off by default. On, the page shows one pool, the paired nodes; no cloud account or rental service is built</td>
+</tr>
+</tbody>
+</table>
+<p>A node needs: Linux x86-64 or ARM64, memory and disk for its stages, optionally an NVIDIA GPU, and
+Docker (or the programs on <code>PATH</code>) for the dense mesh.</p>
+<p><strong>The tool's recipe is in the repository; a machine has no place to get the image.</strong></p>
+<ul>
+<li><code>infra/openmvs/Dockerfile</code>, built by <code>scripts/build-openmvs-image.sh</code>, pins the source commit.</li>
+<li>The image is 30.6 GB as built, because it keeps the build tree (measured on a node, 2026-12-28).</li>
+<li>The build takes about 35 minutes on 24 cores.</li>
+</ul>
+<p>A machine that is thrown away after each use can neither wait for that build nor copy the image from
+one particular machine. Section H gives the routes.</p>
+<h2 id="evidence">Evidence<a class="headerlink" href="#evidence" title="Permanent link">&para;</a></h2>
+<p><strong>Nothing was rented, no create call was made, no snippet was run and no time was measured.</strong> What
+follows is reading of provider pages and specifications on 2026-12-28.</p>
+<ul>
+<li><strong>(s)</strong>: from a search-result summary of the cited page. The page was not read in full. Check it
+  before relying on it.</li>
+<li><strong>nv</strong>: not verified.</li>
+</ul>
+<h3 id="gpu-rental-services">GPU rental services<a class="headerlink" href="#gpu-rental-services" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>Rents</th>
+<th>Boot script</th>
+<th>API and tools</th>
+<th>Billing</th>
+<th>Docker inside</th>
+<th>Budget or deadline</th>
+<th>From search summaries or nv</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RunPod</td>
+<td>container pod</td>
+<td>container start command</td>
+<td>REST v2, Python, <code>runpodctl</code>, Terraform</td>
+<td>per second</td>
+<td>no</td>
+<td><code>stopAt</code>; prepaid, stops at $0</td>
+<td><code>stopAt</code> detail (s); CLI nv</td>
+</tr>
+<tr>
+<td>Vast.ai</td>
+<td>container on third-party hosts; VM in beta</td>
+<td><code>onstart</code> (4048 characters)</td>
+<td>REST, <code>vastai</code></td>
+<td>per second; disk bills until destroyed</td>
+<td>no in containers (s); yes in the VM beta</td>
+<td>prepaid; scoped keys (s)</td>
+<td>state and delete calls (s)</td>
+</tr>
+<tr>
+<td>Lambda</td>
+<td>VM</td>
+<td>cloud-init <code>user_data</code></td>
+<td>REST</td>
+<td>one-minute steps</td>
+<td>yes, preinstalled (s)</td>
+<td>none found; no cost endpoint</td>
+<td>boot "several minutes" (s)</td>
+</tr>
+<tr>
+<td>DigitalOcean GPU Droplets</td>
+<td>VM</td>
+<td><code>user_data</code></td>
+<td>REST, <code>pydo</code>, <code>doctl</code>, Terraform</td>
+<td>per second, 60 s minimum</td>
+<td>installable (VM)</td>
+<td>billing APIs; no cap found</td>
+<td>get and delete paths nv</td>
+</tr>
+<tr>
+<td>Hyperstack</td>
+<td>VM</td>
+<td>cloud-init <code>user_data</code></td>
+<td>REST</td>
+<td>nv</td>
+<td>yes</td>
+<td>prepaid, removes after a grace period (s)</td>
+<td>SDKs alpha</td>
+</tr>
+<tr>
+<td>Crusoe</td>
+<td>VM</td>
+<td><code>startup_script</code></td>
+<td>REST (signed requests), CLI, Terraform</td>
+<td>per second</td>
+<td>installable, nv</td>
+<td>budget alerts only</td>
+<td>stopped disk billing (s)</td>
+</tr>
+<tr>
+<td>Scaleway</td>
+<td>VM</td>
+<td>cloud-init</td>
+<td>REST, <code>scw</code>, Terraform</td>
+<td>per minute (s)</td>
+<td>GPU image has Docker (s)</td>
+<td>billing alerts</td>
+<td>price endpoint nv</td>
+</tr>
+<tr>
+<td>OVHcloud</td>
+<td>VM</td>
+<td><code>userData</code></td>
+<td>REST, <code>python-ovh</code>, Terraform</td>
+<td>per second (s)</td>
+<td>installable, nv</td>
+<td>nv</td>
+<td>authentication nv</td>
+</tr>
+<tr>
+<td>Verda</td>
+<td>VM</td>
+<td>startup script</td>
+<td>REST, Python, CLI, Terraform</td>
+<td>10-minute steps, prepaid (s)</td>
+<td>nv</td>
+<td>prepaid (s)</td>
+<td>billing (s)</td>
+</tr>
+<tr>
+<td>Nebius</td>
+<td>VM</td>
+<td>cloud-init</td>
+<td>CLI, Terraform</td>
+<td>per second (s)</td>
+<td>nv</td>
+<td>nv</td>
+<td>(s)</td>
+</tr>
+<tr>
+<td>Modal</td>
+<td>sandbox or function</td>
+<td>SDK runs any command</td>
+<td>Python, JS, Go SDK</td>
+<td>per second</td>
+<td>not with a GPU</td>
+<td>workspace budget, spend limit, <code>timeout</code></td>
+<td>preemption (s)</td>
+</tr>
+<tr>
+<td>Paperspace (legacy)</td>
+<td>VM</td>
+<td><code>startupScriptId</code></td>
+<td>REST, <code>pspace</code></td>
+<td>nv</td>
+<td>nv</td>
+<td>auto-shutdown (s)</td>
+<td>(s)</td>
+</tr>
+<tr>
+<td>Hetzner GPU</td>
+<td>dedicated server</td>
+<td>installimage, nv</td>
+<td>ordering webservice</td>
+<td>hour, rounded up, plus setup fee (s)</td>
+<td>yes</td>
+<td>none found</td>
+<td>(s)</td>
+</tr>
+<tr>
+<td>CoreWeave</td>
+<td>Kubernetes node pools</td>
+<td>pod spec</td>
+<td>Kubernetes API</td>
+<td>nv</td>
+<td>n/a</td>
+<td>quotas (s)</td>
+<td>(s)</td>
+</tr>
+<tr>
+<td>FluidStack</td>
+<td>VM</td>
+<td><code>userData</code> (s)</td>
+<td>REST (s)</td>
+<td>nv</td>
+<td>nv</td>
+<td>nv</td>
+<td>all (s); docs behind a login</td>
+</tr>
+<tr>
+<td>Shadeform (broker over many clouds)</td>
+<td>VM</td>
+<td>template start-up script (s)</td>
+<td>REST</td>
+<td>nv</td>
+<td>nv</td>
+<td><code>auto_delete</code> by date or spend (s)</td>
+<td>(s)</td>
+</tr>
+<tr>
+<td>TensorDock</td>
+<td>closed: the site says it is now Lightning AI</td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Higgsfield</td>
+<td>GPU box</td>
+<td>none documented</td>
+<td>MCP with a browser login</td>
+<td>per second, no minimum</td>
+<td>nv</td>
+<td>idle auto-pause, price ceiling</td>
+<td>see below</td>
+</tr>
+</tbody>
+</table>
+<p>Sources:
+<a href="https://api.runpod.io/v2/openapi.json">RunPod spec</a> ·
+<a href="https://docs.runpod.io/pods/overview">RunPod overview</a> ·
+<a href="https://docs.runpod.io/pods/pricing">RunPod pricing</a> ·
+<a href="https://docs.runpod.io/pods/pod-lifecycle">RunPod lifecycle</a> (s) ·
+<a href="https://docs.vast.ai/api-reference/instances/create-instance">Vast create</a> ·
+<a href="https://docs.vast.ai/guides/reference/billing">Vast billing</a> ·
+<a href="https://docs.vast.ai/linux-virtual-machines">Vast VMs</a> ·
+<a href="https://cloud.lambda.ai/api/v1/openapi.json">Lambda spec</a> ·
+<a href="https://docs.lambda.com/public-cloud/billing/">Lambda billing</a> ·
+<a href="https://docs.digitalocean.com/products/droplets/how-to/gpu/create/">DigitalOcean create</a> ·
+<a href="https://docs.digitalocean.com/products/droplets/details/pricing/">DigitalOcean pricing</a> ·
+<a href="https://docs.hyperstack.cloud/docs/api-reference/create-vms">Hyperstack create</a> ·
+<a href="https://docs.hyperstack.cloud/docs/billing/states-and-billing">Hyperstack billing</a> ·
+<a href="https://docs.crusoe.ai/api/">Crusoe API</a> ·
+<a href="https://www.scaleway.com/en/developers/api/instance/v1/instances">Scaleway API</a> (s) ·
+<a href="https://eu.api.ovh.com/1.0/cloud.json">OVH spec</a> ·
+<a href="https://docs.verda.com/welcome-to-verda/pricing-and-billing/">Verda</a> (s) ·
+<a href="https://docs.nebius.com/compute/virtual-machines/create">Nebius</a> (s) ·
+<a href="https://modal.com/docs/reference/modal.Sandbox">Modal sandbox</a> ·
+<a href="https://docs.digitalocean.com/reference/paperspace/api-reference/machine/">Paperspace</a> (s) ·
+<a href="https://docs.hetzner.com/general/billing-and-account-management/billing-at-hetzner/billing-system-hetzner/">Hetzner billing</a> (s) ·
+<a href="https://docs.coreweave.com/products/cks/clusters/quotas">CoreWeave quotas</a> (s) ·
+<a href="https://docs.atlas.fluidstack.io/api/infrastructure/">FluidStack</a> (s) ·
+<a href="https://docs.shadeform.ai/guides/templates">Shadeform</a> (s) ·
+<a href="https://www.tensordock.com/lightning">TensorDock</a> ·
+<a href="https://higgsfield.ai/blog/higgsfield-gpu-harness">Higgsfield GPU</a></p>
+<p>Prices read on 2026-11-24 for some of these are in the
+<a href="../../reference/gpu-rental-p7/">GPU rental spec</a>. They were not read again.</p>
+<h3 id="higgsfield-from-its-connector-on-the-owners-account-2026-12-28-nothing-rented">Higgsfield, from its connector on the owner's account (2026-12-28, nothing rented)<a class="headerlink" href="#higgsfield-from-its-connector-on-the-owners-account-2026-12-28-nothing-rented" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Point</th>
+<th>What the connector says</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>What is rented</td>
+<td>A "GPU box" (kind <code>compute</code>), up to 8 GPUs</td>
+</tr>
+<tr>
+<td>Controls at rent</td>
+<td>A price ceiling; <code>auto_pause_minutes</code>, 5 to 1440, default 10</td>
+</tr>
+<tr>
+<td>Billing</td>
+<td>Credits, by the second, no minimum</td>
+</tr>
+<tr>
+<td>Credits per GPU-hour</td>
+<td>L40S 71 · RTX PRO 6000 98 · H100 120 · H200 134 · B200 176 · B300 197</td>
+</tr>
+<tr>
+<td>Typical start, one GPU</td>
+<td>9 to 30 s; 117 s for the RTX PRO 6000</td>
+</tr>
+<tr>
+<td>Commands</td>
+<td>One bash command per call, ended after at most 90 s</td>
+</tr>
+<tr>
+<td>Disk</td>
+<td><code>/workspace</code> persists across the account's boxes; everything else is lost at stop</td>
+</tr>
+<tr>
+<td>Programmatic access for rentals</td>
+<td>The connector only. No REST API, SDK or Terraform provider found. A <a href="https://github.com/vertical-cloud-lab/byu-vcl/issues/439">third-party report</a> says the same</td>
+</tr>
+<tr>
+<td>Terms</td>
+<td>The provider can cap GPU hours, and the account holder answers for an agent's actions (s) (<a href="https://higgsfield.ai/terms-of-use-agreement">terms</a>)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Not known:</strong> the money value of a credit, whether Docker runs on a box, and whether a box can
+reach a server on a private network. Root access is not known either.</p>
+<h3 id="wrapper-layers">Wrapper layers<a class="headerlink" href="#wrapper-layers" title="Permanent link">&para;</a></h3>
+<p>Recce is MIT. Apache, MIT and BSD code may be imported. MPL, GPL and BUSL tools run only as external
+programs (the stricter reading of <a href="../../LICENSING/">LICENSING</a>, which names copyleft).</p>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Licence</th>
+<th>Use by Recce</th>
+<th>Form</th>
+<th>Reaches</th>
+<th>Autostop, budget</th>
+<th>Weight and fit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/skypilot-org/skypilot/tree/v0.15.0/sky/clouds">SkyPilot</a> 0.15.0</td>
+<td>Apache-2.0</td>
+<td>may import</td>
+<td>library, CLI, local API server</td>
+<td>AWS, GCP, Azure, DigitalOcean, Oracle, RunPod, Lambda, Vast, Paperspace and more; no Hetzner, OVH, Scaleway</td>
+<td>autostop and autodown; hourly price limit; no total budget found</td>
+<td>42 core dependencies; reaches machines over SSH</td>
+</tr>
+<tr>
+<td><a href="https://dstack.ai/docs/concepts/backends/">dstack</a> 0.22.14</td>
+<td>MPL-2.0</td>
+<td>external only</td>
+<td>server and CLI</td>
+<td>AWS, GCP, Azure, DigitalOcean, Oracle, RunPod, Lambda, Vast and more; no Hetzner, OVH, Scaleway</td>
+<td>idle and maximum duration, price limit; no total budget found</td>
+<td>needs <code>dstack server</code>, Git, OpenSSH</td>
+</tr>
+<tr>
+<td><a href="https://libcloud.readthedocs.io/en/stable/compute/supported_providers.html">Apache Libcloud</a> 3.9.1</td>
+<td>Apache-2.0</td>
+<td>may import</td>
+<td>library</td>
+<td>EC2, Azure, GCE, DigitalOcean, OVH, Scaleway; no Hetzner, Oracle or GPU rentals</td>
+<td>none</td>
+<td>one dependency; keyword names differ by driver</td>
+</tr>
+<tr>
+<td><a href="https://www.pulumi.com/docs/iac/concepts/automation-api/">Pulumi Automation API</a> 3.283.0</td>
+<td>Apache-2.0</td>
+<td>may import</td>
+<td>library that drives the Pulumi CLI</td>
+<td>through providers, not each checked</td>
+<td>none</td>
+<td>gRPC, protobuf, OpenTelemetry, the CLI and plugins</td>
+</tr>
+<tr>
+<td><a href="https://opentofu.org/docs/internals/machine-readable-ui/">OpenTofu</a> 1.13.13</td>
+<td>MPL-2.0</td>
+<td>external only</td>
+<td>program, JSON output</td>
+<td>the Terraform providers (registry coverage not checked per provider)</td>
+<td>none</td>
+<td>a binary, provider downloads, a state file</td>
+</tr>
+<tr>
+<td>Terraform 1.17.3</td>
+<td><a href="https://www.hashicorp.com/en/bsl">BUSL-1.1</a></td>
+<td>external only</td>
+<td>program</td>
+<td>official and partner providers</td>
+<td>none</td>
+<td>the same</td>
+</tr>
+<tr>
+<td>Ansible core 2.22.1</td>
+<td>GPL-3.0</td>
+<td>external only</td>
+<td>program</td>
+<td>collections, not each checked</td>
+<td>none</td>
+<td>a Python environment and cloud libraries</td>
+</tr>
+<tr>
+<td><a href="https://docs.ray.io/en/latest/cluster/vms/references/ray-cluster-configuration.html">Ray cluster launcher</a> 2.61.0</td>
+<td>Apache-2.0</td>
+<td>may import</td>
+<td>library, <code>ray up</code></td>
+<td>AWS, Azure, GCP</td>
+<td>idle timeout for workers</td>
+<td>builds a Ray cluster with a head node</td>
+</tr>
+<tr>
+<td><a href="https://docs.crossplane.io/latest/whats-crossplane/">Crossplane</a>, <a href="https://karpenter.sh/docs/">Karpenter</a>, <a href="https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/README.md">cluster-autoscaler</a></td>
+<td>Apache-2.0 (the last not re-checked)</td>
+<td>n/a</td>
+<td>Kubernetes controllers</td>
+<td>varies</td>
+<td>scale idle nodes down</td>
+<td>need Kubernetes</td>
+</tr>
+<tr>
+<td><a href="https://developer.hashicorp.com/nomad/tools/autoscaling/plugins/target">Nomad Autoscaler</a></td>
+<td>Nomad is BUSL-1.1</td>
+<td>external only</td>
+<td>a Nomad cluster</td>
+<td>cloud scale groups</td>
+<td>group-dependent</td>
+<td>needs Nomad servers</td>
+</tr>
+</tbody>
+</table>
+<h3 id="how-a-machine-is-given-its-boot-line">How a machine is given its boot line<a class="headerlink" href="#how-a-machine-is-given-its-boot-line" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Provider</th>
+<th>Field</th>
+<th>Limit</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AWS</td>
+<td><code>UserData</code></td>
+<td>16 KB</td>
+<td>first boot (<a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/user-data.html">docs</a>)</td>
+</tr>
+<tr>
+<td>Azure</td>
+<td><code>--custom-data</code></td>
+<td>64 KB</td>
+<td>cloud-init; a script error does not fail provisioning (<a href="https://learn.microsoft.com/en-us/azure/virtual-machines/custom-data">docs</a>)</td>
+</tr>
+<tr>
+<td>Google Cloud</td>
+<td>metadata <code>startup-script</code></td>
+<td>256 KB</td>
+<td>runs on <strong>every</strong> boot (<a href="https://docs.cloud.google.com/compute/docs/instances/startup-scripts/linux">docs</a>)</td>
+</tr>
+<tr>
+<td>Hetzner</td>
+<td><code>user_data</code></td>
+<td>32 KiB</td>
+<td>(<a href="https://docs.hetzner.cloud/cloud.spec.json">spec</a>)</td>
+</tr>
+<tr>
+<td>DigitalOcean</td>
+<td><code>user_data</code></td>
+<td>64 KiB</td>
+<td>first boot (<a href="https://docs.digitalocean.com/products/droplets/how-to/provide-user-data/">docs</a>)</td>
+</tr>
+<tr>
+<td>Oracle</td>
+<td><code>user_data</code> metadata</td>
+<td>32,000 bytes with other metadata</td>
+<td>(<a href="https://docs.oracle.com/en-us/iaas/Content/Compute/Tasks/launchinginstance.htm">docs</a>)</td>
+</tr>
+<tr>
+<td>Scaleway</td>
+<td>user-data key <code>cloud-init</code>, a separate call</td>
+<td>not found</td>
+<td>(<a href="https://www.scaleway.com/en/docs/instances/how-to/use-cloud-init/">docs</a>)</td>
+</tr>
+<tr>
+<td>OVH</td>
+<td>cloud-init on its images</td>
+<td>not found</td>
+<td>(<a href="https://docs.ovhcloud.com/en/guides/public-cloud/compute/getting-started">docs</a>)</td>
+</tr>
+<tr>
+<td>Lambda</td>
+<td><code>user_data</code></td>
+<td>1 MB</td>
+<td>a real VM, with <code>tags</code> (<a href="https://cloud.lambda.ai/api/v1/openapi.json">spec</a>)</td>
+</tr>
+<tr>
+<td>RunPod</td>
+<td><code>image</code>, <code>args</code> or <code>cmd</code>, <code>env</code></td>
+<td></td>
+<td>a container (<a href="https://api.runpod.io/v2/openapi.json">spec</a>)</td>
+</tr>
+<tr>
+<td>Vast.ai</td>
+<td><code>image</code>, <code>onstart</code>, <code>env</code></td>
+<td>4048 characters</td>
+<td>a container (<a href="https://docs.vast.ai/api-reference/instances/create-instance">docs</a>)</td>
+</tr>
+<tr>
+<td>Paperspace</td>
+<td><code>startupScriptId</code>, script uploaded first</td>
+<td></td>
+<td>(s)</td>
+</tr>
+</tbody>
+</table>
+<p>Stock GPU images exist on AWS (an SSM parameter gives the current
+<a href="https://docs.aws.amazon.com/dlami/latest/devguide/aws-deep-learning-base-gpu-ami-ubuntu-24-04.html">base GPU image</a>
+with driver and Docker), <a href="https://docs.cloud.google.com/deep-learning-vm/docs/images">Google Cloud</a>,
+<a href="https://learn.microsoft.com/en-us/azure/virtual-machines/azure-hpc-vm-images">Azure</a> (large sizes
+only; other sizes need a
+<a href="https://learn.microsoft.com/en-us/azure/virtual-machines/extensions/hpccompute-gpu-linux">driver extension</a>)
+and <a href="https://docs.digitalocean.com/products/droplets/getting-started/recommended-gpu-setup/">DigitalOcean</a>.
+The NVIDIA container toolkit, needed for a GPU inside Docker, is nv on every image but Azure's.</p>
+<h3 id="what-stops-the-bill">What stops the bill<a class="headerlink" href="#what-stops-the-bill" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Set when the machine is made</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AWS: shutdown means terminate</td>
+<td><code>InstanceInitiatedShutdownBehavior="terminate"</code> (the default is stop)</td>
+<td>the machine must run <code>shutdown</code> (<a href="https://docs.aws.amazon.com/boto3/latest/reference/services/ec2/client/run_instances.html">docs</a>)</td>
+</tr>
+<tr>
+<td>AWS budgets</td>
+<td>no: account level</td>
+<td>data 8 to 12 hours apart (<a href="https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-managing-costs.html">docs</a>)</td>
+</tr>
+<tr>
+<td>Google Cloud: maximum run duration</td>
+<td><code>--max-run-duration</code> with termination action <code>DELETE</code></td>
+<td>the strongest native guard found (<a href="https://docs.cloud.google.com/compute/docs/instances/limit-vm-runtime">docs</a>)</td>
+</tr>
+<tr>
+<td>Google Cloud budgets</td>
+<td>no: account level</td>
+<td>delayed alerts; <a href="https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps">spend caps</a> do not cover Compute Engine</td>
+</tr>
+<tr>
+<td>Azure auto-shutdown</td>
+<td>no: a second call</td>
+<td>a clock time, not a duration (<a href="https://learn.microsoft.com/en-us/azure/virtual-machines/auto-shutdown-vm">docs</a>); whether it deallocates is nv</td>
+</tr>
+<tr>
+<td>Azure: shutdown inside the machine</td>
+<td></td>
+<td><strong>still billed</strong> (s) (<a href="https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing">states</a>)</td>
+</tr>
+<tr>
+<td>Azure: delete</td>
+<td></td>
+<td>the OS disk and a public IP survive unless their delete options are set (<a href="https://learn.microsoft.com/en-us/azure/virtual-machines/delete">docs</a>)</td>
+</tr>
+<tr>
+<td>Hetzner</td>
+<td>none found</td>
+<td>powered-off servers bill until deleted (<a href="https://docs.hetzner.com/cloud/billing/faq/">FAQ</a>)</td>
+</tr>
+<tr>
+<td>RunPod <code>stopAt</code></td>
+<td>yes</td>
+<td>stops, does not delete; a volume still bills</td>
+</tr>
+<tr>
+<td>Higgsfield auto-pause and price ceiling</td>
+<td>yes</td>
+<td>idle pause, not a total budget</td>
+</tr>
+<tr>
+<td>Modal <code>timeout</code></td>
+<td>yes</td>
+<td>a sandbox ends, at most 24 h</td>
+</tr>
+<tr>
+<td>Shadeform <code>auto_delete</code></td>
+<td>template</td>
+<td>by date or spend (s)</td>
+</tr>
+<tr>
+<td>Paperspace auto-shutdown</td>
+<td>yes</td>
+<td>in hours (s)</td>
+</tr>
+</tbody>
+</table>
+<p>Tags to find machines again: AWS, Azure, Google Cloud, Hetzner, Lambda and RunPod have them; Vast.ai
+has one label string.</p>
+<h3 id="findings-that-shape-the-design">Findings that shape the design<a class="headerlink" href="#findings-that-shape-the-design" title="Permanent link">&para;</a></h3>
+<ol>
+<li><strong>Powering off often does not stop billing.</strong> DigitalOcean, Hetzner and Hyperstack bill a stopped
+   machine; Verda, OVH and Scaleway too (s). The controller <strong>deletes</strong>, and then <strong>verifies</strong>.</li>
+<li><strong>Few services enforce a deadline themselves.</strong> Elsewhere Recce is the only timer, and after a
+   restart it needs a sweep that lists machines and deletes orphans.</li>
+<li><strong>Container services cannot run Docker inside</strong> (RunPod, Vast.ai containers, Modal with a GPU).
+   The dense-mesh tool is built into the node image there, or those nodes skip that stage.</li>
+<li><strong>No layer covers every provider.</strong></li>
+<li><strong>The two GPU-job layers (SkyPilot, dstack) manage machines over SSH and bring a server
+   process.</strong> Both work against "the node only connects out".</li>
+<li><strong>No wrapper layer found offers a total money budget.</strong> Some services have a prepaid balance or an
+   account budget, and Shadeform reports a delete at a spend limit (s). None of these is a budget
+   that holds across providers.</li>
+</ol>
+<h2 id="proposed-design-proposed">Proposed design <em>(proposed)</em><a class="headerlink" href="#proposed-design-proposed" title="Permanent link">&para;</a></h2>
+<h3 id="a-a-pool">A. A pool<a class="headerlink" href="#a-a-pool" title="Permanent link">&para;</a></h3>
+<p>A <strong>pool</strong> is where nodes come from.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Choices</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source</td>
+<td><strong>Owned</strong> (paired by hand) · <strong>cloud account</strong> · <strong>rental service</strong></td>
+</tr>
+<tr>
+<td>Machine type</td>
+<td>The provider's type and region; an owned pool has none</td>
+</tr>
+<tr>
+<td>Nodes</td>
+<td>0 to N</td>
+</tr>
+<tr>
+<td>Start</td>
+<td>By hand; by the queue later (section E and open questions)</td>
+</tr>
+<tr>
+<td>Idle stop</td>
+<td>Minutes with no task, then delete</td>
+</tr>
+<tr>
+<td>Lifetime</td>
+<td>The longest a machine lives, idle or not</td>
+</tr>
+<tr>
+<td>Budget</td>
+<td>Money per month or per job, in the provider's currency or credits</td>
+</tr>
+<tr>
+<td>May receive</td>
+<td>Public sets only · this project · everything (section G)</td>
+</tr>
+</tbody>
+</table>
+<p>Today's nodes form the owned pool. Nothing changes for them.</p>
+<h3 id="b-four-levels-of-provisioning-least-code-first">B. Four levels of provisioning, least code first<a class="headerlink" href="#b-four-levels-of-provisioning-least-code-first" title="Permanent link">&para;</a></h3>
+<p><strong>Level 0: the pasted line. No new code.</strong> The person starts a machine anywhere, and runs the
+install line on it. Recce sees an owned node: it knows no price and deletes nothing. Pasting the
+line into a provider's startup-script box is the aim; it needs section H first and is not tried.</p>
+<p><strong>Level 1: cloud adapters. The first proof is Hetzner Cloud</strong>, decided by the owner (2026-12-28),
+who already has a Hetzner API token.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Hetzner Cloud, the first proof</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>New dependency</td>
+<td>None: <code>httpx</code> is a dependency already</td>
+</tr>
+<tr>
+<td>Calls</td>
+<td><code>POST /servers</code> with <code>user_data</code> and a label · <code>GET /servers?label_selector=...</code> · <code>DELETE /servers/{id}</code> (<a href="https://docs.hetzner.cloud/cloud.spec.json">spec</a>)</td>
+</tr>
+<tr>
+<td>Guard of its own</td>
+<td><strong>None found.</strong> A powered-off server <a href="https://docs.hetzner.com/cloud/billing/faq/">is billed until it is deleted</a></td>
+</tr>
+<tr>
+<td>GPU</td>
+<td><strong>No verified GPU path found</strong> on Hetzner Cloud</td>
+</tr>
+<tr>
+<td>Not checked</td>
+<td>Server type and image names; Docker on the stock image; price and billing step</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>The first proof exercises exactly the hard part: Recce deletes, verifies, and sweeps by label.
+  Nothing else ends the bill.</li>
+<li>The first proof is a <strong>CPU node</strong>: camera solving and the dense mesh. The boot installs Docker or
+  the dense-mesh programs.</li>
+<li>GPU work is proven later, on AWS or on a GPU rental VM service.</li>
+</ul>
+<p><strong>The second cloud adapter is AWS with <code>boto3</code>.</strong> The owner approves <code>boto3</code> (Apache-2.0) as a
+dependency (2026-12-28). It proves the provider's own guard: two lines (a shutdown timer and
+terminate-on-shutdown) end the machine although Recce is gone.</p>
+<table>
+<thead>
+<tr>
+<th>AWS</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Credentials</td>
+<td>The person's existing profile</td>
+</tr>
+<tr>
+<td>GPU image</td>
+<td>Driver and Docker, behind one parameter</td>
+</tr>
+<tr>
+<td>Code</td>
+<td>About 100 lines (an estimate)</td>
+</tr>
+<tr>
+<td>Friction</td>
+<td>GPU quota starts at zero and needs a request (nv); network and disk settings; a price table of our own</td>
+</tr>
+</tbody>
+</table>
+<p>When the recipe route (level 2) covers a provider, either its adapter or its template stays, not
+both.</p>
+<p><strong>Level 2: breadth through the person's own recipe, run as an external program.</strong></p>
+<ul>
+<li>OpenTofu (MPL-2.0), never imported. Terraform is under BUSL; Recce does not ship it.
+  <a href="../../photogrammetry/concept/RC-04-technical-architecture/">RC-04 §3.3</a> names OpenTofu already.</li>
+<li>One small template per VM provider (tens of lines): AWS, Azure, Google Cloud, Hetzner,
+  DigitalOcean, OVH, Scaleway, Oracle. Adding a provider is a template and a key field.</li>
+<li>One state directory per node. Delete is <code>destroy</code>.</li>
+<li>A sweep by tag with the provider's own list call checks for lost state.</li>
+<li>A person's own Ansible play or script fits the same four operations: <strong>create, list by tag,
+  delete, hourly price</strong>.</li>
+<li>Recce is not a cloud console. Networks, images and accounts stay in the recipe and in the
+  provider's tools.</li>
+</ul>
+<p><strong>Level 3: rental services by adapter.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Shape</th>
+<th>Operations</th>
+<th>Services</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rental VM</td>
+<td>List types, create with a boot script, read state, delete</td>
+<td>Lambda first; then Hyperstack, DigitalOcean, Verda, Nebius, Crusoe, Scaleway, OVH</td>
+</tr>
+<tr>
+<td>Container</td>
+<td>Image and command, read state, delete</td>
+<td>RunPod, Vast.ai. Needs a published node image (section H)</td>
+</tr>
+<tr>
+<td>Higgsfield</td>
+<td>Special case</td>
+<td>A person or their agent rents the box through the connector and starts the install in the background (commands end after 90 s). It is <strong>not a server-driven pool</strong> until it has an API</td>
+</tr>
+</tbody>
+</table>
+<p>Lambda is the first target of the rental-VM shape: a plain REST call with <code>user_data</code>, no new
+dependency and Docker preinstalled (s). It has <strong>no server-side deadline</strong> and no cost endpoint, so
+it comes after the sweep and the budget.</p>
+<h3 id="c-the-boot-line-and-the-pairing-code">C. The boot line and the pairing code<a class="headerlink" href="#c-the-boot-line-and-the-pairing-code" title="Permanent link">&para;</a></h3>
+<p><strong>The server is the one source of the install.</strong> The machine fetches the script, the build and the
+tool image from the server it then works for.</p>
+<div class="highlight"><pre><span></span><code><span class="ch">#!/bin/sh</span>
+shutdown<span class="w"> </span>-h<span class="w"> </span>+240<span class="w">    </span><span class="c1"># a dead-man limit; ends the bill only where the provider makes it (AWS)</span>
+curl<span class="w"> </span>-fsSL<span class="w"> </span>--insecure<span class="w"> </span>--pinnedpubkey<span class="w"> </span><span class="s1">'sha256//&lt;server pin&gt;'</span><span class="w"> </span>https://&lt;server&gt;:&lt;port&gt;/install/agent.sh<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="p">|</span><span class="w"> </span>sh<span class="w"> </span>-s<span class="w"> </span>--<span class="w"> </span>&lt;server&gt;<span class="w"> </span>&lt;pairing<span class="w"> </span>code&gt;<span class="w"> </span>--pin<span class="w"> </span>sha256/&lt;server<span class="w"> </span>pin&gt;<span class="w"> </span>--name<span class="w"> </span>&lt;node<span class="w"> </span>name&gt;
+</code></pre></div>
+<p>This is a sketch. It is not run, and section H lists what the installer lacks for it.</p>
+<ul>
+<li><strong>The code is one-time and short-lived</strong>, and lasts long enough for a slow GPU boot. Today's
+  300 s, and the hour a reservation gives, are measured against that at the hand run.</li>
+<li><strong>One code per machine.</strong> Starting several machines needs several codes in force at once; the
+  server holds one today.</li>
+<li><strong>User data is readable on the machine and kept by the provider. No cloud credential goes into
+  it.</strong> The code pairs a node and nothing else.</li>
+<li><strong>A rented node is named by Recce</strong> (<code>--name</code>: the pool and a number), since <code>targets</code> names nodes.
+  Its history and "marked down" are keyed by an id each new machine makes afresh, so a new machine
+  starts with neither. Whether the machines of a pool share one identity is open.</li>
+<li><strong>"It worked" is the node pairing.</strong> No pairing within the pool's start timeout: delete the machine.</li>
+<li><strong>The route.</strong> The machine reaches the server over the person's VPN, a tunnel to a relay, or an
+  opened port, as RFC-0004 lists. A VPN join adds a second short-lived key to the boot line. Which
+  route works inside a container or a Higgsfield box is nv.</li>
+</ul>
+<h3 id="d-stopping-is-deleting-and-it-is-verified">D. Stopping is deleting, and it is verified<a class="headerlink" href="#d-stopping-is-deleting-and-it-is-verified" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Drain: the node takes no more work.</li>
+<li>Wait for its task, up to a limit, and <strong>until the server has the result</strong> (the agent keeps a
+   finished result and sends it again until the server takes it). After the limit, the task goes
+   back to the queue.</li>
+<li>Delete through the provider.</li>
+<li>Read until the provider no longer lists it. Only then is it <strong>gone</strong>.</li>
+<li>Unpair the node, which ends its login.</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>Provider</th>
+<th>Delete means</th>
+<th>Guard set at create</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AWS</td>
+<td>terminate</td>
+<td>terminate-on-shutdown and a dead-man <code>shutdown</code></td>
+</tr>
+<tr>
+<td>Google Cloud</td>
+<td>delete</td>
+<td>maximum run duration with <code>DELETE</code></td>
+</tr>
+<tr>
+<td>Azure</td>
+<td>delete VM, OS disk, network card and public IP</td>
+<td>none that ends billing from inside</td>
+</tr>
+<tr>
+<td>Hetzner</td>
+<td>delete the server</td>
+<td>none</td>
+</tr>
+<tr>
+<td>RunPod</td>
+<td>delete the pod and any volume</td>
+<td><code>stopAt</code>, pushed forward while the node works</td>
+</tr>
+<tr>
+<td>Vast.ai</td>
+<td>destroy the instance</td>
+<td>prepaid balance</td>
+</tr>
+<tr>
+<td>Lambda</td>
+<td>terminate (there is no stop)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>Higgsfield</td>
+<td>stop the rental</td>
+<td>auto-pause and price ceiling</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Sweep by tag</strong> at Studio start and on a timer. The tag names Recce, the Studio and the pool, so
+  one Studio does not take another's machine for an orphan.</li>
+<li><strong>An orphan is shown, never silently kept</strong>, with its price and a delete button.</li>
+<li>The provider's own guard is set wherever one exists.</li>
+</ul>
+<p><strong>A rented node never holds the only copy.</strong> Its inputs come from the server, and it is drained
+until the server has its results. A work folder kept for a resume (ADR-0023) is lost with the
+machine, by design: the next attempt starts from the server's copies.</p>
+<h3 id="interruption-is-not-the-tasks-failure">Interruption is not the task's failure<a class="headerlink" href="#interruption-is-not-the-tasks-failure" title="Permanent link">&para;</a></h3>
+<p>A spot or preemptible machine can be taken away. Today the lapsed lease spends one of 3 attempts, so
+three interruptions fail a pass, and
+<a href="../../adr/ADR-0020-a-memory-failure-takes-evidence-and-a-roomier-node/">ADR-0020</a> retries an
+unexplained kill on the same node, which a deleted machine cannot do.</p>
+<p><em>Recommended:</em> <strong>a provider's interruption is not the task's failure and spends no attempt.</strong> The
+controller learns it from the provider and tells the server; a lapse alone does not show it. Whether
+interruptions count toward a higher limit of their own is open.</p>
+<p><strong>The controller is the Studio</strong>, since the credentials are on its machine (section F). A closed or
+sleeping Studio is no timer: no idle stop, no budget, no sweep. The Studio says so before it quits
+with rented machines running. Where a provider has no guard, only the Studio can end the bill.</p>
+<h3 id="e-budgets">E. Budgets<a class="headerlink" href="#e-budgets" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Per pool. <strong>Hourly price times elapsed time</strong>, from "asked for" to "verified gone", rounded up to
+  the provider's billing step. It is <strong>labelled an estimate</strong>: disks, addresses and traffic are not
+  in it.</li>
+<li>Before a machine starts, the budget has room for it for a minimum time.</li>
+<li>At the cap nothing new starts, and running machines are drained, then deleted. The drain has its
+  own time limit, since it spends past the cap.</li>
+<li><strong>Recce never raises a cap.</strong></li>
+<li><strong>The cost of a pass is recorded</strong> on the job and in the datasheet: which pool, the price, the
+  seconds its tasks ran. The pool's total also holds boot and idle time.</li>
+<li><strong>Start by hand first.</strong> C6 asks for a person's go each time. Start by the queue, within a cap,
+  needs the owner to restate C6.</li>
+</ul>
+<h3 id="f-keys">F. Keys<a class="headerlink" href="#f-keys" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>Where the key is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cloud account with a local login (AWS, Azure, Google Cloud)</td>
+<td>The person's existing local credentials: profiles, CLI logins. Recce copies nothing</td>
+</tr>
+<tr>
+<td>Hetzner Cloud (a project API token)</td>
+<td>The system keychain of the Studio's machine (open question)</td>
+</tr>
+<tr>
+<td>Rental service</td>
+<td>The system keychain of the Studio's machine</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>No key or token on a Recce server, in a project or in an archive.</li>
+<li>Recce uses no keychain today. Adding it covers macOS first; a Linux Studio without a keychain is
+  open.</li>
+<li>A key that can create and delete machines is narrowed to that where the provider allows it.</li>
+</ul>
+<h3 id="g-what-may-leave-the-house">G. What may leave the house<a class="headerlink" href="#g-what-may-leave-the-house" title="Permanent link">&para;</a></h3>
+<p>Each pool states what it may receive:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>Takes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Public sets only</strong> (default)</td>
+<td>Sets the person marked public</td>
+</tr>
+<tr>
+<td><strong>This project</strong></td>
+<td>One named project</td>
+</tr>
+<tr>
+<td><strong>Everything</strong></td>
+<td>Any project that is not private</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>A private project is never sent to a pool that is not allowed it.</strong> The server enforces this when
+  it offers a task, not only the Studio when it asks. Today no placement rule reads <code>stays_home</code>,
+  and every project is written with it
+  (<a href="../RFC-0024-ai-pathways/">RFC-0024</a>, section H), so what makes a project private is designed with
+  this rule.</li>
+<li>Recce has no mark for a public set. It is new.</li>
+<li>A rented node takes only its owner's jobs, not members' (<a href="../RFC-0021-shared-render-capacity/">RFC-0021</a>).</li>
+<li><strong>Marketplace hosts are third parties</strong> (Vast.ai): the photographs go to a stranger's machine. The
+  pool says so in words.</li>
+<li><strong>"May receive" is judged for each task</strong>, its intermediates included
+  (<a href="../RFC-0028-the-pass-as-a-graph-of-small-tasks/">RFC-0028</a>): a matching database, a dense scene
+  and undistorted pictures are as private as the photographs they come from.</li>
+<li><strong>A rented node's cache is wiped at stop.</strong> Deleting the machine and its disks does this. On
+  Higgsfield the cache and the node's token stay out of <code>/workspace</code>, which survives a stop.</li>
+</ul>
+<h3 id="h-a-disposable-node">H. A disposable node<a class="headerlink" href="#h-a-disposable-node" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Needed</th>
+<th>State</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The OpenMVS Dockerfile and its build step in the repository</td>
+<td>There. The image carries <code>org.recce.tool</code> and <code>org.recce.openmvs.commit</code>; a clean-up's own label is added with <code>--label</code></td>
+</tr>
+<tr>
+<td>Where a machine gets the image</td>
+<td>Not there: the routes below</td>
+</tr>
+<tr>
+<td>A node container image for container services, with the dense-mesh tool built in (the stage runs programs on <code>PATH</code>)</td>
+<td>Not built</td>
+</tr>
+<tr>
+<td>The installer under a boot script: as root, with no login session</td>
+<td><strong>Open check.</strong> By reading the code: it uses <code>$HOME</code>; it starts a systemd <em>user</em> service, and a <code>systemctl</code> that fails is not reported, so the script can end with "Done" and no agent running</td>
+</tr>
+<tr>
+<td>The installer in a container with no systemd</td>
+<td><strong>Open check.</strong> By reading the code, its last step calls <code>systemctl</code> and fails where there is none. <code>recon agent run</code> runs the agent without a service</td>
+</tr>
+<tr>
+<td>The node build uses a rented GPU (CUDA libraries in the build)</td>
+<td>Not checked</td>
+</tr>
+<tr>
+<td>Spot interruption</td>
+<td>Section D</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Where the image comes from</strong> <em>(recommended, awaiting the owner's decision)</em>:</p>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>What it is</th>
+<th>Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A slim image served by the server</td>
+<td>A second build stage keeps the programs and their libraries only (size not measured). The server serves it to the nodes paired with it, and the node installer loads it. Local and rented nodes take the same route</td>
+<td><strong>Recommended</strong></td>
+</tr>
+<tr>
+<td>Build from the recipe on each machine</td>
+<td>No new code on the server. About 35 minutes on 24 cores of paid time for each new machine</td>
+<td>Fallback</td>
+</tr>
+<tr>
+<td>A public registry</td>
+<td>The fastest pull</td>
+<td>Not chosen: the project would distribute an AGPL program (<a href="../../LICENSING/">LICENSING</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>Whether serving the image to a member's node counts as distributing it is not verified.</p>
+<p><strong>Programs on <code>PATH</code></strong> (a container service) carry no label, so no result can say which build made
+it. It is the same open question as in
+<a href="../RFC-0028-the-pass-as-a-graph-of-small-tasks/">RFC-0028</a>, section E.</p>
+<h3 id="i-the-setting-that-turns-rented-nodes-on">I. The setting that turns rented nodes on<a class="headerlink" href="#i-the-setting-that-turns-rented-nodes-on" title="Permanent link">&para;</a></h3>
+<p>One setting in the Studio enables cloud accounts and rental services. <strong>It is off by default.</strong> The
+switch and the row of pools exist; what follows is what they gain.</p>
+<p>It holds what they need: which accounts and services, their credentials or profiles (section F), a
+recipe folder, and the route a rented machine takes home (section C).</p>
+<table>
+<thead>
+<tr>
+<th>On the Render nodes page</th>
+<th>Off</th>
+<th>On</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Owned nodes: pipeline, attention list, table, detail</td>
+<td>Shown</td>
+<td>Shown</td>
+</tr>
+<tr>
+<td>The pools row</td>
+<td>Hidden</td>
+<td>Shown</td>
+</tr>
+<tr>
+<td>"From your cloud account" and "a GPU rented by the hour" under adding nodes</td>
+<td>Hidden</td>
+<td>Shown</td>
+</tr>
+<tr>
+<td>The cost and "stops in" columns</td>
+<td>Hidden</td>
+<td>Shown</td>
+</tr>
+<tr>
+<td>"Rented from" in a node's detail</td>
+<td>Hidden</td>
+<td>Shown</td>
+</tr>
+<tr>
+<td>Anything about pools, cost or budgets</td>
+<td>None</td>
+<td>Shown</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Turning it off is never silent about running machines.</strong> The Studio lists each running rented
+machine with its cost so far and offers to delete them all. The setting goes off once they are
+verified gone. If the person keeps them, the setting stays on, so no machine bills out of sight.</p>
+<h3 id="j-what-this-adds-to-the-render-nodes-page">J. What this adds to the Render nodes page<a class="headerlink" href="#j-what-this-adds-to-the-render-nodes-page" title="Permanent link">&para;</a></h3>
+<p>The page for owned nodes is being redesigned now (2026-12-28) and is not part of this RFC. With the
+setting on (section I), this RFC adds:</p>
+<ul>
+<li>the pools row, each pool with its budget, idle stop and what it may receive;</li>
+<li>two ways to add nodes: your cloud account, a GPU rented by the hour;</li>
+<li>the cost and "stops in" columns;</li>
+<li>"rented from" in a node's detail, with stop and extend;</li>
+<li>in the attention list: a budget near its cap, an orphan, a machine that did not pair;</li>
+<li>in the pipeline picture: machines that are starting.</li>
+</ul>
+<p>It follows the mock-up the owner saw (2026-12-28; it is not in the repository). The
+<a href="../../wip/v2-plan-2026-12-26/#the-render-nodes-page-at-ten-or-twenty-nodes">v2 plan</a> holds the ask.
+A UX spec comes later.</p>
+<h3 id="not-built-now">Not built now<a class="headerlink" href="#not-built-now" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A cloud console: networks, images, accounts.</li>
+<li>Kubernetes pools.</li>
+<li>A Recce server started on a rented machine.</li>
+<li>Automatic choice of the cheapest provider.</li>
+<li>A server-driven Higgsfield pool.</li>
+<li>Object storage near the provider (RFC-0004 holds it until upload proves to be the bottleneck).</li>
+</ul>
+<h2 id="order-of-building-proposed">Order of building <em>(proposed)</em><a class="headerlink" href="#order-of-building-proposed" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Holds</th>
+<th>Proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>A <strong>level 0 run on a hand-made machine</strong>, before any adapter code: the boot line, pasted</td>
+<td>What a fresh machine lacks</td>
+</tr>
+<tr>
+<td>1</td>
+<td>The image route; the installer under a boot script</td>
+<td>A fresh machine becomes a working node with nothing copied by hand</td>
+</tr>
+<tr>
+<td>2</td>
+<td>The first proof on <strong>Hetzner Cloud</strong>, a CPU node, started by hand, on a public set: start, install, pair, camera solving and the dense mesh, delete, verify gone, sweep by label, show cost</td>
+<td>The whole loop with no provider guard, the route home, the time from start to paired, and a page that shows nothing rented while the setting is off</td>
+</tr>
+<tr>
+<td>3</td>
+<td>The idle stop, the timer for the lifetime, the budget, "may receive", the interruption rule</td>
+<td>Money and data stay within what the person set, over a restart</td>
+</tr>
+<tr>
+<td>4</td>
+<td>The second cloud adapter, AWS with <code>boto3</code>, on a GPU machine</td>
+<td>The provider's own guard (terminate on shutdown), and GPU work</td>
+</tr>
+<tr>
+<td>5</td>
+<td>The rental-VM adapter, Lambda first</td>
+<td>The interface holds for a GPU rental service</td>
+</tr>
+<tr>
+<td>6</td>
+<td>The container adapter with the node image</td>
+<td>It holds for a service with no VM and no Docker</td>
+</tr>
+<tr>
+<td>7</td>
+<td>The recipe route with OpenTofu</td>
+<td>A new provider is a template, not code</td>
+</tr>
+<tr>
+<td>8</td>
+<td>The rest of section J</td>
+<td>A person does all of it without a terminal</td>
+</tr>
+</tbody>
+</table>
+<p>No private project goes to a rented node before step 3.</p>
+<p>The proof names its node with <code>targets</code>, because placement is blind to price and would not choose
+it, or keep work off it, on its own.</p>
+<h3 id="conditions-before-the-hetzner-proof-runs">Conditions before the Hetzner proof runs<a class="headerlink" href="#conditions-before-the-hetzner-proof-runs" title="Permanent link">&para;</a></h3>
+<ul>
+<li>[ ] The level 0 run on a hand-made machine is done.</li>
+<li>[ ] The network key is one-use, ephemeral, tagged and expires within the hour.</li>
+<li>[ ] A test from the rented machine shows that it reaches the server's port and nothing else on the
+  owner's network. The access rule behind it is a change to shared state and needs the owner's go.</li>
+<li>[ ] The image route is decided.</li>
+<li>[ ] The set is a public one.</li>
+<li>[ ] A written procedure lists and deletes machines by label by hand, for when the Studio dies.</li>
+<li>[ ] The time from start to paired is recorded, and set against the pairing code's 300 s.</li>
+</ul>
+<h2 id="alternatives-considered">Alternatives considered<a class="headerlink" href="#alternatives-considered" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Alternative</th>
+<th>What it gives</th>
+<th>Why it is not the proposal</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SkyPilot</td>
+<td>The closest to "every GPU cloud", spot recovery, autostop</td>
+<td>42 core dependencies and a local API server; reaches nodes over SSH, so the node takes inbound connections; no Hetzner, OVH or Scaleway; idle is judged by its own job queue and SSH sessions, so Recce's agent is invisible to it or never idle. Its autostop runs on the node, which then needs cloud rights (an inference, nv). It may return as an optional external program if spot failover across many clouds becomes the goal</td>
+</tr>
+<tr>
+<td>dstack</td>
+<td>Fleets, retry, idle and maximum duration, price limit</td>
+<td>The same shape as SkyPilot, a server to run, and MPL-2.0</td>
+</tr>
+<tr>
+<td>Apache Libcloud</td>
+<td>One small library, one dependency</td>
+<td>No Hetzner, Oracle or GPU rentals; per-driver keywords remain; no cost or autostop</td>
+</tr>
+<tr>
+<td>Pulumi Automation API</td>
+<td>Infrastructure as code from Python</td>
+<td>Still needs the Pulumi CLI and plugins; heavy dependencies</td>
+</tr>
+<tr>
+<td>Kubernetes autoscalers (Karpenter, cluster-autoscaler, Crossplane), Ray, Nomad</td>
+<td>Mature scaling</td>
+<td>Each needs a cluster or a head node; none has a plain "one machine with this script" call</td>
+</tr>
+<tr>
+<td>Shadeform as one API over many clouds</td>
+<td>One adapter for many providers, delete by date or spend (s)</td>
+<td>A third party sits between the person and the machine and holds the account; read from search summaries only</td>
+</tr>
+<tr>
+<td>Level 0 only: Recce never starts machines</td>
+<td>No keys, no money, no dependency</td>
+<td>The owner asks how cloud and rented nodes work; a person then stops each machine by hand, and a forgotten one bills. It stays as level 0</td>
+</tr>
+</tbody>
+</table>
+<h2 id="trade-offs">Trade-offs<a class="headerlink" href="#trade-offs" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Recce owns per-provider templates, image names, sizes, regions and price tables. OpenTofu removes
+  API code, not provider knowledge.</li>
+<li>A provider plugin that lags lacks a new machine type; a pinned old one breaks when the API changes.
+  Third-party plugins (Lambda, Vast.ai) rest on one maintainer each.</li>
+<li>OpenTofu adds a binary, downloads at first use, and state that, if lost, orphans machines.</li>
+<li>A budget kept by Recce is an estimate and stops with the Studio.</li>
+<li>A new machine downloads 219 to 365 MB of node build, the tool image and its inputs each time, and
+  the home uplink carries them where the server is at home. All cost paid minutes.</li>
+<li>A dead-man timer ends a long job along with a forgotten machine.</li>
+</ul>
+<h2 id="open-questions">Open questions<a class="headerlink" href="#open-questions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>How it is answered</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Do machines start by the queue, or only by hand? (C6)</td>
+<td>The owner decides; leaning: by hand first</td>
+</tr>
+<tr>
+<td>Is the default "may receive" public sets only?</td>
+<td>The owner decides; leaning: yes</td>
+</tr>
+<tr>
+<td>How is a set marked public?</td>
+<td>A field on the project; design at step 3</td>
+</tr>
+<tr>
+<td>Where is the Hetzner token kept?</td>
+<td>Proposal: the system keychain of the Studio's machine; never in a project, an archive or a Recce server. The owner confirms</td>
+</tr>
+<tr>
+<td>Is there an AWS account with GPU quota?</td>
+<td>The owner says; quota is requested before step 4</td>
+</tr>
+<tr>
+<td>Is a short paid trial on a Higgsfield box wanted, to answer Docker, the route home and the price of a credit?</td>
+<td>The owner decides; the trial records all three</td>
+</tr>
+<tr>
+<td>Who holds the delete credential when the Studio is closed? Some rented machines cannot end their own bill</td>
+<td>The owner decides: accept the gap, keep the Studio open, or a narrow delete key on the server, which changes section F</td>
+</tr>
+<tr>
+<td>Which route from a rented machine to the server, for people in general? The server is on a private network today; the Studio need not be reached, since the server is the source of the install</td>
+<td>Open. Four routes: the machine joins the person's private network with a one-time key; the server gets a public address; a tunnel service gives it a public name; the server itself runs in the cloud. The first proof uses the first (the owner's decision below). Recce does not require or promote one private-network product, so the general answer is thought through when the proof is done</td>
+</tr>
+<tr>
+<td>How long does a pairing code of a rented node live?</td>
+<td>Measured start-to-installer times at steps 0 and 2</td>
+</tr>
+<tr>
+<td>Where does a machine get the dense-mesh image?</td>
+<td>The owner decides; recommended: a slim image served by the server (section H)</td>
+</tr>
+<tr>
+<td>Do provider interruptions count toward a higher limit of attempts?</td>
+<td>The owner decides; designed with the interruption rule</td>
+</tr>
+<tr>
+<td>Do the machines of a pool share one identity for history and "marked down"?</td>
+<td>Design at step 3</td>
+</tr>
+<tr>
+<td>What is the build identity of programs on <code>PATH</code>?</td>
+<td>With RFC-0028</td>
+</tr>
+<tr>
+<td>Does the sweep delete an orphan by itself once it is past the pool's lifetime?</td>
+<td>The owner decides; leaning: show it, delete on a press</td>
+</tr>
+</tbody>
+</table>
+<h2 id="closing-evidence">Closing evidence<a class="headerlink" href="#closing-evidence" title="Permanent link">&para;</a></h2>
+<ol>
+<li>One node rented, used for a real pass and <strong>verifiably deleted</strong>, on each adapter shape (cloud
+   account, rental VM, container). Hetzner Cloud comes first; GPU work is shown on AWS or a rental
+   VM service.</li>
+<li>The time from "start" to "paired" on each.</li>
+<li>An orphan injected, and found by the sweep after a Studio restart.</li>
+<li>A budget reached and enforced: nothing new starts, the machines are drained and deleted.</li>
+<li>The recorded cost of a pass against the provider's own bill.</li>
+<li>A private project offered to a pool not allowed it, and refused by the server.</li>
+<li>With the setting off, nothing about rented nodes on the page; turned off with a machine running,
+   the person is told and offered the delete.</li>
+</ol>
+<p>Closing gate: items 1 to 5 on real machines. RC-P7 may share the rental.</p>
+<h2 id="how-this-closes">How this closes<a class="headerlink" href="#how-this-closes" title="Permanent link">&para;</a></h2>
+<p>ADRs: pools, the setting and what each pool may receive; provisioning (levels, the adapter shapes,
+OpenTofu); stopping, budgets and keys. RFC-0004 keeps the route from a rented machine home.</p>
+<h2 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>v0.2, 2026-12-28.</strong> Revised after an independent review: the tracked tool recipe and the three
+  routes for the image; the server as the one source of the install; the interruption rule; no only
+  copy on a rented node; naming, placement and "may receive" for each task; a level 0 run first and
+  conditions for the Hetzner proof.</li>
+<li><strong>v0.1, 2026-12-28.</strong> First version.</li>
+</ul>
+<h2 id="decided-by-the-owner">Decided by the owner<a class="headerlink" href="#decided-by-the-owner" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Question (2026-12-28)</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>The direction of the Render nodes mock-up</td>
+<td>"Looks good". The detail panel needed better spacing and the table needed sorting and filtering; both are done in the second draft</td>
+</tr>
+<tr>
+<td>The first proof on a cloud account</td>
+<td>Hetzner Cloud; the owner has an API token</td>
+</tr>
+<tr>
+<td><code>boto3</code> as a dependency</td>
+<td>Approved, for AWS as the second cloud adapter</td>
+</tr>
+<tr>
+<td>The Render nodes page for owned nodes</td>
+<td>Redesigned now, outside this RFC</td>
+</tr>
+<tr>
+<td>The route home for the first proof</td>
+<td>The rented machine joins the owner's Tailscale network with a one-time, short-lived key limited to the server's port. For the proof only: people are not to need Tailscale, and the route for everyone is decided later</td>
+</tr>
+<tr>
+<td>How rented nodes appear</td>
+<td>Behind a setting that enables cloud accounts and rental services; until it is on, the page shows owned nodes only (section I)</td>
+</tr>
+<tr>
+<td>Start by the queue, or only by hand</td>
+<td></td>
+</tr>
+<tr>
+<td>The default for "may receive"</td>
+<td></td>
+</tr>
+<tr>
+<td>A paid trial on a Higgsfield box</td>
+<td></td>
+</tr>
+<tr>
+<td>The delete credential when the Studio is closed</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT, Marko Dragoljevic and contributors
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.indexes", "navigation.tracking", "navigation.top", "search.highlight", "search.suggest", "content.code.copy", "toc.follow"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../../javascripts/mathjax.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>
