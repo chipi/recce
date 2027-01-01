@@ -1,6 +1,6 @@
 # RFC-0029: Surveyed points, scale bars and GPS inside the camera solve
 
-> Status · Draft v0.2 · 2027-01-01
+> Status · Draft v0.3 · 2027-01-01
 > TA anchor · [RC-TA §contracts/agent-stage](../adr/RC-TA.md#contractsagent-stage)
 > Related · [PRD-0004](../prd/PRD-0004-true-measures.md) (piece 7) · [ADR-0013](../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md) · [ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md) · [ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md) · [ADR-0055](../adr/ADR-0055-one-gps-height-per-flight.md)
 > Closes into · ADR (pending)
@@ -116,6 +116,28 @@ adjustment with priors, not mapping with priors, kept only where held-back camer
 
 GPS of metres gains nothing, so B is built for precise positions only. Designs A and C, and B with
 marks, stay open; surveyed points do not enter the solve.
+
+## Design A: measured on real photographs (2027-01-01)
+
+The prototype's adjustment (`prototypes/RC-P15-points-in-the-solve/run_on_model.py`, lens upgraded),
+rms at points that took no part. The flight: UseGeo, straight down, 430 x 380 m, reference points
+of the authors' own adjustment, 50 to 54 judged, survey 2 cm. The summits: 8 random halves of the
+points and one fixed, survey 5 mm.
+
+| Set | Before | Against all matches | Against 1,000 tie points |
+| --- | --- | --- | --- |
+| Flight, 112 photographs: 6 points at the edge, 10, 6 and 4 inside | 1.31, 1.14, 0.69 m | no gain, 0.87, 0.39 m | 0.09, 0.11, 0.08 m |
+| Flight, 224 photographs: the same | 1.07, 0.94, 0.53 m | 1.04, 0.83, 0.41 m | 0.12, 0.07, 0.07 m |
+| Summits 2018, 2021, 2022, 2024 | 3 to 12 mm | 0.89 to 1.02 times | 1.17, 2.02, 2.21, 1.16 times (medians) |
+
+- Against all matches the survey is outweighed: their errors are not independent, as the adjustment
+  takes them to be. How many tie points to take was chosen on the 112-photograph flight.
+- On sound models the strong pull does harm. The leave-one-out error at the control points tells:
+  it falls to 0.07 to 0.47 of before in the 6 cases of the flight, and to 0.89 at best in the 36 of
+  the summits (one of those fell to 0.89 and was worse at the points judged). **Kept only where it
+  falls to 0.8 or less**, the limit design B has for its held-back cameras, all 42 are decided
+  rightly.
+- Open: one flight alone; a second place before it is built into the engine.
 
 ## Independence
 

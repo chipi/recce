@@ -142,6 +142,14 @@ wrong point, one named in 1.8%.
 With ten points one wrong one is a small part of the rms, and the rule misses it at 20 mm, where
 10 cm is five sigma. A test on the largest single misfit is the next thing to try.
 
+## On real photographs
+
+Run by hand on a drone flight and four summits after this was written: see
+[RFC-0029](../../docs/rfc/RFC-0029-points-and-gps-inside-the-solve.md), "Design A: measured on real
+photographs". Against all matches the survey hardly moves a flight bent by a metre; with
+`--max-points 1000` it comes to about 0.1 m. On sound sets that does harm, and the leave-one-out
+error at the control points tells the two apart.
+
 ## Run it on a model
 
     uv run --frozen python prototypes/RC-P15-points-in-the-solve/run_on_model.py \
