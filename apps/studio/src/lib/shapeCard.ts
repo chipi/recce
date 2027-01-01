@@ -97,7 +97,10 @@ function told(row: ShapeRow): { main: string; plus: string; line: string } {
     const main = v.big.range ? `Between ${between(v.big)}` : `About ${said(v.big)}`;
     const head = `${v.big.range ? 'That much' : said(v.big)} ${does}.`;
     const little = top(v.small) < top(v.big) / 20;
-    const rest = v.small.range
+    const trace = top(v.small) > 0 && top(v.small) < top(v.big) / 1000;
+    const rest = trace
+      ? `Almost nothing ${other}.`
+      : v.small.range
       ? little
         ? `At most ${amount(v.small.range[1], v.small.unit, null)} ${other}.`
         : `Between ${between(v.small)} ${other}.`

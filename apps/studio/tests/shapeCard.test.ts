@@ -128,3 +128,11 @@ test('floor spots are offered where three of them would give what is missing', (
   assert.deepEqual(cardOf(row).next.map((n) => n.id), ['floor']);
   for (const code of ['lies_twice', 'not_joined', 'big_hole']) assert.deepEqual(refusedCard(code, 'x').next.map((n) => n.id), ['again']);
 });
+
+test('a side under a thousandth of the other is almost nothing, not a row of noughts', () => {
+  const side = (figure: string, range: [number, number] | null, value: number | null) => ({ figure, title: figure, value, unit: 'm3', plus_minus: null, range });
+  const row = (small: object) => ({ id: 's', kind: 'volume', name: 'x', visible: true, state: 'done', reason: null, notes: [], covers: null, size_from: '', figures: [side('above', [5.1, 6.1], null), small] }) as never;
+  assert.match(cardOf(row(side('below', [0, 0.0000049], null))).line, /Almost nothing goes below it\.$/);
+  assert.match(cardOf(row(side('below', null, 0.00001))).line, /Almost nothing goes below it\.$/);
+  assert.match(cardOf(row(side('below', [0, 0.2], null))).line, /At most 0\.2 m³ goes below it\.$/);
+});
