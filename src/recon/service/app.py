@@ -116,6 +116,8 @@ from recon.service import (
     servers,
     servers_api,
     setup_api,
+    shape_jobs,
+    shapes_api,
     sheet_look,
     stopping,
     storage_api,
@@ -1421,6 +1423,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        shape_work.open()
         spool.start()
         closing.clear()
         previews_shut.clear()
@@ -1435,6 +1438,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if compute:  # first: a pass is handed back while there is time
                 await run_in_threadpool(compute.stop)
             await run_in_threadpool(coaching.close)
+            await run_in_threadpool(shape_work.close)  # before its catalog is let go of
             await run_in_threadpool(leave_catalogs)
             await run_in_threadpool(shut_previews)
             spool.stop()
@@ -1477,6 +1481,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         imports.append(thread)
         thread.start()
 
+    shape_work = shape_jobs.Work()
     app = FastAPI(title="Recce Studio engine", version=__version__, lifespan=lifespan)
     app.state.places = places
     app.add_middleware(SpoolGuard, spool=spool)
@@ -1897,6 +1902,10 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         "mesh": "mesh.glb",
     }
 
+    def measured(request: Request, project: Project, rec: str) -> str | None:
+        """What was measured on the pass, with the owner's export alone."""
+        return None if phone_of(request) else shapes_api.table(shapes_of(project), rec)
+
     @protected.get("/projects/{project_id}/model-export")
     def model_export(
         request: Request,
@@ -1959,7 +1968,13 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
                 kind = source.stem
                 placing = check_points.export_placement(project, rec.name, mm_per_unit, kind)
             data, report = model_export_mod.export(
-                source, project.path.name, meshes, spec, also=said, placement=placing
+                source,
+                project.path.name,
+                meshes,
+                spec,
+                also=said,
+                placement=placing,
+                table=measured(request, project, rec.name),
             )
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
@@ -5072,11 +5087,12 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
     library_api.add_routes(protected, project_of, runtime, runtimes, switch_lock, owner, phone_of)
     import_api.add_routes(protected, places, catalogs.home, owner)
     measure_api.add_routes(protected, project_of, runtime, owner, named_pass)
+    shapes_of = shapes_api.add_routes(protected, project_of, runtime, owner, phone_of, shape_work)
     check_points.add_routes(
         protected, project_of, runtime, owner, named_pass, lambda request: phone_of(request) is None
     )
     sheet_look.add_routes(protected, project_of, named_pass, owner)
-    photo_views.add_routes(protected, project_of, named_pass)
+    photo_views.add_routes(protected, project_of, named_pass, owner)
     marks_api.add_routes(protected, project_of, runtime, owner, named_pass)
     bars_api.add_routes(protected, project_of, runtime, owner, named_pass)
     passes_of_phones = phone_passes.Studio(

@@ -117,7 +117,8 @@ def _in_capture_order(inputs: dict[str, Path], names: list[str]) -> list[str]:
 def _positions(inputs: dict[str, Path], names: list[str]) -> dict[str, dict]:
     """The job's `positions` document by the model's file names: each photograph's east, north and
     up metres from the capture's mean. It comes from outside, so what is no number is passed
-    over."""
+    over. With each, where the photograph says when it was taken, that and the camera, by which
+    recon.gps tells one flight from another."""
     said = _load(inputs, "positions")
     listed = said.get("photos") if isinstance(said, dict) else None
     found = {}
@@ -129,11 +130,17 @@ def _positions(inputs: dict[str, Path], names: list[str]) -> dict[str, dict]:
             found[f"{entry.get('run_id')}/{entry.get('photo_id')}"] = dict(
                 zip(("east", "north", "up"), xyz, strict=True)
             )
-    return {
-        f"{i:06d}.jpg": found[uid]
-        for i, name in enumerate(names)
-        if (uid := name.removeprefix("image/")) in found
-    }
+    by_name = {}
+    for i, name in enumerate(names):
+        if (uid := name.removeprefix("image/")) not in found:
+            continue
+        meta = camera_meta.read(inputs[name])
+        when = {}
+        if meta.get("taken"):
+            camera = "|".join(str(meta.get(k) or "") for k in ("make", "model", "body"))
+            when = {"taken": meta["taken"], "camera": camera}
+        by_name[f"{i:06d}.jpg"] = found[uid] | when
+    return by_name
 
 
 def _by_photo_id(result: dict, names: list[str]) -> None:
@@ -260,6 +267,23 @@ def _evidence(document: dict) -> dict | None:
     share = said.get("focal_share")
     if type(share) in (int, float) and 0 < share <= MAX_FOCAL_SHARE:
         found["focal_share"] = share
+    listed = said.get("placed_photos")
+    if isinstance(listed, list) and len(listed) <= limits.PHOTOGRAPHS:
+        if all(isinstance(uid, str) for uid in listed):
+            found["placed_photos"] = listed
+    return found
+
+
+def _placed_by_name(preview: dict | None, names: list[str]) -> dict | None:
+    """The evidence with the photographs the preview placed named as the model names them, by
+    their places in `names`."""
+    if not preview or "placed_photos" not in preview:
+        return preview
+    placed = set(preview["placed_photos"])
+    found = {k: v for k, v in preview.items() if k != "placed_photos"}
+    found["placed_names"] = [
+        f"{i:06d}.jpg" for i, name in enumerate(names) if name.removeprefix("image/") in placed
+    ]
     return found
 
 
@@ -364,7 +388,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             allowed_gb=_allowed_gb() or None,
             guided=guided,
             positions=_positions(inputs, names),
-            preview=preview,
+            preview=_placed_by_name(preview, names),
             kept=sfm_matching.Kept.of(workdir),
             **underwater,
             **fitting,

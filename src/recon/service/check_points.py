@@ -31,7 +31,7 @@ from recon.ruler.load import Reconstruction, Runs, cameras_of
 from recon.safe import UnsafeNameError
 from recon.service import hand_marks, pass_record, point_words, products
 from recon.service.runtime import ProjectRuntime
-from recon.similarity import spread
+from recon.similarity import spread, tilt_degrees
 
 log = logging.getLogger("recon.service")
 
@@ -991,10 +991,15 @@ def _hand_notes(project: Project, result: dict) -> list[str]:
         m["shown"] == "ring" and (m["run_id"], m["photo_id"], m["label"]) in used
         for m in inputs.marks
     )
+    centred = sum(
+        m.get(hand_marks.CENTRED, False) and (m["run_id"], m["photo_id"], m["label"]) in used
+        for m in inputs.marks
+    )
     waiting = sum(marked.get(n, {}).get("marks", 0) < 2 for n in inputs.surveyed)
     # Where nothing is marked at all, the first line already says it.
     what = "check point" if of_checks else "point"
-    return point_words.hand_notes(by, what, again, steered, ringed, waiting if marked else 0)
+    waiting = waiting if marked else 0
+    return point_words.hand_notes(by, what, again, steered, ringed, waiting, centred)
 
 
 def _said(
@@ -1113,6 +1118,35 @@ def points_scale(project: Project, rec: str, serve: bool = True) -> dict | None:
         "relative": result["relative"],
         "controls": placement["controls"]["used"],
     }
+
+
+def level_up(project: Project, folder: Path) -> tuple[list[float], float | None] | None:
+    """Up of a pass the points place, in the model's frame, and how sure in degrees
+    (similarity.tilt_degrees, from the control points' places and the check points' errors). None
+    where the points do not turn it; no degrees where no check point says how far off they are.
+    It records nothing: a figure that carries these degrees calls `serve_errors` (ADR-0050)."""
+    found = _placement_of(project, folder)
+    if found is None or found[1]["state"] != "placed" or found[1]["up"] is None:
+        return None
+    result, placement = found
+    up = placement["up"]
+    rows = [r for r in result["points"] if r["usable"] and r["at"] is not None]
+    control = [r["at"] for r in rows if r.get("role") == "control"]
+    off = [
+        np.subtract(r["at"], r["survey_at"])
+        for r in rows
+        if r.get("role") == "check" and r["survey_at"] is not None
+    ]
+    if not placement["checked"] or len(control) < 3 or not off:
+        return up, None
+    return up, tilt_degrees(np.array(control), np.array(off), np.array(up))
+
+
+def serve_errors(project: Project, folder: Path) -> bool:
+    """Records that a figure made from the check points' errors is about to be served; False where
+    that cannot be recorded, and the figure is then not to carry them."""
+    found = _placement_of(project, folder)
+    return found is None or "withheld" not in _served(project, found[0])
 
 
 def export_placement(

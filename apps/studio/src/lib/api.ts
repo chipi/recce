@@ -18,6 +18,9 @@ import { download } from './download.ts';
 import type { BarChange, BarList } from './bars.ts';
 import type { Known } from './size.ts';
 import type { Measurement, Pick as SurfacePick, Reference, Scale } from './measure.ts';
+import type { Shape, ShapeKind } from './bench.ts';
+import type { ShapeRow } from './shapeCard.ts';
+import type { Outline } from './shapeDrawing.ts';
 import { photoQuery, type Counts, type Filter, type FlagBody, type PhotoDetail, type PhotoList, type PhotoKey, type Strays, type TrashBatch } from './library.ts';
 import type { Inventory, VerifyResult } from './inventory.ts';
 import { parseFrame, splitFrames } from './sse.ts';
@@ -1010,6 +1013,19 @@ export const api = {
   editMeasurement: (id: string, mid: string, edit: { name?: string; visible?: boolean }) =>
     request<Measurement>(`/projects/${id}/measurements/${enc(mid)}`, { method: 'PATCH', body: JSON.stringify(edit) }),
   deleteMeasurement: (id: string, mid: string) => send(`/projects/${id}/measurements/${enc(mid)}`, { method: 'DELETE' }),
+  shapes: (id: string, signal?: AbortSignal) => request<{ shapes: ShapeRow[] }>(`/projects/${id}/shapes`, { signal }),
+  addShape: (id: string, body: { reconstruction: string; on: string; kind: ShapeKind; name?: string; shape: Shape }) => request<ShapeRow>(`/projects/${id}/shapes`, json(body)),
+  editShape: (id: string, sid: string, edit: { name?: string; visible?: boolean }) =>
+    request<ShapeRow>(`/projects/${id}/shapes/${enc(sid)}`, { method: 'PATCH', body: JSON.stringify(edit) }),
+  deleteShape: (id: string, sid: string) => send(`/projects/${id}/shapes/${enc(sid)}`, { method: 'DELETE' }),
+  cancelShape: (id: string, sid: string) => request<ShapeRow>(`/projects/${id}/shapes/${enc(sid)}/cancel`, { method: 'POST' }),
+  retryShape: (id: string, sid: string) => request<ShapeRow>(`/projects/${id}/shapes/${enc(sid)}/retry`, { method: 'POST' }),
+  shapeOutline: (id: string, sid: string, signal?: AbortSignal) => request<Outline>(`/projects/${id}/shapes/${enc(sid)}/outline`, { signal }),
+  async measurementsCsv(id: string): Promise<Blob> {
+    const res = await fetch(`${API_BASE}/projects/${id}/measurements.csv`, { headers: authHeaders() });
+    if (!res.ok) await fail(res);
+    return res.blob();
+  },
   references: (id: string, signal?: AbortSignal) => request<{ references: Reference[] }>(`/projects/${id}/scale-references`, { signal }),
   setReference: (
     id: string,
@@ -1069,6 +1085,11 @@ export const api = {
       copy: res.headers.get('x-recce-copy') ?? 'photograph',
       copyPx: Number(res.headers.get('x-recce-copy-px') ?? 1)
     };
+  },
+  /** The centre of a printed target near a pixel of a photograph, from the photograph alone. */
+  targetCentre: async (id: string, runId: string, photoId: string, at: [number, number], signal?: AbortSignal) => {
+    const query = new URLSearchParams({ x: String(at[0]), y: String(at[1]) });
+    return (await request<{ found: { x: number; y: number } | null }>(`/projects/${id}/photos/${enc(runId)}/${enc(photoId)}/target-centre?${query}`, { signal })).found;
   },
   passCameras: (id: string, signal?: AbortSignal, pass: string | null = null) => request<PassView>(`/projects/${id}/full-pass/cameras${ofPass(pass)}`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),

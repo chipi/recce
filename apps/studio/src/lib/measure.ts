@@ -187,32 +187,6 @@ export function isClick(down: { x: number; y: number }, up: { x: number; y: numb
   return pointers <= 1 && Math.hypot(up.x - down.x, up.y - down.y) < (touch ? 10 : 5);
 }
 
-export interface Tool {
-  on: boolean;
-  first: Pick | null;
-}
-
-export type ToolEvent =
-  | { type: 'toggle' }
-  | { type: 'pick'; pick: Pick | null }
-  | { type: 'escape' }
-  /** The model in the view changed: a point picked on the old one means nothing on it. */
-  | { type: 'model' };
-
-export const IDLE: Tool = { on: false, first: null };
-
-/** idle -> one point -> done (both ends, and ready for the next pair). */
-export function tool(state: Tool, event: ToolEvent): { state: Tool; done?: [Pick, Pick] } {
-  if (event.type === 'toggle') return { state: { on: !state.on, first: null } };
-  if (event.type === 'model') return { state: { on: state.on, first: null } };
-  // Esc drops the pending point; with none, it puts the tool away.
-  if (event.type === 'escape') return { state: state.first ? { on: true, first: null } : IDLE };
-  if (!state.on || !event.pick) return { state };
-  if (!state.first) return { state: { on: true, first: event.pick } };
-  if (distance(state.first.point, event.pick.point) <= 1e-9) return { state };
-  return { state: { on: true, first: null }, done: [state.first, event.pick] };
-}
-
 export interface Point2 {
   x: number;
   y: number;

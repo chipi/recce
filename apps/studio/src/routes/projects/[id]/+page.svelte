@@ -17,7 +17,7 @@
   import type { Layers } from '#lib/scene.ts';
   import { PlanState } from '#lib/plan.svelte.ts';
   import { planAvailable, planOn } from '#lib/plan.ts';
-  import type { Measurement } from '#lib/measure.ts';
+  import Bench from '#lib/live/Bench.svelte';
   import SceneView from '#lib/live/SceneView.svelte';
   import Outliner from '#lib/live/Outliner.svelte';
   import PhotoPanel from '#lib/live/PhotoPanel.svelte';
@@ -51,7 +51,7 @@
   // An earlier pass is read and nothing else: what changes or publishes follows the newest.
   const earlier = info.pass !== null;
   const thumbs = thumbCache(info.id);
-  const measurer = new Measurer(store);
+  const measurer = new Measurer(store, earlier);
 
   let picked = $state<string | null>(null);
   let selectedGap = $state<string | null>(null);
@@ -125,12 +125,26 @@
   $effect(() => {
     if (!measureAsked || !measurer.available) return;
     measureAsked = false;
-    untrack(() => measurer.send({ type: 'toggle' }));
+    untrack(() => measurer.send({ type: 'open' }));
   });
   function typeLength() {
     sizeOpen = false;
-    if (!measurer.tool.on) measurer.send({ type: 'toggle' });
+    measurer.pickForSize();
   }
+  // One of the two cards at a time: the size's, over the view, or measuring's, under it.
+  $effect(() => {
+    if (measurer.bench.open) sizeOpen = false;
+  });
+  function openSize(open: boolean) {
+    if (open) measurer.send({ type: 'close' });
+    sizeOpen = open;
+  }
+  // A finished pass brings another model, and a new size another figure for every shape.
+  $effect(() => {
+    void store.fullMeshPath;
+    void store.scale;
+    untrack(() => void measurer.load());
+  });
   let fullOpen = $state(false);
   // A narrow window: the outliner and the inspector open as sheets over the scene.
   let sheet = $state<'left' | 'right' | null>(null);
@@ -151,7 +165,6 @@
       checkChosen = { label: point, n: 1 };
     }
     measureAsked = !earlier && new URLSearchParams(location.search).has('measure');
-    if (!earlier) void measurer.load();
     const mq = window.matchMedia('(max-width: 1279px)');
     const mp = window.matchMedia('(max-width: 760px)');
     const set = () => ((narrow = mq.matches), (phone = mp.matches));
@@ -161,6 +174,7 @@
     return () => {
       mq.removeEventListener('change', set);
       mp.removeEventListener('change', set);
+      measurer.dispose();
       store.dispose();
       thumbs.dispose();
       clearFrame();
@@ -205,7 +219,7 @@
     frame.commands = [
       { id: 'fit', label: 'Fit the view to the model', hint: 'F', run: () => view?.fit() },
       { id: 'markers', label: 'Print scale markers (A4, at 100%)', run: () => void api.markerSheet().catch((e) => (store.error = `No marker sheet: ${(e as Error).message}`)) },
-      { id: 'measure', label: measurer.tool.on ? 'Stop measuring' : 'Measure between two points', hint: 'M', run: () => measurer.send({ type: 'toggle' }) },
+      { id: 'measure', label: measurer.bench.open ? 'Close measuring' : 'Measure on the model', hint: 'M', run: () => measurer.send({ type: 'toggle' }) },
       { id: 'top', label: 'View from above', run: () => view?.viewFrom([0, 0, 1]) },
       { id: 'front', label: 'View from the front', run: () => view?.viewFrom([0, -1, 0.35]) },
       { id: 'side', label: 'View from the side', run: () => view?.viewFrom([1, 0, 0.35]) },
@@ -238,7 +252,7 @@
       { id: 'share', label: 'Make a share link', run: () => ((sheet = 'right'), void sharePanel?.make()) },
       { id: 'report', label: 'Open the quality report', run: () => goto(withPass(`/projects/${info.id}/report`, info.pass)) },
       { id: 'import', label: 'Add photographs', run: () => goto(`/projects/${info.id}/import`) }
-    ].filter((c) => !earlier || !['measure', 'full', 'cancel', 'share'].includes(c.id));
+    ].filter((c) => !earlier || !['full', 'cancel', 'share'].includes(c.id));
   });
 
   // Over the whole page, not inside the inspector: that is hidden in a narrow window.
@@ -253,10 +267,16 @@
   function pickPhoto(key: string | null) {
     picked = key;
   }
-  function frameMeasurement(m: Measurement) {
-    measurer.selected = m.id;
-    if (m.reconstruction === measurer.shown) view?.frame(m.a, m.b);
-    if (sheet && narrow) sheet = null;
+  // A row of "The numbers": its card, and the view on it.
+  function flyTo(id: string) {
+    measurer.select(id);
+    const m = measurer.list.find((x) => x.id === id);
+    const s = measurer.shapes.find((x) => x.id === id);
+    const ends = m ? [m.a, m.b] : Object.values(s?.shape ?? {}).flat().map((p) => p.at);
+    if ((m ?? s)?.reconstruction !== measurer.shown || !ends.length) return;
+    const low = [0, 1, 2].map((i) => Math.min(...ends.map((p) => p[i]))) as [number, number, number];
+    const high = [0, 1, 2].map((i) => Math.max(...ends.map((p) => p[i]))) as [number, number, number];
+    view?.frame(low, high);
   }
   function selectGap(g: Gap) {
     selectedGap = selectedGap === g.id ? null : g.id;
@@ -282,12 +302,15 @@
     if (e.key === 'f') view?.fit();
     else if (e.key === 'g') nextGap();
     else if (e.key === 'p') togglePlan();
-    else if (e.key === 'm' && (measurer.available || measurer.tool.on)) measurer.send({ type: 'toggle' });
+    else if (e.key === 'm' && (measurer.available || measurer.bench.open || measurer.list.length || measurer.shapes.length)) measurer.send({ type: 'toggle' });
+    else if (e.key === 'Backspace' && measurer.clicking) measurer.send({ type: 'back' });
+    // Enter on a button is that button's own.
+    else if (e.key === 'Enter' && measurer.clicking && !(t instanceof Element && t.closest('button, a, summary'))) measurer.send({ type: 'finish' });
     else if (e.key === 'c') setView({ cameras: !layers.frusta });
     else if (e.key === 'v') setView({ coverage: !(layers.cameras || layers.gaps) });
     else if (e.key === 'Escape') {
       if (measurer.form) measurer.form = null;
-      else if (measurer.tool.on) measurer.send({ type: 'escape' });
+      else if (measurer.bench.open) measurer.send({ type: 'escape' });
       else if (sheet) sheet = null;
       else if (picked) picked = null;
       else selectedGap = null;
@@ -309,15 +332,16 @@
 
 {#if comparing}<Compare3D project={info.id} pair={comparing.pair} onclose={closeCompare} />{/if}
 
-<div class={['app', sheet && `sheet-${sheet}`]}>
+<div class={['app', sheet && `sheet-${sheet}`, measurer.bench.open && 'measuring']}>
   <aside class="left scroll" aria-label="Outliner">
     <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
     <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} catalogRuns={info.detail?.runs ?? []} onruns={earlier ? undefined : () => info.reload()} pass={info.pass} {checks} />
-    {#if !earlier}<MeasurePanel {measurer} onframe={frameMeasurement} />{/if}
+    {#if !earlier}<MeasurePanel {measurer} />{/if}
   </aside>
 
   <div class="view">
-    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView} {plan} {checks} {checkChosen} oncheck={(label) => (checkOpen = label)} onchecks={(on) => (layers = { ...layers, checks: on })} {sizeOpen} {sizeDraw} sizedOn={store.scale?.reconstruction ?? null} onsize={(open) => (sizeOpen = open)}>
+    <div class="stage">
+    <SceneView bind:this={view} {store} {measurer} {thumbs} {picked} {selectedGap} {cursor} {walk} {layers} covered={!!comparing} stored={info.detail?.photo_count ?? 0} onpick={pickPhoto} onview={setView} {plan} {checks} {checkChosen} oncheck={(label) => (checkOpen = label)} onchecks={(on) => (layers = { ...layers, checks: on })} {sizeOpen} {sizeDraw} sizedOn={store.scale?.reconstruction ?? null} onsize={openSize}>
       {#snippet sizeCard()}
         <SizeCard project={info.id} pass={info.pass} sized={store.scale} checked={checks} bind:index={sizeIndex} bind:draw={sizeDraw}
           onchange={(found) => ((checks = found), void store.loadScale())}
@@ -333,6 +357,8 @@
         </button>
       {/snippet}
     </SceneView>
+    </div>
+    {#if measurer.bench.open}<div class="under"><Bench {measurer} onfly={flyTo} /></div>{/if}
     {#if store.error}
       <Banner floating ondismiss={() => (store.error = '')}>
         {store.error}
@@ -379,7 +405,13 @@
   .left, .right { background: var(--bg-panel); overflow: auto; min-width: 0; }
   .left { grid-area: left; border-right: 1px solid var(--border); }
   .right { grid-area: right; border-left: 1px solid var(--border); }
-  .view { grid-area: view; position: relative; min-width: 0; min-height: 0; }
+  .view { grid-area: view; position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .stage { flex: 1 1 0; min-height: 200px; position: relative; }
+  /* The measuring card lies under the model, and never takes more than half of the height. */
+  /* Measuring has the room of the photograph strip, which has nothing to say meanwhile. */
+  .app.measuring { grid-template-rows: minmax(0, 1fr) 0 28px; }
+  .app.measuring .timeline { display: none; }
+  .under { flex: 0 1 auto; max-height: 55%; min-height: 0; display: flex; flex-direction: column; }
   .timeline { grid-area: time; min-width: 0; min-height: 0; }
   .statusbar { grid-area: status; min-width: 0; }
   .sheethead { display: none; }

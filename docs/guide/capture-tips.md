@@ -37,10 +37,10 @@ in the scene or note one distance to type later.
 
 Use the **Action camera** or **Underwater action camera** workflow. Recce takes a GoPro, a DJI
 Osmo Action and an Insta360 for a fisheye by the maker's name. That is wrong for straightened
-pictures (a "Linear" mode): where the cameras cannot be placed as a fisheye, Recce tries a normal
-lens. To decide yourself, duplicate the workflow and set **Lens** to **Normal** or **Fisheye**.
+pictures (a "Linear" mode): where fewer than 65% of the photographs are placed as a fisheye, Recce
+also tries a normal lens and keeps the better result. To decide yourself, duplicate the workflow and set **Lens** to **Normal** or **Fisheye**.
 Another maker's camera is a fisheye where its lens name says so or you set it, and where its files
-state no focal length and a normal lens does not place them. Stills give more detail than video. If you film, move slowly: frames are read line by line,
+state no focal length and a normal lens places them badly and a fisheye better. Stills give more detail than video. If you film, move slowly: frames are read line by line,
 so fast movement bends fine detail. A video that does not name its camera is read as a normal
 lens.
 

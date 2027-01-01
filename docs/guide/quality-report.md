@@ -97,6 +97,12 @@ in a point's row. The points come in the order to mark them, each far from those
 4. Mark the same point in at least two more photographs, taken from well apart. With two, a wrong mark
    along the line of sight cannot be seen.
 
+On a surveyor's printed target (black and white in four quarters) a click near the centre is
+enough: where Recce is sure of the centre, the pending mark moves onto it and says so. **Use my
+click** takes your own place back, and **C** asks again at the pending mark. It looks at that
+photograph alone, and it stays silent on small, blurred or steeply seen targets. Look before you
+save: it can be wrong. The report counts the marks saved this way.
+
 After the first mark, a dashed line on the other photographs shows where the point can be; after the
 second, a dashed ring. Both come from your own marks and the cameras, never from the surveyed
 coordinates. They are places to look, not marks: find the point in the picture and click it.
@@ -319,6 +325,11 @@ nothing extra. The live preview does not use them: the size appears after a full
 The report then reads **Size from the photographs' GPS**, and says how far the GPS positions and
 the model typically differ, sideways and in height, and over how long a stretch. It also says if
 some photographs were left out because their position did not fit.
+
+A drone's height reading can jump between two flights. Where that keeps the positions from fitting,
+Recce uses each flight's own heights, and the report says how big the jump is. The heights above sea
+level are then not known to better than that jump. Flights are told apart by a break of more than two
+minutes between photographs, so the photographs must carry their capture time.
 
 That difference is not the error of the size. A GPS error that all positions share does not show
 in it, so the size's error is not known until you measure a distance. Measure something of known

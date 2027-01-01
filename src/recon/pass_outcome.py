@@ -15,6 +15,9 @@ COMPLETE_FROM = 0.95
 # half of them.
 TINY_SHARE = 0.1
 HANDFUL = 5
+# Two lens types whose largest models differ by no more than this share of the photographs are
+# told apart by their reprojection error (ADR-0056).
+NEAR_TIE_SHARE = 0.02
 
 PARTIAL, COMPLETE = "partial", "complete"
 PARTIAL_LEAD, POOR_LEAD = "A partial result: ", "A poor result: "

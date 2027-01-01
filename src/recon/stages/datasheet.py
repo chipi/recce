@@ -99,7 +99,13 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     if not found["usable"]:
         return [found["statement"]]
     limits = []
-    if left := len(found.get("left_out") or []):
+    small = (found.get("flights") or {}).get("not_judged", 0)
+    if small:
+        limits.append(
+            f"{_count(small)} {'was' if small == 1 else 'were'} taken in a part of the capture too"
+            " small to judge by itself; the GPS of that part was left out of the fit."
+        )
+    if (left := len(found.get("left_out") or []) - small) > 0:
         limits.append(
             f"{_count(left)} had a GPS position that does not fit where the pictures put"
             f" {'it' if left == 1 else 'them'}; left out of the fit."
@@ -109,6 +115,9 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
             "The photographs were taken along a nearly straight line: GPS does not say which way"
             " is up or north."
         )
+    # Under `metric-from-priors` the statement says it.
+    if state != "metric-from-priors" and (said := gps.jumped(found)):
+        limits.append(said)
     if state == "scaled-by-markers":
         over = found["over_markers"]
         what = "GPS gives up and north, and " if found.get("up_applied") else ""
@@ -147,6 +156,30 @@ def _focal(sfm: dict, underwater: bool) -> dict:
     return focal
 
 
+_LENS_WORDS = {"fisheye": "a fisheye lens", "normal": "a normal lens"}
+
+
+def _other_won(sfm: dict, camera: dict, unguided: str) -> str:
+    """The other lens type placed a poor pass better (ADR-0056)."""
+    tried, name = sfm["lens"], camera.get("camera")
+    subject = f"The camera is a {name}" if name else "A camera is not named by its files"
+    second = "fisheye" if "FISHEYE" in str(camera.get("model")) else "normal"
+    first = "normal" if second == "fisheye" else "fisheye"
+    before, after = tried["first_placed"], tried["placed"]
+    photos = sfm.get("photos")
+    close = abs(after - before) <= pass_outcome.NEAR_TIE_SHARE * (photos or 0)
+    how = (
+        f"placed about as many ({after}) and fits the pictures more closely"
+        if close
+        else f"placed {after}"
+    )
+    return (
+        f"{subject}: only {before} of {photos} photographs could be placed with"
+        f" {_LENS_WORDS[first]}, so {_LENS_WORDS[second]} was tried too, which {how}; that result"
+        f" is kept{unguided}."
+    )
+
+
 def _guessed_lens(sfm: dict) -> list[str]:
     """What became of a lens type the files did not state: a fisheye taken from the maker's name
     that held, cameras the live preview had tried as normal lenses first, or cameras that were
@@ -159,8 +192,13 @@ def _guessed_lens(sfm: dict) -> list[str]:
         else ""
     )
     preview = sfm.get("preview") or {}
-    saw = f"the live preview placed {preview.get('placed')} of {preview.get('photos')} photographs"
-    previewed = (sfm.get("lens") or {}).get("first_chosen_by") == "live preview"
+    count = preview.get("in_pieces") or preview.get("placed")
+    saw = f"the live preview placed {count} of {preview.get('photos')} photographs"
+    tried = sfm.get("lens") or {}
+    previewed = tried.get("first_chosen_by") == "live preview"
+    # The other type was tried because the first placed too little (ADR-0056).
+    kept_first = tried.get("kept_first") is True
+    poor_first = "placed" in tried
     found = []
     for camera in cameras:
         name = camera.get("camera")
@@ -169,13 +207,15 @@ def _guessed_lens(sfm: dict) -> list[str]:
                 f"The camera is a {name}, a fisheye by its maker's name, but was tried as a normal"
                 f" lens first, because {saw} as one."
             )
-        elif camera.get("chosen_by") == "camera maker":
+        elif camera.get("chosen_by") == "camera maker" and not kept_first:
             found.append(
                 f"The lens is treated as a fisheye because the camera is a {name}: if its"
                 " pictures are straightened this is wrong; set Lens to Normal."
             )
         elif camera.get("chosen_by") != "second try":
             continue
+        elif poor_first:
+            found.append(_other_won(sfm, camera, unguided))
         elif previewed:
             found.append(
                 f"The camera is a {name}: {saw} as a normal lens, so that was tried first, but the"
@@ -194,6 +234,14 @@ def _guessed_lens(sfm: dict) -> list[str]:
                 " photographs could not be placed that way, and were placed as a normal"
                 f" lens{unguided}."
             )
+    if kept_first:
+        kept, other = tried["tried"]
+        found.append(
+            f"Only {tried['first_placed']} of {sfm.get('photos')} photographs were placed, so the"
+            f" other lens type was tried too: as {_LENS_WORDS[other]} it placed"
+            f" {tried['second_placed']}, no"
+            f" better, and the {kept} result is kept."
+        )
     guess_held = any(c.get("chosen_by") == "camera maker" for c in cameras)
     if guess_held and preview.get("sent") is False:
         found.append(

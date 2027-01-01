@@ -34,6 +34,8 @@ export interface Mark {
   unused: string | null;
   shown: 'none' | 'line' | 'ring' | null;
   after_figure: boolean;
+  /** The program found its place, at a printed target's centre (ADR-0053). */
+  centred?: boolean;
 }
 
 export type Guide = { kind: 'line'; points: Px[] } | { kind: 'ring'; centre: Px; radius: number };
@@ -136,6 +138,12 @@ export function clicked(pending: Px | null, at: Px, loaded: boolean, detail: num
  *  another key, and where nothing can be begun. */
 export function nudged(pending: Px | null, from: Px, key: string, step: number, size: Size, loaded: boolean): Px | null {
   return pending || loaded ? nudge(pending ?? from, key, step, size) : null;
+}
+
+/** The pending mark once the centre asked about at `asked` is answered: the centre, or null where
+ *  none was found or the pending mark is no longer the one asked about. */
+export function answered(pending: Px | null, asked: Px, found: Px | null, size: Size): Px | null {
+  return found && pending === asked ? stored(found, size) : null;
 }
 
 /** What Enter or "Save mark" stores: the pending mark, on a crop that is seen. */
@@ -256,7 +264,7 @@ export interface MarkSource {
   /** The items in order, and the one to open at where none is asked for. */
   list(signal: AbortSignal): Promise<{ items: MarkItem[]; first: string | null }>;
   view(id: string, signal: AbortSignal): Promise<PointView>;
-  put(id: string, mark: { run_id: string; photo_id: string; x: number; y: number }): Promise<PointView>;
+  put(id: string, mark: { run_id: string; photo_id: string; x: number; y: number; centred?: boolean }): Promise<PointView>;
   remove(id: string, runId: string, photoId: string): Promise<PointView>;
 }
 
