@@ -11,6 +11,8 @@
   import { camerasOnly, camerasOnlyLine, distinct, productStep, progressText, toDraw, type Product } from '../products.ts';
   import { bestStand, keptStand, refit, type Stand } from '../sceneFit.ts';
   import { additions, type Addition, type AdditionStep } from '../additions.ts';
+  import RunsOnControl from '../RunsOnControl.svelte';
+  import { whatOnly } from '../runsOn.ts';
   import { hereFor } from '../programs.ts';
   import { askFor } from '../programs.svelte.ts';
   import { earlierNotes, failedMark } from '../placement.ts';
@@ -393,6 +395,8 @@
   let asking = $state.raw<Addition | null>(null);
   let adding = $state.raw<{ step: AdditionStep; job: string } | null>(null);
   let redone = $state(false);
+  let runsOnChoice = $state<string | undefined>();
+  let choosing = $state(false);
   const job = $derived(store.s.job);
   const jobRuns = $derived(job?.state === 'queued' || job?.state === 'running');
   function ask(a: Addition) {
@@ -402,7 +406,7 @@
   async function add(step: AdditionStep) {
     asking = null;
     try {
-      const got = await api.addProducts(store.id, [step]);
+      const got = await api.addProducts(store.id, [step], runsOnChoice);
       redone = got.redo;
       adding = { step, job: got.job_id };
       store.followJob(got.job_id);
@@ -691,7 +695,8 @@
     {/if}
     {#if asking}
       <div class="ask" role="dialog" aria-label="Add {asking.label.toLowerCase()}">
-        <p>{asking.confirm}</p>
+        <p>{choosing ? whatOnly(asking.confirm) : asking.confirm}</p>
+        <RunsOnControl project={store.id} add={asking.step} bind:choice={runsOnChoice} bind:shown={choosing} />
         <div>
           <button class="btn small primary" onclick={() => add(asking!.step)}>Start</button>
           <button class="btn small" onclick={() => (asking = null)}>Cancel</button>

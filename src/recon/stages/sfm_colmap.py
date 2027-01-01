@@ -17,7 +17,8 @@ with relaxed thresholds, and `measures` holds what each photograph given shows
 `images_look/`, `sparse/`, `sparse_txt/`, `working.json` with the dense stages' sizes) as one
 uncompressed tar,
 `sfm_stats` (JSON; given the input `positions`, its `gps` says what they did; `weak` says what
-the rule for photographs on few points did), and
+the rule for photographs on few points did; `placing` how often the cameras were placed and how
+far apart, ADR-0060), and
 `sfm_cameras` (JSON): the model's cameras by run and photograph and at most 20,000 of its
 points, in the frame the dense products are made in (recon.sfm.model_cameras states the axes).
 Output `rough_ply`, where the points are enough for one: the rough surface in that frame with its
@@ -156,9 +157,10 @@ def _by_photo_id(result: dict, names: list[str]) -> None:
         entry["photo"] = photo(entry.pop("name"))
     for entry in (result.get("weak") or {}).get("refused", []):
         entry["photo"] = photo(entry.pop("name"))
-    for key in ("relaxed", "one_spot"):
-        if key in result:
-            result[key] = [photo(n) for n in result[key]]
+    placing = result.get("placing") or {}
+    for holder, key in ((result, "relaxed"), (result, "one_spot"), (placing, "moved")):
+        if key in holder:
+            holder[key] = [photo(n) for n in holder[key]]
     if gps_said := result.get("gps"):
         if "left_out" in gps_said:
             gps_said["left_out"] = [photo(n) for n in gps_said["left_out"]]

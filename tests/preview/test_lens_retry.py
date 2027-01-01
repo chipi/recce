@@ -65,7 +65,8 @@ class Stand:
 
         def placing(db_path, *args, **kw):
             kinds = _kinds(db_path)
-            if "input_path" not in kw:
+            # Lens types as tried: not a continuation, nor the checking placing (ADR-0060).
+            if "input_path" not in kw and kw["options"].random_seed == sfm.SEED:
                 self.tried.append("fisheye" if "OPENCV_FISHEYE" in kinds else "normal")
                 self.raw.append(_raw_matches(db_path))
             fails = ("fisheye" if "OPENCV_FISHEYE" in kinds else "normal") in failing

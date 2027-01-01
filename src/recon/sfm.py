@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import logging
 import shutil
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,9 +23,18 @@ import numpy as np
 import pycolmap
 from PIL import Image, ImageOps
 
-from recon import gps, markers, pass_outcome, sfm_checks, sfm_diagnosis, sfm_matching, sfm_pairs
+from recon import (
+    gps,
+    markers,
+    pass_outcome,
+    sfm_checks,
+    sfm_diagnosis,
+    sfm_matching,
+    sfm_pairs,
+    sfm_placing,
+)
 from recon.preview import compute
-from recon.stages import camera_meta, memory
+from recon.stages import camera_meta, external, memory
 
 log = logging.getLogger("recon.stages")
 
@@ -34,6 +44,8 @@ ROUNDS = 3
 # Every solver that takes a seed gets this one. Threads still take turns as they like, so two runs
 # may differ; the libraries' versions are recorded with the model.
 SEED = 0
+# COLMAP starts from a pair at 16 degrees or more; the third placing asks for this.
+SECOND_START_ANGLE_DEG = 24.0
 # A path whose sideways spread is under this share (in variance: 5% of the length) of its length
 # does not say how the model is turned about it.
 NEAR_STRAIGHT = 0.0025
@@ -91,10 +103,19 @@ def stats(rec: pycolmap.Reconstruction) -> dict:
     }
 
 
-def _pipeline(threads: int) -> pycolmap.IncrementalPipelineOptions:
+def _pipeline(threads: int, turn: int = 0) -> pycolmap.IncrementalPipelineOptions:
+    """The mapper's options. `turn` 0 is the pass's own placing; 1 and 2 place the same database
+    another way (ADR-0060). A seed and a thread fewer alone leave the order of placing as it was:
+    turn 1 also chooses the next photograph by another rule, turn 2 starts from a pair at a wider
+    angle."""
     options = pycolmap.IncrementalPipelineOptions()
-    options.num_threads = threads
-    options.random_seed = SEED
+    options.num_threads = max(1, threads - min(turn, 1)) if threads > 0 else threads
+    options.random_seed = SEED + turn
+    if turn == 1:
+        method = pycolmap.ImageSelectionMethod.MAX_VISIBLE_POINTS_RATIO
+        options.mapper.image_selection_method = method
+    if turn == 2:
+        options.mapper.init_min_tri_angle = SECOND_START_ANGLE_DEG
     return options
 
 
@@ -1020,9 +1041,12 @@ def _guard(rec: pycolmap.Reconstruction, names: set[str]) -> dict[str, tuple[int
     return refused
 
 
-def _agreeing(rec: pycolmap.Reconstruction, db_path: Path) -> list[tuple[str, str, int, int]]:
+def _agreeing(
+    rec: pycolmap.Reconstruction, db_path: Path, within_px: float | None = None
+) -> list[tuple[str, str, int, int]]:
     """For each verified pair of placed photographs: their names, the matches that agree with the
-    model's two poses, and all of them. Angles between rays, so that any lens is measured alike."""
+    model's two poses (`within_px`, else AGREE_PX), and all of them. Angles between rays, so that
+    any lens is measured alike."""
     placed = {rec.image(i).name: rec.image(i) for i in rec.reg_image_ids()}
     found = []
     db = pycolmap.Database.open(db_path)
@@ -1060,7 +1084,8 @@ def _agreeing(rec: pycolmap.Reconstruction, db_path: Path) -> list[tuple[str, st
             # Where the camera only turned there is no epipolar geometry, only the turn.
             off = np.minimum(off, np.linalg.norm(x @ turn.T - y, axis=1))
             focal = min(rec.cameras[placed[n].camera_id].mean_focal_length() for n in (a, b))
-            found.append((a, b, int(np.sum(off * focal < AGREE_PX)), len(matches)))
+            limit = within_px or AGREE_PX
+            found.append((a, b, int(np.sum(off * focal < limit)), len(matches)))
     finally:
         db.close()
     return found
@@ -1142,7 +1167,12 @@ def _take_out_disagreeing(
 
 
 def _place_again(
-    rec: pycolmap.Reconstruction, db_path: Path, folder: Path, out: Path, threads: int
+    rec: pycolmap.Reconstruction,
+    db_path: Path,
+    folder: Path,
+    out: Path,
+    threads: int,
+    turn: int = 0,
 ) -> tuple[pycolmap.Reconstruction, dict[str, tuple[int, float]]]:
     """`rec` with every photograph its matches contradict taken out and, now that its neighbours
     are in the model, placed afresh; and the names that could not be."""
@@ -1154,7 +1184,7 @@ def _place_again(
         shutil.rmtree(path, ignore_errors=True)
         path.mkdir()
     rec.write(given)
-    options = _pipeline(threads)
+    options = _pipeline(threads, turn)
     options.multiple_models = False
     models = pycolmap.incremental_mapping(db_path, folder, made, options=options, input_path=given)
     again = max(models.values(), key=lambda r: r.num_reg_images(), default=None)
@@ -1330,6 +1360,7 @@ def _extend(
     out: Path,
     threads: int,
     said: dict | None = None,
+    turn: int = 0,
 ) -> tuple[pycolmap.Reconstruction, set[str], dict[str, tuple[int, float]]]:
     """`rec` continued with relaxed registration (the photographs of other pieces that share
     points with it join it), the names that joined so and the names refused because their own fit
@@ -1342,7 +1373,7 @@ def _extend(
         shutil.rmtree(path, ignore_errors=True)
         path.mkdir()
     rec.write(given)
-    options = _pipeline(threads)
+    options = _pipeline(threads, turn)
     options.multiple_models = False
     options.mapper.abs_pose_min_num_inliers = RELAXED_MIN_INLIERS
     options.mapper.max_reg_trials = 5
@@ -1823,15 +1854,25 @@ class _Placed:
 
 
 def _map(
-    db_path: Path, folder: Path, out: Path, photos: int, threads: int, lenses: dict
+    db_path: Path,
+    folder: Path,
+    out: Path,
+    photos: int,
+    threads: int,
+    lenses: dict,
+    turn: int = 0,
+    turned: dict | None = None,
 ) -> _Placed:
-    """The cameras placed from the database's matches, under the lenses it holds now."""
-    turned = sfm_checks.turning_pairs(db_path, lenses)
-    sfm_checks.refuse_without_baseline(turned)
+    """The cameras placed from the database's matches, under the lenses it holds now; `turn`
+    chooses how (`_pipeline`). `turned` is what an earlier placing of the same database found of
+    its pairs, where it is not to be asked again."""
+    if turned is None:
+        turned = sfm_checks.turning_pairs(db_path, lenses)
+        sfm_checks.refuse_without_baseline(turned)
     mapped = out / "mapped"
     shutil.rmtree(mapped, ignore_errors=True)
     mapped.mkdir()
-    models = pycolmap.incremental_mapping(db_path, folder, mapped, options=_pipeline(threads))
+    models = pycolmap.incremental_mapping(db_path, folder, mapped, options=_pipeline(threads, turn))
     pieces = sorted(models.values(), key=lambda r: r.num_reg_images(), reverse=True)
     if not pieces:
         return _Placed(turned, [], None, set(), [], set(), {})
@@ -1842,8 +1883,8 @@ def _map(
         "refused": {},
     }
     if rec.num_reg_images() < photos:
-        rec, relaxed, refused = _extend(rec, db_path, folder, out, threads, said=weak)
-    rec, contradicted = _place_again(rec, db_path, folder, out, threads)
+        rec, relaxed, refused = _extend(rec, db_path, folder, out, threads, said=weak, turn=turn)
+    rec, contradicted = _place_again(rec, db_path, folder, out, threads, turn)
     refused = {n: v for n, v in refused.items() if n not in _registered(rec)} | contradicted
     # A piece the main model has since taken in is no longer a piece of its own.
     others = [p for p in pieces[1:] if _registered(p) - _registered(rec)]
@@ -1932,6 +1973,51 @@ def _failed_solve(
     return ValueError(sfm_diagnosis.sentence_and_counts(found, placed))
 
 
+def _timed_map(
+    db_path: Path, folder: Path, out: Path, photos: int, threads: int, lenses: dict
+) -> tuple[_Placed, float]:
+    started = time.monotonic()
+    found = _map(db_path, folder, out, photos, threads, lenses)
+    return found, time.monotonic() - started
+
+
+def _checked(
+    placed: _Placed,
+    lenses: dict,
+    seconds: float,
+    *,
+    db_path: Path,
+    folder: Path,
+    out: Path,
+    photos: int,
+    threads: int,
+    on: bool,
+) -> tuple[_Placed, dict]:
+    """The placing to go on with after `placed`, which took `seconds`, and the stats' `placing`
+    (recon.sfm_placing); `placed` itself and nothing where the check is not `on`."""
+    if not on:
+        return placed, {}
+
+    def again(turn: int) -> _Placed:
+        try:
+            return _map(db_path, folder, out, photos, threads, lenses, turn, placed.turned)
+        except (external.StoppedError, external.StageKilledError, MemoryError,
+                memory.StageMemoryError):  # fmt: skip
+            raise
+        except Exception:  # the pass has a model: a check of it must not lose it
+            log.warning("placing the cameras again failed", exc_info=True)
+            return _Placed(placed.turned, [], None, set(), [], set(), {})
+
+    kept, said = sfm_placing.confirm(
+        placed,
+        again,
+        lambda rec, within: _agreeing(rec, db_path, within),
+        photos,
+        seconds,
+    )
+    return kept, {"placing": said}
+
+
 def _place(
     db_path: Path,
     folder: Path,
@@ -1945,10 +2031,12 @@ def _place(
     port: str | None,
     lens: str,
     camera_model: str | None = None,
+    check: bool = True,
 ) -> tuple[_Placed, dict, dict[int, float], dict]:
     """The cameras placed, the lenses and priors they were placed under, and the stats' `lens`
     block when it tried the second type, which it does for a guessed one that places under the
-    share of a poor pass (ADR-0056). Raises `_failed_solve` when no type places them."""
+    share of a poor pass (ADR-0056), and `placing`: with `check`, the kept type's model is placed
+    again (ADR-0060). Raises `_failed_solve` when no type places them."""
     guessed = _guessed(groups)
     previewed = _tried_first(groups)
     second_type = _second_type(groups) if lens == "auto" else None
@@ -1961,11 +2049,17 @@ def _place(
             guessed=guessed, camera_model=camera_model, differ=len(cameras) > 1,
         )  # fmt: skip
 
-    placed = _map(db_path, folder, out, photos, threads, lenses)
+    mapping = functools.partial(_timed_map, folder=folder, out=out, photos=photos, threads=threads)
+    checked = functools.partial(
+        _checked, db_path=db_path, folder=folder, out=out, photos=photos, threads=threads, on=check
+    )
+
+    placed, seconds = mapping(db_path, lenses=lenses)
     failed = _failed(placed, photos)
     # A handful is poor too; a guessed lens type that places too little is tried as the other.
     if not failed and (not second_type or len(placed.main) >= pass_outcome.POOR_BELOW * photos):
-        return placed, lenses, priors, {}
+        placed, placing = checked(placed, lenses, seconds)
+        return placed, lenses, priors, placing
     found = diagnose(db_path, placed) if failed else None
     if not second_type:
         raise _failed_solve(out, db_path, found, placed.rec)
@@ -1979,9 +2073,9 @@ def _place(
     shutil.copyfile(db_path, second)
     again_lenses, again_priors = _relens(second, groups, to, changed, port, threads)
     try:
-        again = _map(second, folder, out, photos, threads, again_lenses)
+        again, again_seconds = mapping(second, lenses=again_lenses)
     except ValueError:  # no baseline under this lens, where the first one saw some
-        again = _Placed({}, [], None, set(), [], set(), {})
+        again, again_seconds = _Placed({}, [], None, set(), [], set(), {}), 0.0
     if failed and _failed(again, photos):
         both = diagnose(second, again)
         second.unlink()
@@ -1998,11 +2092,13 @@ def _place(
             group["chosen_by"] = mark
         block |= {"solved_as": tried[0], "kept_first": True}
         block |= {"first_placed": len(placed.main), "second_placed": len(again.main)}
-        return placed, lenses, priors, {"lens": block}
+        placed, placing = checked(placed, lenses, seconds)
+        return placed, lenses, priors, {"lens": block} | placing
     second.replace(db_path)
     if not failed:
         block |= {"first_placed": len(placed.main), "placed": len(again.main)}
-    return again, again_lenses, again_priors, {"lens": block}
+    again, placing = checked(again, again_lenses, again_seconds)
+    return again, again_lenses, again_priors, {"lens": block} | placing
 
 
 def _matched_database(
@@ -2099,6 +2195,7 @@ def build_from_images(
     extract_threads: int | None = None,
     borrow_lens: bool | str = True,
     upgrade_lens: bool = True,
+    check_placing: bool = True,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -2130,8 +2227,9 @@ def build_from_images(
     `borrow_lens` starts photographs that say nothing as a known camera of their size, their
     borrowed focal length no prior to COLMAP (`"trusted"`: a prior, for comparison), and
     `upgrade_lens` gives a SIMPLE_RADIAL camera OPENCV in the last adjustment where the
-    photographs tell it, unless `camera_model` names one (ADR-0057). Both are for comparison, not
-    settings a person has."""
+    photographs tell it, unless `camera_model` names one (ADR-0057). `check_placing` places the
+    cameras a second time and a third where the two differ (`placing` in the result, ADR-0060).
+    All three are for comparison, not settings a person has."""
     lens = LENS_ALIASES.get(lens, lens)
     hw = compute.current()
     threads = threads or hw.threads
@@ -2163,7 +2261,7 @@ def build_from_images(
     reordered = _tried_first(groups)
     placed, lenses, priors, second = _place(
         db_path, folder, out, len(images), threads, groups, lenses, priors, matched["pairs"],
-        port, lens, camera_model,
+        port, lens, camera_model, check_placing,
     )  # fmt: skip
     rec, main, others, turned = placed.rec, placed.main, placed.others, placed.turned
     relaxed, refused = placed.relaxed & main, placed.refused

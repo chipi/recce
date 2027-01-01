@@ -108,6 +108,25 @@ from earlier runs, and may wait up to 30 seconds for a faster node about to be f
 first free node that can run it takes it. The rule is
 [ADR-0008](../adr/ADR-0008-tasks-go-to-the-node-that-finishes-first.md).
 
+### Pick the computer yourself
+
+With two or more nodes, the step where you confirm a pass has **Runs on**: **Automatic**, or one
+node, each marked free, busy, paused, offline or on battery. The project remembers your choice.
+Every later pass of it uses it: **Try again**, an added product and a pass started from the phone
+too.
+
+- What the chosen node cannot make is said before you start, and another node makes that step.
+  A dense mesh that will come out smaller there is said too.
+- While the node is busy, paused, resting, offline or unpaired, the pass waits and says so. Press
+  **Continue on Automatic** to let any node finish it.
+- If the step runs out of memory or fails on the node in a way another node may not, another node
+  tries it, and the step says so.
+- A node you have unpaired or reset is no longer there at the next pass: you are told, and it
+  runs on Automatic.
+
+On a shared server you can pick only a node that takes your work
+([ADR-0059](../adr/ADR-0059-a-pass-may-name-its-render-node.md)).
+
 ## Invite another Studio
 
 As the server's owner, on **Render nodes**:

@@ -4,6 +4,7 @@
   import { saysAttempt } from '../workflows.ts';
   import { saysWaiting } from '../usage.ts';
   import { waitingFor } from '../pass.ts';
+  import { waitsForNode } from '../runsOn.ts';
   import Icon from '../Icon.svelte';
   import ProductIcon from '../ProductIcon.svelte';
   import CheckCircle from 'phosphor-svelte/lib/CheckCircleIcon';
@@ -19,8 +20,9 @@
     stages = [],
     error = null,
     warnings = [],
-    oncancel
-  }: { state: JobState; progress: number; stages?: JobStage[]; error?: string | null; warnings?: string[]; oncancel?: () => Promise<unknown> } = $props();
+    oncancel,
+    onautomatic
+  }: { state: JobState; progress: number; stages?: JobStage[]; error?: string | null; warnings?: string[]; oncancel?: () => Promise<unknown>; onautomatic?: () => Promise<unknown> } = $props();
   // What a stage already says under itself is not said again below.
   const rest = $derived(warnings.filter((w) => !stages.some((s) => s.warning === w)));
   let cancelling = $state(false);
@@ -65,6 +67,9 @@
   {/if}
   {#if jobState === 'queued' || jobState === 'running'}
     {#each waitingFor(stages) as w (w)}<p class="note warned">{w}</p>{/each}
+  {/if}
+  {#if onautomatic && (jobState === 'queued' || jobState === 'running') && waitsForNode(stages)}
+    <button class="btn small stop" type="button" onclick={() => onautomatic()}>Continue on Automatic</button>
   {/if}
   {#each rest as w, i (i)}<p class="note warned">{w}</p>{/each}
   {#if error}<p class={['note', jobState !== 'cancelled' && 'err']}>{error}</p>{/if}

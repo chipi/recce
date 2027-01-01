@@ -127,7 +127,7 @@ def _place(tmp_path, chosen_by: str | None, first: str, lens="auto", camera_mode
     (tmp_path / "database.db").write_bytes(b"")
     placed, _, _, block = sfm._place(
         tmp_path / "database.db", tmp_path, tmp_path, 571, 4, groups, {"kind": first}, {}, 100,
-        None, lens, camera_model,
+        None, lens, camera_model, check=False,
     )  # fmt: skip
     return len(placed.main), groups[0]["chosen_by"], block.get("lens")
 

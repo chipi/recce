@@ -20,7 +20,7 @@ from recon import pointcloud
 from recon.project import Project, library
 from recon.project.store import MADE_WITH_FILE, VIEW_COPIES
 from recon.service import phone_copies, renditions
-from recon.stages import STAGES
+from recon.stages import STAGES, memory
 
 # The catalogue's product steps: the stage that makes each, and the product names it yields.
 STAGE_OF = {"fused": "mesh/tsdf", "dense": "mesh/openmvs", "splat": "splat/brush"}
@@ -86,6 +86,15 @@ def need_gb(stage: str, size: tuple[int, int, int], params: dict) -> float:
     if pixels and stage == "sfm/colmap":
         own["image_pixels"] = pixels
     return STAGES[stage].least_gb(photos, long_side, own)
+
+
+def full_gb(size: tuple[int, int, int], params: dict, has_depth: bool) -> float:
+    """What the dense mesh takes at the asked size; a node with less makes it smaller."""
+    stage = STAGES["mesh/openmvs"]
+    photos, long_side, _ = size
+    own = {k: v for k, v in params.items() if k in stage.params}
+    asked = memory.dense_sizes(has_depth, long_side)["mesh_dense"] | own
+    return stage.memory_gb(photos, long_side, asked)
 
 
 def _holds(node: dict, need: float) -> bool:
