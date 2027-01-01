@@ -262,3 +262,25 @@ def test_a_member_may_name_only_a_node_that_takes_members_work(fleet):
         fleet.job(node="id-old", member="mem")
     listed = {n["name"]: n["nameable"] for n in fleet.coord.nodes("mem")}
     assert listed == {"x3": True, "old": False}
+
+
+def test_a_posted_job_keeps_its_node_until_it_is_told_not_to(api):
+    client, coord = api
+    _register(coord, "x3")
+    client.headers["Authorization"] = "Bearer owner-studio"
+    photo = b"\xff\xd8\xffa photograph"
+    sha = hashlib.sha256(photo).hexdigest()
+    assert client.put(f"{B}/blobs/{sha}", content=photo).status_code == 201
+    body = {"kind": "full_pass", "recipe": "e2e-1",
+            "inputs": {"working_images": [{"run_id": "r", "photo_id": "1", "sha256": sha}]},
+            "params": {"products": [], "node": "id-x3"}}  # fmt: skip
+
+    made = client.post(f"{B}/jobs", json=body)
+
+    assert made.status_code == 200, made.text
+    assert "warnings" not in made.json() or "node" not in str(made.json()["warnings"])
+    job = f"{B}/jobs/{made.json()['job_id']}"
+    assert client.get(job).json()["node"]["name"] == "x3"
+    assert client.post(f"{job}/automatic").status_code == 200
+    assert "node" not in client.get(job).json()
+    assert client.post(f"{job}/automatic").status_code == 409
