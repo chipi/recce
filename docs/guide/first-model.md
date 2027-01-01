@@ -134,7 +134,7 @@ When the pass is done, the **Live** tab shows the dense mesh under **Dense**.
 
 ## 9. Read the report
 
-Open the **Report** tab. Read **What it does not know** first: the size is unknown unless printed
+Open the **Report** tab. Open **All the details** and read **What it does not know**: the size is unknown unless printed
 markers, a known distance or GPS positions set it. The list
 [**Before the next pass**](quality-report.md#before-the-next-pass) says what to photograph next.
 [Read the quality report](quality-report.md) explains every part.

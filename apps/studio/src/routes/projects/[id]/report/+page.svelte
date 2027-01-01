@@ -85,6 +85,7 @@
   onMount(() => {
     const ctrl = new AbortController();
     try {
+      details = localStorage.getItem(DETAILS) === 'open';
       numbers = localStorage.getItem(NUMBERS) === 'open' || location.hash === '#check-points' || location.hash === '#scale-bars';
     } catch {
       numbers = false;
@@ -124,6 +125,17 @@
       /* private window: the choice lasts this visit */
     }
   }
+  // What the page does not say at once: folded, the choice remembered.
+  let details = $state(false);
+  const DETAILS = 'recce.studio.report.details';
+  function keepDetails(open: boolean) {
+    details = open;
+    try {
+      localStorage.setItem(DETAILS, open ? 'open' : '');
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
+  }
   async function toNumbers(at: 'points' | 'bars') {
     keep(true);
     await tick();
@@ -154,10 +166,7 @@
   });
 </script>
 
-<Page title="Quality report" lede="What this reconstruction is, what it is fit for and what it does not know. Every line comes from the reconstruction's datasheet.">
-  {#snippet actions()}
-    {#if sheet}<button class="btn" onclick={() => (raw = !raw)} aria-pressed={raw}><ProductIcon name="datasheet" on={raw} /><span>{raw ? 'Hide' : 'Show'} the datasheet</span></button>{/if}
-  {/snippet}
+<Page title="Quality report">
 
   {#if error}
     <Banner>
@@ -190,41 +199,17 @@
       </details>
     </section>
 
-    <div class="cols">
-      <article class="doc">
-        <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
-        <h2>{scaleShort(scaleState, fromGps(sized, sheet))}</h2>
+    <div class="plain">
         <OutcomeBadge outcome={sheet.outcome} products={sheet.product_states} />
         {#if sheet.outcome?.state === 'partial'}<p class={['why', sheet.outcome.poor ? 'err' : 'warn']}>{sheet.outcome.reasons.join('; ')}</p>{/if}
         {#if made}<p class="why warn">{made}</p>{/if}
-        {#if statement}<p class="lead">{statement}</p>{/if}
         <PlacementLine project={info.id} registration={reg} outcome={sheet.outcome} link={!info.pass} />
 
-        <!-- The point of the report: said before any number. -->
-        <section class="unknown" aria-label="What it does not know">
-          <h3>What it does not know</h3>
-          {#if limits.length}
-            <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
-          {:else if !checked?.given}
-            <p class="note">The datasheet lists no limits.</p>
-          {/if}
-        </section>
-
-        {#if hasSheet}<SheetPhotos project={info.id} pass={info.pass} />{/if}
-
-        <h3>What it holds</h3>
-        <dl class="kv">
-          {#if reg}
-            <dt>Photographs joined</dt><dd>{reg.registered ?? 0} / {reg.photos ?? 0}</dd>
-            {#if typeof (reg.pieces ?? reg.components) === 'number'}<dt>Pieces</dt><dd>{reg.pieces ?? reg.components}{#if reg.component_sizes?.length} <span class="unit">({reg.component_sizes.join(', ')} photographs)</span>{/if}</dd>{/if}
-          {/if}
-          {#if mesh?.triangles}<dt><span class="of"><ProductIcon name="mesh" /></span>Mesh</dt><dd>{mesh.triangles.toLocaleString()} <span class="unit">triangles</span></dd>{/if}
-          {#if mesh?.depth_maps}<dt>Depth maps fused</dt><dd>{mesh.depth_maps}</dd>{/if}
-          {#if size}<dt>Extent</dt><dd>{size.join(' × ')} <span class="unit">{factor === null ? 'model units' : 'm'}</span></dd>{/if}
-          {#if frameDoc?.name}<dt>Frame</dt><dd>{frameDoc.name}, up {frameDoc.up ?? frameDoc.axes?.up ?? 'unknown'}</dd>{/if}
-        </dl>
-
-        <h3>What to shoot next</h3>
+        {#if ready?.measured.length}
+          <h2>What is wrong</h2>
+          <ol class="findings">{#each ready.measured as f (f.id)}{@render finding(f)}{/each}</ol>
+        {/if}
+        <h2>What next?</h2>
         {#if !full}
           {#if open.length}
             <ol class="gaps">
@@ -268,23 +253,51 @@
             <ul class="limits" aria-label="Fixed since the pass before">{#each plan.fixed as f (f.id)}<li>Fixed, {f.number}: {f.do}</li>{/each}</ul>
           {/if}
           {#if plan.note}<p class="note">{plan.note}</p>{/if}
-          <p class="note">{plan.cannot_tell.join(' ')}</p>
           {#if plan.things.length}<p class="note"><a href={`/projects/${info.id}?plan=1`}>Open the plan on the model</a></p>{/if}
         {/if}
+      {#if findingsFailed}<p class="note">The findings of the full pass did not load: {findingsFailed}</p>{/if}
+    </div>
+
+    <details class="numbers all" open={details} ontoggle={(e) => keepDetails(e.currentTarget.open)}>
+      <summary>All the details{#if limits.length}<span class="count">{limits.length} {limits.length === 1 ? 'thing' : 'things'} this model does not know</span>{/if}</summary>
+      <div class="cols">
+        <article class="doc">
+        <p class="kicker mono">{[sheet.kind === 'full' ? 'Full pass' : 'Preview', typeof sheet.made_at === 'string' ? when(sheet.made_at) : '', typeof sheet.reconstruction === 'string' ? sheet.reconstruction : ''].filter(Boolean).join(' · ')}</p>
+        <h2>{scaleShort(scaleState, fromGps(sized, sheet))}</h2>
+        {#if statement}<p class="lead">{statement}</p>{/if}
+        <!-- The point of the report: said before any number. -->
+        <section class="unknown" aria-label="What it does not know">
+          <h3>What it does not know</h3>
+          {#if limits.length}
+            <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
+          {:else if !checked?.given}
+            <p class="note">The datasheet lists no limits.</p>
+          {/if}
+          {#if plan?.cannot_tell.length}<p class="note">{plan.cannot_tell.join(' ')}</p>{/if}
+        </section>
+
+        {#if hasSheet}<SheetPhotos project={info.id} pass={info.pass} />{/if}
+
+        <h3>What it holds</h3>
+        <dl class="kv">
+          {#if reg}
+            <dt>Photographs joined</dt><dd>{reg.registered ?? 0} / {reg.photos ?? 0}</dd>
+            {#if typeof (reg.pieces ?? reg.components) === 'number'}<dt>Pieces</dt><dd>{reg.pieces ?? reg.components}{#if reg.component_sizes?.length} <span class="unit">({reg.component_sizes.join(', ')} photographs)</span>{/if}</dd>{/if}
+          {/if}
+          {#if mesh?.triangles}<dt><span class="of"><ProductIcon name="mesh" /></span>Mesh</dt><dd>{mesh.triangles.toLocaleString()} <span class="unit">triangles</span></dd>{/if}
+          {#if mesh?.depth_maps}<dt>Depth maps fused</dt><dd>{mesh.depth_maps}</dd>{/if}
+          {#if size}<dt>Extent</dt><dd>{size.join(' × ')} <span class="unit">{factor === null ? 'model units' : 'm'}</span></dd>{/if}
+          {#if frameDoc?.name}<dt>Frame</dt><dd>{frameDoc.name}, up {frameDoc.up ?? frameDoc.axes?.up ?? 'unknown'}</dd>{/if}
+        </dl>
+
         {#if full || findings}
           <h3>What the pass found</h3>
-          {#if findingsFailed}
-            <p class="note">The findings of the full pass did not load: {findingsFailed}</p>
-          {:else if findings?.state === 'computing'}
+          {#if findings?.state === 'computing'}
             <p class="note" role="status">Reading the full pass and its photographs for findings. A large set takes a few minutes.</p>
           {/if}
           {#if ready?.rerun}<p class="note">{ready.rerun}</p>{/if}
           {#if ready && (ready.measured.length || ready.unchecked.length || ready.possible.length)}
-            {#if ready.measured.length}
-              <ol class="findings">{#each ready.measured as f (f.id)}{@render finding(f)}{/each}</ol>
-            {:else}
-              <p class="note">Nothing checked on real sets was found.</p>
-            {/if}
+            {#if !ready.measured.length}<p class="note">Nothing checked on real sets was found.</p>{/if}
             {#if ready.unchecked.length}
               <details class="unchecked">
                 <summary>{UNCHECKED_TITLE} ({ready.unchecked.length})</summary>
@@ -305,6 +318,7 @@
             <ul class="limits">{#each ready.not_computed as n (n.what)}<li>{n.what}: {n.why}</li>{/each}</ul>
           </details>
         {/if}
+          <button class="btn small" onclick={() => (raw = !raw)} aria-pressed={raw}><ProductIcon name="datasheet" on={raw} /><span>{raw ? 'Hide' : 'Show'} the datasheet</span></button>
       </article>
 
       <aside class="stamps" aria-label="Readiness">
@@ -312,7 +326,7 @@
         {#each list as s (s.id)}<StampCard stamp={s} />{/each}
         <p class="note">Each stamp is a rule over the datasheet, stated beside it; none is a judgement.</p>
       </aside>
-    </div>
+      </div>
 
     {#if raw}
       <section class="raw" aria-label="The datasheet">
@@ -320,9 +334,16 @@
         <dl class="kv">{#each flat(sheet).filter(([k]) => k !== 'sfm.upright.confidence') as [k, v] (k)}<dt class="mono">{k}</dt><dd>{v}</dd>{/each}</dl>
       </section>
     {/if}
-  {/if}
-
   {#if info.detail?.history?.length}
+    <section class="hist" aria-label="History">
+      <h3>History</h3>
+      <ul>
+        {#each info.detail.history as h, i (i)}<li><span class="mono faint">{when(h.at)}</span><span>{h.what}</span></li>{/each}
+      </ul>
+    </section>
+  {/if}
+    </details>
+  {:else if info.detail?.history?.length}
     <section class="hist" aria-label="History">
       <h3>History</h3>
       <ul>
@@ -346,6 +367,11 @@
   .size h2 { font-size: var(--fs-2xl); font-weight: 600; }
   .sizebox { border: 1px solid var(--border); border-radius: var(--r-3); overflow: hidden; min-width: 0; }
   .numbers { border: 1px solid var(--border); border-radius: var(--r-3); }
+  .plain { margin: var(--sp-4) 0 var(--sp-6); max-width: 720px; font-size: var(--fs-xl); line-height: 1.5; }
+  .plain h2 { margin: var(--sp-6) 0 var(--sp-2); }
+  .plain:empty { display: none; }
+  .all .cols, .all .raw, .all .hist { padding: 0 var(--sp-4) var(--sp-4); }
+  .count { margin-left: var(--sp-3); font-weight: 400; font-size: var(--fs-md); color: var(--text-dim); }
   .numbers > summary { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-lg); font-weight: 600; }
   .tables { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); padding: 0 var(--sp-4) var(--sp-4); }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--sp-8); align-items: start; }

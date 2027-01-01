@@ -1,7 +1,8 @@
 # Read the quality report
 
 The **Report** tab of a project says what the reconstruction is, what it is fit for and what it
-does not know. Every line comes from the reconstruction's datasheet. **Show the datasheet** lists
+does not know. It opens with one picture and one sentence; the rest is folded under **The numbers**
+and **All the details**. Every line comes from the reconstruction's datasheet. **Show the datasheet**, at the end of the details, lists
 the raw values.
 
 The preview writes a datasheet when a run ends; a full pass writes a fuller one.

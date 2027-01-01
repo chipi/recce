@@ -42,6 +42,10 @@ Honesty rules:
 - A paired phone gets the count, the worst and one length, with no end made of a hand mark, and no
   button that changes anything. The known lengths of bars are the Studio owner's.
 
+- **The rest of the report is folded** under "All the details" (owner, 2027-01-01). In view stay the
+  picture, what is wrong and what to do next. The folded line says how many things the model does not
+  know, and a failure to load is said in view: folding hides no problem.
+
 ## Alternatives considered
 
 - **A map of the points**, with a shape and a colour for control, check and far points. It needs the

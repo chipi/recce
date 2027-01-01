@@ -169,6 +169,11 @@ The Report opens with **Can I trust a length on this model?**
   out**, **Keep it** and **Close**.
 - **The numbers**, folded, the choice remembered: the tested lengths (a row draws its length), the
   check points and the scale bars.
+- **Below it, in view:** what is wrong, where a pass is incomplete or a finding checked on real sets
+  stands; and **What next?**, the plan before the next pass.
+- **All the details**, folded, the choice remembered, its line saying how many things the model does
+  not know: where the size comes from, what the model does not know, what it holds, what the pass
+  found and did not assess, the four stamps, the datasheet and the history.
 - A phone width stacks the picture over the text with buttons full width. A paired phone has the
   sentences and **Show me**, and no button that changes the project.
 - The Live page's toolbar has **Size**: the same card over the model.
