@@ -9,7 +9,8 @@ The rules:
 - Triangles crossing the outline are cut there; one standing square to the base plane counts
   whole when its centre is inside, and not when it is on the line.
 - Floaters: pieces not joined to one another are compared by the area they have inside; a piece
-  under 2 % of the largest is dropped.
+  under 2 % of the largest is dropped. Which of the remaining pieces is counted is
+  recon.shapes.joined's.
 """
 
 from __future__ import annotations
@@ -86,6 +87,7 @@ class Inside:
     share: np.ndarray
     area: np.ndarray
     flat: np.ndarray
+    piece: np.ndarray  # which joined piece each is of
     dropped: float  # the floaters' area
 
 
@@ -185,28 +187,32 @@ def inside_of(mesh: Mesh, outline: Outline) -> Inside:
     index, share, area, flat = (np.concatenate(column) for column in zip(*found, strict=True))
     if not area.sum() > 0:
         raise RefusedError("no_surface")
-    keep = _joined(mesh.triangles[index], len(mesh.vertices), area)
-    return Inside(index[keep], share[keep], area[keep], flat[keep], float(area[~keep].sum()))
+    piece = _pieces(mesh.triangles[index], len(mesh.vertices))
+    sizes = np.bincount(piece, area)
+    keep = sizes[piece] >= FLOATER_SHARE * sizes.max()
+    return Inside(
+        index[keep], share[keep], area[keep], flat[keep], piece[keep], float(area[~keep].sum())
+    )
 
 
-def _joined(triangles: np.ndarray, vertices: int, area: np.ndarray) -> np.ndarray:
-    """Which triangles are not of a floater."""
+def _pieces(triangles: np.ndarray, vertices: int) -> np.ndarray:
+    """For each triangle, which set joined through shared vertices it is of."""
     rows = np.concatenate([triangles[:, 0], triangles[:, 1]])
     columns = np.concatenate([triangles[:, 1], triangles[:, 2]])
     links = coo_matrix((np.ones(len(rows), np.int8), (rows, columns)), shape=(vertices, vertices))
     _, piece = connected_components(links, directed=False)
-    piece = piece[triangles[:, 0]]
-    sizes = np.bincount(piece, area)
-    return sizes[piece] >= FLOATER_SHARE * sizes.max()
+    return piece[triangles[:, 0]]
 
 
 @dataclass(frozen=True)
 class HeightGrid:
     """Cells of side `cell` whose centres are inside a shape: `top` is the highest surface over
-    each (NaN: none), and each counts for `cell_area`, so that they add up to the shape's."""
+    each and `bottom` the lowest (NaN: none), and each counts for `cell_area`, so that they add
+    up to the shape's."""
 
     inside: np.ndarray
     top: np.ndarray
+    bottom: np.ndarray
     cell: float
     cell_area: float
 
@@ -233,7 +239,7 @@ def height_grid(
     )
     if not inside.any():
         raise RefusedError("too_thin")
-    top = np.full(nx * ny, -np.inf)
+    top, bottom = np.full(nx * ny, -np.inf), np.full(nx * ny, np.inf)
     origin = np.array([x0, y0])
     for at in range(0, len(triangles), _CHUNK):
         tri = local[triangles[at : at + _CHUNK]]
@@ -266,9 +272,11 @@ def height_grid(
             t = (a[:, 0] * q[:, 1] - a[:, 1] * q[:, 0]) / det
             good &= (s >= -1e-9) & (t >= -1e-9) & (s + t <= 1 + 1e-9)
             height = z[:, 0] + s * (z[:, 1] - z[:, 0]) + t * (z[:, 2] - z[:, 0])
-            np.maximum.at(top, (iy * nx + ix)[good], height[good])
-    top = np.where(np.isfinite(top), top, np.nan).reshape(ny, nx)
-    return HeightGrid(inside, top, cell, shape.area / int(inside.sum()))
+            at_cell, height = (iy * nx + ix)[good], height[good]
+            np.maximum.at(top, at_cell, height)
+            np.minimum.at(bottom, at_cell, height)
+    top, bottom = (np.where(np.isfinite(g), g, np.nan).reshape(ny, nx) for g in (top, bottom))
+    return HeightGrid(inside, top, bottom, cell, shape.area / int(inside.sum()))
 
 
 def corner_pull(uv: np.ndarray) -> np.ndarray:
@@ -276,27 +284,51 @@ def corner_pull(uv: np.ndarray) -> np.ndarray:
     return np.linalg.norm(np.roll(uv, -1, axis=0) - np.roll(uv, 1, axis=0), axis=1) / 2
 
 
-def holes_of(outline: Outline, grid: HeightGrid) -> dict:
-    """Where the outline has no surface, as a mask no larger than MASK_SIDE cells a side, in the
-    model's frame: cell (row, column) is the square at origin + column*cell*u + row*cell*v.
-    `empty` is runs of [row, first column, how many]; a cell is empty where any part of it is."""
+def drawn_of(outline: Outline, grid: HeightGrid) -> dict:
+    """What is counted and what is not, to be drawn: masks no larger than MASK_SIDE cells a side
+    on the base plane, in the model's frame. Cell (row, column) is the square at
+    origin + column*cell*u + row*cell*v. `empty` is runs of [row, first column, how many]; a cell
+    is empty where any part of it has no counted surface. `counted` is runs of [row, first column,
+    heights along `normal`]; a cell is counted where at least half of what is inside the outline
+    has a surface, and its height is the highest there."""
     empty = grid.inside & np.isnan(grid.top)
     ny, nx = empty.shape
     k = max(1, math.ceil(max(nx, ny) / MASK_SIDE))
-    padded = np.zeros((-(-ny // k) * k, -(-nx // k) * k), bool)
-    padded[:ny, :nx] = empty
-    small = padded.reshape(padded.shape[0] // k, k, padded.shape[1] // k, k).any(axis=(1, 3))
-    edges = np.diff(np.pad(small.astype(np.int8), ((0, 0), (1, 1))), axis=1)
-    rows, start = np.nonzero(edges == 1)
-    _, end = np.nonzero(edges == -1)
+    shape = (-(-ny // k), -(-nx // k))
+
+    def blocks(values: np.ndarray, fill) -> np.ndarray:
+        padded = np.full((shape[0] * k, shape[1] * k), fill, values.dtype)
+        padded[:ny, :nx] = values
+        return padded.reshape(shape[0], k, shape[1], k)
+
+    small = blocks(empty, False).any(axis=(1, 3))
+    inside = blocks(grid.inside, False).sum(axis=(1, 3))
+    filled = blocks(grid.filled, False).sum(axis=(1, 3))
+    top = blocks(np.where(grid.filled, grid.top, -np.inf), -np.inf).max(axis=(1, 3))
+    counted = (filled > 0) & (2 * filled >= inside)
+    places = max(0, 2 - math.floor(math.log10(grid.cell * k)))
     x0, y0 = outline.shape.bounds[:2]
     plane = outline.plane
     return {
         "origin": (plane.origin + x0 * plane.e1 + y0 * plane.e2).tolist(),
         "u": plane.e1.tolist(),
         "v": plane.e2.tolist(),
+        "normal": plane.normal.tolist(),
+        "base": plane.origin.tolist(),
+        "band": outline.band,
         "cell": grid.cell * k,
-        "nx": small.shape[1],
-        "ny": small.shape[0],
-        "empty": [[int(r), int(a), int(b - a)] for r, a, b in zip(rows, start, end, strict=True)],
+        "nx": shape[1],
+        "ny": shape[0],
+        "empty": [[r, a, b - a] for r, a, b in _runs(small)],
+        "counted": [
+            [r, a, [round(h, places) for h in top[r, a:b].tolist()]] for r, a, b in _runs(counted)
+        ],
     }
+
+
+def _runs(mask: np.ndarray) -> list[tuple[int, int, int]]:
+    """(row, first column, one past the last) of each run of a mask."""
+    edges = np.diff(np.pad(mask.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+    rows, start = np.nonzero(edges == 1)
+    _, end = np.nonzero(edges == -1)
+    return [(int(r), int(a), int(b)) for r, a, b in zip(rows, start, end, strict=True)]

@@ -44,6 +44,14 @@ REASONS = {
     "up_unknown": "Which way is up is not known for this model, so this cannot be measured.",
     "up_not_checked": "Which way up this mesh stands was not checked, so this cannot be"
     " measured on it.",
+    "floor_needed": "Which way up this mesh stands was not checked: click three spots of floor,"
+    " and it is taken as level.",
+    "not_joined": "{share} of the outline has only a surface that is not joined to the one your"
+    " clicks are on, so it cannot be told what belongs. Click the corners on one surface.",
+    "lies_twice": "Over {share} of the outline the surface lies over itself, as under a roof or an"
+    " overhang, so no figure would be right.",
+    "big_hole": "One hole in the surface is too wide against the outline: what stands or lies in"
+    " it cannot be guessed.",
     "rough_preview": "Measuring this needs a finished full model; the quick preview is too rough.",
     "points_or_splat": "Measuring this needs a surface: a point cloud or a splat has none. Show a"
     " mesh and click on that.",
@@ -69,13 +77,22 @@ REASONS = {
 NOTES = {
     "picking_assumed": "How exactly the spots were picked was not recorded; a typical pick is"
     " assumed.",
-    "holes": "{share} of the outline has no surface under it and is not counted.",
-    "holes_range": "{share} of the outline has no surface under it, so a range is given. It covers"
-    " the holes, your clicks and, where that is known, how sure the size is.",
+    "holes": "{share} of the outline has no surface to count.",
+    "holes_range": "{share} of the outline has no surface to count, so a range is given. Each hole"
+    " is filled level with the surface round it; a deeper pit or a higher peak inside a hole is"
+    " not covered. The range also covers your clicks and, where that is known, how sure the size"
+    " is.",
     "floaters_dropped": "Small loose pieces floating apart from the surface were left out.",
-    "surfaces_overlap": "Surfaces lie over one another inside the outline and are all counted.",
-    "rough_surface": "The surface is rough, so this is the area of a smoothed copy; a finer model"
-    " would give more.",
+    "another_surface": "Another surface lies above or below this one; only the one your clicks"
+    " are on is counted.",
+    "not_joined": "Part of the inside of the outline has only a surface that is not joined to the"
+    " one your clicks are on; it is not taken for that surface.",
+    "surfaces_overlap": "In places the surface lies over itself, as under a roof or an overhang,"
+    " so there is no plus-or-minus.",
+    "joined_unsure": "It could not be told which surface your clicks are on: the largest inside"
+    " the outline was taken, and there is no plus-or-minus.",
+    "rough_surface": "The surface is rough. The model's own surface measures {own}; this is"
+    " {smooth}, of a smoothed copy.",
     "plane_upright": "The surface picked is upright, so this is the distance from it.",
     "near_level": "The surface is level to within what the picks can tell.",
     "near_parallel": "The two surfaces are parallel to within what the picks can tell.",
@@ -88,7 +105,8 @@ NOTES = {
     "shorter_way": "The cut line closes on itself: the shorter way round is given.",
     "outline_upright": "The outline stands upright, so it has no area seen from above.",
     "up_estimated": "Which way is up is an estimate, so level and upright are close and not exact.",
-    "up_not_checked": REASONS["up_not_checked"],
+    "up_not_checked": "No area seen from above: which way up this mesh stands was not checked."
+    " Click three spots of floor to have it.",
     "level_unknown": "No area seen from above: "
     + REASONS["level_unknown"][0].lower()
     + REASONS["level_unknown"][1:],
@@ -109,18 +127,19 @@ _SIZE = "how sure the size is"
 _NOT_MODEL = "not how close the model is to the real thing"
 
 
-def covers(kind: str, sized: bool, notes: set[str]) -> str:
-    """What the plus-or-minus of a shape's figures covers."""
-    if kind == "angle":
-        inside = [_PICKS, "how level the floor is"]
-    elif kind == "section":
+def covers(kind: str, sized: bool, notes: set[str], floor: bool = False) -> str:
+    """What the plus-or-minus of a shape's figures covers; `floor`: a figure rests on level."""
+    if kind == "section":
         inside = [_SIZE] if sized else [_PICKS]
     else:
-        inside = [_PICKS] + ([_SIZE] if sized else [])
+        inside = [_PICKS] + ([_SIZE] if sized and kind != "angle" else [])
+    if floor:
+        inside.append("how level the floor is")
     left = [_NOT_MODEL]
     if "rough_surface" in notes:
         left.append("how fine the model's surface is")
-    return f"The plus-or-minus covers {' and '.join(inside)}; {', nor '.join(left)}."
+    listed = " and ".join([", ".join(inside[:-1]), inside[-1]] if len(inside) > 2 else inside)
+    return f"The plus-or-minus covers {listed}; {', nor '.join(left)}."
 
 
 def percent(share: float) -> str:
