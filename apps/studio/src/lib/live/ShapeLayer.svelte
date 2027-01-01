@@ -122,7 +122,7 @@
   function colours(): ShapeColours {
     const css = getComputedStyle(document.documentElement);
     const of = (name: string) => css.getPropertyValue(name).trim();
-    return { above: of('--plan-weak'), below: of('--accent'), area: of('--truth'), sheet: of('--unconfirmed'), hatch: of('--pin-stroke') };
+    return { above: of('--plan-weak'), below: of('--accent'), area: of('--truth'), sheet: of('--unconfirmed'), hatch: of('--text') };
   }
   // Only the looked-at shape is filled: several tints over one another say nothing.
   const fills = $derived([...(busy ? [] : (drawn.find((s) => s.on)?.items ?? [])), ...growing].filter((i) => !['line', 'spot', 'pill'].includes(i.type)));

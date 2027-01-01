@@ -60,7 +60,7 @@
   .above { background: var(--plan-weak); }
   .below { background: var(--accent); }
   .base { background: var(--unconfirmed); }
-  .hole { background: repeating-linear-gradient(45deg, var(--pin-stroke) 0 2px, var(--plan-weak) 2px 5px); border: 1px solid var(--border-strong); }
+  .hole { background: repeating-linear-gradient(45deg, var(--text) 0 2px, transparent 2px 5px); border: 1px solid var(--border-strong); }
   .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   button { font: inherit; font-size: var(--fs-lg); min-height: 44px; padding: 0 var(--sp-4); border-radius: var(--r-3); cursor: pointer; border: 1px solid transparent; }
   button:focus-visible { outline: 3px solid var(--accent-ink); outline-offset: 2px; }
