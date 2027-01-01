@@ -31,7 +31,8 @@ Recce can size a model in four ways today, and check one in none that a person c
   target and a calibration board mean nothing to it.
 - A marking gives size, and nothing else: not where the model sits, not which way is up, and it
   does not take part in solving the cameras.
-- A person can measure one thing on the model: the distance between two points.
+- A person can measure one thing on the model: the distance between two points. Piece 6 adds the
+  rest.
 
 ## Two words
 
@@ -60,7 +61,8 @@ says so.
 | Marking a point by hand, with the other photographs offered ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)) | Built |
 | A bar given by its two marked ends, several in one scene ([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)) | Built (Studio) |
 | A surveyor's printed target: a rough click moves onto its centre, which the person saves or not ([ADR-0053](../adr/ADR-0053-the-program-centres-a-mark-on-a-printed-target.md)). It is not found by itself in a photograph | Built (Studio) |
-| Any printed marking but our sheet; points or GPS inside the solve; area, volume, height, section | Missing |
+| Path, height, angle, area, volume and section on the model ([ADR-0054](../adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md)) | Built (Studio); run on made meshes only |
+| Any printed marking but our sheet; points or GPS inside the solve | Missing |
 
 ## The data sets this is built on
 
@@ -150,7 +152,7 @@ Each piece is usable alone and is proven on a named set before the next begins.
 | 3 | Marking a point by hand, with Recce offering it in the other photographs. **Built 2026-12-31** ([ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md)); not run on Iuvanum | Iuvanum |
 | 4 | A bar by its two marked ends; several bars. **Built 2026-12-31** ([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)); not run on Soneva | Soneva |
 | 5 | More printed markings found by themselves: a coded board first | AquaMVS; then MANATEE |
-| 6 | Measuring on the model: height, path, area, volume, angle, section. **Server built 2027-01-01** ([ADR-0054](../adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md)), no page; run on made meshes only | A set whose true figures are known; to be chosen |
+| 6 | Measuring on the model: height, path, area, volume, angle, section. **Built 2027-01-01** ([ADR-0054](../adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md)): the service and the Studio's Live page; run on made meshes only | A set whose true figures are known; to be chosen |
 | 7 | Points and GPS inside the camera solve, not after it | HovoPhoto40 and a drone set with RTK |
 
 Piece 1 is small: the computing exists. Piece 7 is the science review's point and changes the

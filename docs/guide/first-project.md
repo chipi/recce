@@ -95,20 +95,73 @@ The buttons above the model:
 | Button | Shows |
 | --- | --- |
 | **Dense**, **Dense points**, **Plain**, **Splat** | The products of the pass; which appear depends on what was made. A button with **+** adds that product to a finished pass |
-| **Measure** (M) | The distance between two points you pick on the model |
+| **Measure** (M) | The [measuring tools](#measure-on-the-model), under the model |
 | **Cameras** (C) | Each photograph as a camera with its picture |
 | **Coverage** (V) | What was seen and what is missing, with gap pins |
 | **Fit** (F), **Top**, **Front**, **Side** | The viewpoint |
-
-**Measure** works where there is a mesh, also with the splat shown. Pick two points and the line
-shows its length: in metres when the size is known, otherwise in model units. A length may carry a
-±; read [what it covers](quality-report.md#what-the-of-a-length-covers) before you rely on it.
-**Measurements** in the right panel lists what you measured.
 
 Each full pass stays. See [list, open and compare passes](compare-passes.md).
 
 **Floor grid** in the layer list draws the ground where the phone's depth gives it. It is off for a
 model made from photographs alone, and over a splat or a point cloud, until you switch it on.
+
+## Measure on the model
+
+Press **Measure** (M). Six tools open under the model. Pick one, and do what the sentence says:
+it asks for one thing at a time. What you click is drawn on the model, and the answer stands under
+it: the figure, one line, and what limits it.
+
+Measuring works where there is a mesh. **Backspace** takes the last spot back, **Escape** leaves
+the tool, **Enter** finishes; the same are buttons. A click beside the model does nothing and says
+so.
+
+### How long
+
+Click two spots. The tape between them shows the length. For the way round something, choose
+**Several spots**, click along it and press **Done**.
+
+### How high
+
+Click the floor, then the top. Where Recce does not know well enough what is level on your model,
+it says so: press **Pick three spots of floor** and click three spots of open floor, well apart.
+
+### How steep
+
+Click three spots on the slope, not in a row. The slope is drawn as a triangle with its angle from
+level. It may ask for three spots of floor, as above.
+
+### How much surface
+
+Click round the edge, then click the first spot again. The surface inside is coloured, and parts
+with no surface are hatched.
+
+### How much heap or hole
+
+Click round the edge of a heap or a hole, on the ground beside it, then click the first spot
+again. Recce lays a base through your edge: what stands above it is one colour, what goes below it
+another. Where the model has holes, the answer lies between two figures.
+
+### Cut through
+
+Click two spots. The cut runs through both, **across the whole model**, not only between them. It
+is drawn on the model and, beside the answer, seen square on with its width, height and a scale
+line. **Save picture** keeps that drawing.
+
+### How sure
+
+A "±" stands beside a figure where Recce can tell one; **What does ± cover?** says what is in it.
+It never says how close the model is to the real thing. Where the model has no size, figures are in
+the model's own units: **Give one real length**, and every figure follows. Read
+[what the ± of a length covers](quality-report.md#what-the-of-a-length-covers).
+
+### The numbers
+
+**The numbers**, under the answer, lists every length and shape: show or hide it, name it, delete
+it (**Undo** stays for a few seconds), or click its row to look at it. **Download the table** saves
+them as a CSV file.
+
+An earlier pass is looked at and not measured on. A paired phone reads the figures; it measures
+nothing, and shapes are not drawn there.
 
 ## Follow the gap list
 

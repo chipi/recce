@@ -2976,7 +2976,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0051](ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md) | Scale bars are given by their two marked ends | Accepted; built; run on made scenes only |
 | [ADR-0052](ADR-0052-a-models-size-is-answered-with-one-length-on-it.md) | A model's size is answered with one length drawn on it | Accepted; built; seen on made scenes only |
 | [ADR-0053](ADR-0053-the-program-centres-a-mark-on-a-printed-target.md) | The program centres a mark on a printed target, from the photograph alone | Accepted; built; measured on drawn pictures only in this build |
-| [ADR-0054](ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md) | Measured shapes are kept in model units and sized when read | Accepted; the store and the service are built, no page; run on made meshes only |
+| [ADR-0054](ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md) | Measured shapes are kept in model units and sized when read | Accepted; the store, the service and the Studio's Live page are built; run on made meshes only |
 
 ### Decisions awaiting an ADR
 

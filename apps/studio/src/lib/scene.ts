@@ -163,6 +163,8 @@ export class StudioScene {
   private frustumTextures = new Map<string, THREE.Texture>();
   private frustumSig = '';
   private gapGroup = new THREE.Group();
+  /** Where measured shapes are drawn (shapeScene.ts), which owns what it puts here. */
+  readonly extras = new THREE.Group();
   private planLayer = new PlanLayer();
   private flying: { from: THREE.Vector3; to: THREE.Vector3; aim: THREE.Vector3; at: THREE.Vector3; start: number } | null = null;
   private grid: THREE.GridHelper;
@@ -240,7 +242,7 @@ export class StudioScene {
     this.grid.visible = false; // until a floor is set
     this.scene.add(this.grid);
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.0));
-    this.scene.add(this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup, this.frustumGroup, this.planLayer.group);
+    this.scene.add(this.markerGroup, this.pathGroup, this.photoGroup, this.gapGroup, this.frustumGroup, this.planLayer.group, this.extras);
 
     const geo = new THREE.BufferGeometry();
     this.posAttr = new THREE.BufferAttribute(new Float32Array(0), 3);
@@ -1002,6 +1004,11 @@ export class StudioScene {
     if (this.covered) return null;
     if (this.splat) return this.mesh;
     return this.layers.surface ? (this.mesh ?? this.surface) : null;
+  }
+
+  /** The surface shapes are coloured on: the one spots are picked on. */
+  get surfaceShown(): THREE.Object3D | null {
+    return this.pickable;
   }
 
   get measurable() {

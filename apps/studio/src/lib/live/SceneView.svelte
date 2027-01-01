@@ -31,6 +31,8 @@
   import ProductIcon from '../ProductIcon.svelte';
   import { Measurer } from '../measurer.svelte.ts';
   import MeasureLayer from './MeasureLayer.svelte';
+  import ShapeLayer from './ShapeLayer.svelte';
+  import { closesOn } from '../bench.ts';
   import TapeLayer from '../TapeLayer.svelte';
   import type { Drawing } from '../size.ts';
   import CheckMarks from '../CheckMarks.svelte';
@@ -116,6 +118,7 @@
   let loadedMesh = $state<string | null>(null);
   let loadedSurface = $state<string | null>(null);
   let frameTick = $state(0);
+  let toolsHeight = $state(0);
   let framed = { frame: 'preview', placed: 0 };
   const bare = $derived(camerasOnly(store.datasheet, store.pass));
 
@@ -142,7 +145,12 @@
     s.onPick = (key) => onpick(key);
     s.onViewChange = () => (metresPerPx = s.metresPerPixel());
     s.onFrame = () => (frameTick += 1);
-    s.onMeasureClick = (pick) => measurer.send({ type: 'pick', pick });
+    s.onMeasureClick = (pick) => {
+      const first = measurer.bench.spots[0];
+      const at = pick && s.projectPoint(pick.point);
+      const closes = !!first && !!at && closesOn(s.projectPoint(first.point), at, window.matchMedia('(pointer: coarse)').matches);
+      measurer.send({ type: 'pick', pick, closes });
+    };
     // For automated screenshots (scripts/ and the e2e checks): views and picks by key.
     (window as unknown as { recceScene?: StudioScene }).recceScene = s;
     scene = s;
@@ -454,11 +462,11 @@
   );
   $effect(() => {
     if (!scene) return;
-    scene.measuring = measurer.tool.on;
+    scene.measuring = measurer.clicking;
     // Again when another model comes into view.
     void shownRec;
     void shownProduct;
-    if (measurer.tool.on) untrack(() => scene!.preparePicking());
+    if (measurer.clicking) untrack(() => scene!.preparePicking());
   });
   $effect(() => {
     const rec = shownRec;
@@ -469,6 +477,14 @@
   });
   $effect(() => {
     measurer.available = !roughReady && !store.named && shownRec !== null && (layers.surface || shownProduct === 'splat' || shownProduct === 'points');
+  });
+  // What the spots are clicked on, which the service is told.
+  $effect(() => {
+    measurer.on = shownProduct ?? (meshShown ? 'mesh' : 'rough');
+  });
+  $effect(() => {
+    const mesh = products.find((p) => ['mesh_textured', 'mesh_dense', 'mesh'].includes(p.kind));
+    measurer.showMesh = mesh ? () => showProduct(mesh.kind) : null;
   });
   // The plan before the next pass: its marks, and the rough surface under them.
   // Check points are drawn on the model of the pass they were judged on, and on no other.
@@ -495,6 +511,9 @@
   // On the pass the points place, up is theirs; the plan keeps the pass's own vertical.
   const placedUp = $derived(onItsPass && !planBlock ? (checks?.placement?.up ?? null) : null);
   $effect(() => scene?.setVertical(placedUp));
+  $effect(() => {
+    measurer.up = placedUp ?? [0, 0, 1];
+  });
   const planCameras = $derived(
     new Map(store.drawnCams.flatMap((c) => (c.position ? [[camKey(c), [c.position.x, c.position.y, c.position.z] as V3] as const] : [])))
   );
@@ -593,7 +612,8 @@
 
 <section class="view" aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
-  {#if scene}<MeasureLayer {measurer} {scene} tick={frameTick} />{/if}
+  {#if scene && !planBlock}<ShapeLayer {measurer} {scene} tick={frameTick} model="{loadedMesh} {loadedSurface} {shownProduct}" clear={toolsHeight} />{/if}
+  <MeasureLayer {measurer} />
   {#if scene && sizeOpen && meshShown && shownRec === sizedOn && !planBlock}
     <TapeLayer {scene} draw={sizeDraw} tick={frameTick} />
   {/if}
@@ -606,7 +626,7 @@
   {/if}
 
   <!-- In flow, one under the other: whatever height the toolbar takes, nothing lies beneath it. -->
-  <div class="top">
+  <div class="top" bind:clientHeight={toolsHeight}>
     <div class="viewtools">
       {@render tools?.()}
       {#if products.length > 1 || offered.length}
@@ -630,16 +650,14 @@
           <button aria-pressed={drawnPath === detail.full} disabled={loading?.drawing} onclick={() => showDetail(true)} title="Load the file as it was built">Full detail{detail.bytes ? ` (${Math.round(detail.bytes / 1e6)} MB)` : ''}</button>
         </div>
       {/if}
-      {#if !store.named}
-        <div class="seg" role="group" aria-label="Measure">
-          <button
-            aria-pressed={measurer.tool.on}
-            disabled={!measurer.available && !measurer.tool.on}
-            onclick={() => measurer.send({ type: 'toggle' })}
-            title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
-          ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
-        </div>
-      {/if}
+      <div class="seg" role="group" aria-label="Measure">
+        <button
+          aria-pressed={measurer.bench.open}
+          disabled={!measurer.available && !measurer.bench.open && !measurer.list.length && !measurer.shapes.length}
+          onclick={() => measurer.send({ type: 'toggle' })}
+          title={measurer.available || store.named ? 'Measure on the model (M)' : 'Measuring needs a mesh to pick points on'}
+        ><Icon of={Ruler} on={measurer.bench.open} /><span>Measure</span></button>
+      </div>
       {#if onsize && hasPass}
         <div class="seg" role="group" aria-label="Size">
           <button aria-pressed={sizeOpen} onclick={() => ((planBlock ? (plan!.choice = false) : null), onsize(!sizeOpen))} title="Can I trust a length on this model?"><Icon of={Ruler} on={sizeOpen} /><span>Size</span></button>
