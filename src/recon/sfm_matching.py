@@ -66,7 +66,7 @@ def pictures_hash(inputs: Mapping[str, str]) -> str:
 
 def step_key(
     images: Sequence[Path],
-    cameras: Sequence[tuple[Sequence[str], str, str]],
+    cameras: Sequence[tuple],
     *,
     unsure: bool,
     features: int,
@@ -77,7 +77,8 @@ def step_key(
     strategy: str,
 ) -> str:
     """The key of the database a solve would make (see the module). `images` are in the order
-    they are named; `cameras` are (names, model, starting parameters)."""
+    they are named; `cameras` are (names, model, starting parameters), and what else verification
+    went by (`sfm._key_groups`)."""
     import PIL
     import pycolmap
 
@@ -92,7 +93,7 @@ def step_key(
             "pycolmap": pycolmap.__version__,
             "pillow": PIL.__version__,
             "pictures": hashes,
-            "cameras": [[list(names), model, params] for names, model, params in cameras],
+            "cameras": [[list(names), *start] for names, *start in cameras],
             "unsure": unsure,
             "features": features,
             "sift": sift,

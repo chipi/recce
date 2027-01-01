@@ -179,6 +179,30 @@ def test_a_lens_retry_does_not_change_the_kept_database(tmp_path, monkeypatch):
     _assert_same(_cameras(tmp_path / "first"), _cameras(tmp_path / "again"))
 
 
+def test_a_set_that_borrows_a_lens_is_solved_and_its_database_kept(first, tmp_path):
+    """Photographs without camera data beside a known camera's (ADR-0057), with a node that keeps
+    databases, as every real pass is run: this failed at the key on 2027-01-01."""
+    images = []
+    for i, path in enumerate(first[0]):
+        meta = camera_meta.read(path)
+        if i % 2:
+            meta = {"original": meta["original"]}
+        else:
+            meta |= {"make": "Acme", "model": "One", "f35": meta.get("f35") or 28}
+        images.append(tmp_path / path.name)
+        with Image.open(path) as picture:
+            picture.save(images[-1], quality=95, exif=camera_meta.to_exif(meta))
+
+    made, kept = _solve(images, tmp_path / "one", tmp_path / "store")
+    _store(kept)
+    again, _ = _solve(images, tmp_path / "two", tmp_path / "store")
+
+    assert sfm.SAME_SIZE in {c.get("chosen_by") for c in made["cameras"]}
+    assert made["registered"] == len(images)
+    assert again["matching"]["database"] == "reused"
+    _assert_same(_cameras(tmp_path / "one"), _cameras(tmp_path / "two"))
+
+
 def _photographs(folder, make="Acme", f35=24, count=4, shade=0) -> list:
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -232,6 +256,16 @@ def test_the_key_changes_with_what_the_database_holds(tmp_path, monkeypatch):
     # A port's three values are three starts.
     assert len({changed["port"], _key(tmp_path, images, port="dome")}) == 2
     assert _key(tmp_path, images, port="unknown") not in (base, changed["port"])
+
+
+def test_the_key_tells_how_a_borrowed_focal_length_is_trusted(tmp_path):
+    known = _photographs(tmp_path / "known")
+    lost = []
+    for i in range(3):
+        lost.append(tmp_path / f"lost{i}.jpg")
+        Image.new("RGB", (640, 480), (0, 40 * i, 0)).save(lost[-1])
+    keys = [_key(tmp_path, known + lost, borrow_lens=how) for how in (True, "trusted", False)]
+    assert len(set(keys)) == 3
 
 
 def test_the_key_does_not_change_with_placing_or_judging(tmp_path):
