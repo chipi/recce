@@ -56,6 +56,7 @@ def nadir(
     lens=LENS,
     centre=(6.0, -4.0),
     points=3000,
+    mapped_k1=None,
 ) -> Flight:
     """A block flown straight down (`tilt` degrees off it), in legs flown both ways; `wave`
     metres of change in the flying height."""
@@ -87,6 +88,9 @@ def nadir(
     true.params = [*true.params[:4], *lens, 0.0, 0.0, 0.0]
     rec = pycolmap.Reconstruction()
     start = pycolmap.Camera.create_from_model_name(1, "OPENCV", FOCAL * mapped_focal, WIDTH, HEIGHT)
+    if mapped_k1 is not None:
+        # A distortion the solve got wrong and kept: flown straight down, the model domes.
+        start.params = [*start.params[:4], mapped_k1, 0.0, 0.0, 0.0]
     rec.add_camera_with_trivial_rig(start)
     seen: list[list[tuple[int, int]]] = [[] for _ in world]
     names = []
@@ -118,6 +122,7 @@ def nadir(
     options = pycolmap.BundleAdjustmentOptions()
     options.refine_principal_point = False
     options.refine_focal_length = not hold_focal
+    options.refine_extra_params = mapped_k1 is None
     options.print_summary = False
     pycolmap.bundle_adjustment(rec, options)
     # A frame and a size of the mapper's own.

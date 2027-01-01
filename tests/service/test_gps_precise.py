@@ -213,3 +213,14 @@ def test_the_datasheet_names_the_files_whose_positions_were_left_out(tmp_path):
 def test_the_warning_of_a_bend_fits_a_person_without_a_drone():
     assert "straight down" in datasheet.BEND_RISK and "With a drone" in datasheet.BEND_RISK
     assert not datasheet.BEND_RISK.startswith("Flown")
+
+
+def test_positions_that_do_not_fit_a_solve_left_as_it_was_are_not_blamed():
+    sfm = {"gps": {"usable": True, "left_out": ["r/1.jpg", "r/2.jpg"], "up_applied": True}}
+    refused = sfm | {"positions": {"applied": False}}
+
+    (said,) = datasheet._gps_limits(refused, "metric-from-priors")
+    (plain,) = datasheet._gps_limits(sfm, "metric-from-priors")
+
+    assert "a bent model or a wrong position" in said and "where the pictures put" not in said
+    assert "where the pictures put them" in plain  # ordinary GPS is said as it was
