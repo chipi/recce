@@ -26,7 +26,7 @@ from pathlib import Path, PurePosixPath
 
 from recon import limits
 from recon.capture_set import sha256_file
-from recon.project import imported, inventory, layout, measure
+from recon.project import imported, inventory, layout, measure, shapes
 from recon.project.archive import unpack
 from recon.safe import UnsafeNameError, resolve_within, safe_name
 
@@ -38,8 +38,10 @@ _ARCHIVE_FAULTS = (
 )  # fmt: skip
 
 # 2: the inventory table (RFC-0022); 3: the photograph list's columns; 4: measurements and scale;
-# 5: the files a folder import has taken in, and the photographs deleted
-PROJECT_SCHEMA = 5
+# 5: the files a folder import has taken in, and the photographs deleted; 6: measured shapes,
+# which a project says only while it holds one (ADR-0054)
+PROJECT_SCHEMA = 6
+BASE_SCHEMA = 5
 # How long a connection waits for another one's write before it gives up.
 BUSY_TIMEOUT_S = 30.0
 HISTORY_LIMIT = 50
@@ -411,11 +413,14 @@ class Project:
             _migrated.difference_update({k for k in _migrated if k[0] == str(self.catalog_path)})
         self._migrate()
 
-    def _raise_schema(self) -> None:
+    def set_schema(self, holds_shapes: bool) -> None:
+        """The record says the schema of what the project holds."""
+        needed = PROJECT_SCHEMA if holds_shapes else BASE_SCHEMA
         path = self.recce_dir / "project.json"
-        meta = json.loads(path.read_text())
-        if meta.get("project", 1) < PROJECT_SCHEMA:
-            atomic_write(path, json.dumps({**meta, "project": PROJECT_SCHEMA}, indent=2).encode())
+        with _picture_lock:
+            meta = json.loads(path.read_text())
+            if meta.get("project", 1) != needed:
+                atomic_write(path, json.dumps({**meta, "project": needed}, indent=2).encode())
 
     def _migrate(self) -> None:
         """Add the tables and columns an older catalog lacks; once per catalog file and process."""
@@ -446,7 +451,7 @@ class Project:
         repaired = library.repair(self)
         # A marker only: a project that cannot be written to still opens.
         with contextlib.suppress(OSError):
-            self._raise_schema()
+            self.set_schema(shapes.held(self))
         return repaired
 
     def summary(self) -> dict:
@@ -1447,7 +1452,7 @@ class ProjectStore:
         (staging / "references").mkdir()
         (staging / "recce").mkdir()
         meta = {
-            "project": PROJECT_SCHEMA,
+            "project": BASE_SCHEMA,
             "id": pid,
             "name": name,
             "created_at": now_iso(),

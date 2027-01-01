@@ -16,14 +16,14 @@ from contextlib import closing
 from pathlib import Path
 
 from recon import limits
-from recon.project import layout, measure
+from recon.project import layout, measure, shapes
 from recon.safe import resolve_within, safe_name
 
 _CATALOG = "recce/catalog.sqlite3"
 _TABLES = {
     "runs", "photos", "priors", "reconstructions", "jobs", "shares", "history", "inventory",
     "measurements", "scale_references", "scale_trust", "imported_files", "deleted_photos",
-    "set_aside",
+    "set_aside", "shapes",
     "sqlite_sequence", "sqlite_stat1",
 }  # fmt: skip
 _NEEDED = {"runs", "photos", "history"}
@@ -286,6 +286,7 @@ def _check_catalog(folder: Path) -> None:
 
         _check_rows(folder, rows)
         _check_measured(rows)
+        _check_shapes(conn)
         for i in rows("inventory"):
             _segment(i.get("scope_id"), "an inventory's run or job id")
         for r in rows("set_aside"):  # "Delete" removes the file a row names
@@ -343,6 +344,30 @@ def _check_scale_rows(rows) -> None:
         safe_name(r.get("reconstruction"), what="a scale choice's reconstruction id")
         if r.get("trust") not in measure.TRUSTS:
             raise ArchiveError("a scale choice is the model's or the reference's")
+
+
+def _check_shapes(conn: sqlite3.Connection) -> None:
+    """As strict as a shape made here; the sizes are looked at before a row is read."""
+    columns = [r["name"] for r in conn.execute("pragma table_xinfo(shapes)")]
+    if not columns:  # no table
+        return
+    if sorted(columns) != sorted(shapes.COLUMNS):
+        raise ArchiveError("the shapes are not those a Studio makes")
+    most = (shapes.MOST_SHAPE_BYTES, shapes.MOST_RESULT_BYTES, shapes.MOST_SOURCE_BYTES)
+    count, *sizes = conn.execute(
+        "select count(*), max(length(shape)), max(length(result)), max(length(source)),"
+        " max(max(length(id), length(name), length(kind), length(reconstruction),"
+        " length(coalesce(frame, '')), length(created_at))) from shapes"
+    ).fetchone()
+    if count > shapes.MOST_SHAPES or any(
+        (size or 0) > limit for size, limit in zip(sizes, (*most, 256), strict=True)
+    ):
+        raise ArchiveError("the project's shapes are larger than a Studio makes them")
+    for row in conn.execute("select * from shapes"):
+        try:
+            shapes.check_row(dict(row))
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise ArchiveError(f"a measured shape is not one: {str(exc)[:200]}") from exc
 
 
 def _check_photo(p: dict) -> None:
