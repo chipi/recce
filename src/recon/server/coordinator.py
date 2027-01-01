@@ -34,6 +34,7 @@ from .holdings import Holdings
 from .housekeeping import Housekeeping
 from .late import LAPSE_ERROR, LAPSED, OPEN_TO_LATE_RESULT, STILL_HELD
 from .members import OWNER, Claims, Ownership, new_login_id
+from .named import Naming, NamingError, key_of, takes_members_work
 from .scores import Placing, Scoring, machine_of
 
 log = logging.getLogger("recon.server")
@@ -96,7 +97,7 @@ CREATE TABLE IF NOT EXISTS deletions (
 
 # Raise it with every change of the tables: an older server then refuses the database instead of
 # writing to tables it does not understand. 1 is every database from before the number existed.
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # A Studio's login, over the row `t` of tokens. One from before roles is a Studio's until it
 # registers an agent.
@@ -134,7 +135,8 @@ _TERMINAL = ("done", "failed", "cancelled")
 # What a look at the queue reads of a task. All of it is in the index `tasks_queue`: a row's inputs
 # and its job's spec run to megabytes, and neither is touched for a task that only waits.
 _QUEUE_COLUMNS = (
-    "task_id, job_id, stage, member_id, need_gb, targets, photos, long_side, created_at, seq, extra"
+    "task_id, job_id, stage, member_id, need_gb, targets, photos, long_side, created_at, seq,"
+    " extra, named"
 )
 _INDEXES = f"""
 CREATE INDEX IF NOT EXISTS tasks_queue ON tasks (state, created_at, seq, agent_id,
@@ -352,9 +354,12 @@ class _Node(NamedTuple):
     registered_at: float
     drops: bool  # it deletes what a member's task brought to it
     os: str | None
+    machine: str = ""  # what a job names it by (`scores.machine_of`)
 
 
-class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdings, Cleanup):
+class Coordinator(
+    Ownership, Accounting, Queueing, Scoring, Naming, Housekeeping, Holdings, Cleanup
+):
     guided_wait_s = GUIDED_WAIT_S
 
     def __init__(
@@ -416,7 +421,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             "tasks": ("holders TEXT", "produced_by TEXT", "sizes TEXT", "member_id TEXT",
                       "need_gb REAL", "targets TEXT", "photos INTEGER", "long_side INTEGER",
                       "extra INTEGER DEFAULT 0", "held_since REAL", "held_for TEXT",
-                      "note TEXT", "stranded_since REAL", "on_battery INTEGER DEFAULT 0"),
+                      "note TEXT", "stranded_since REAL", "on_battery INTEGER DEFAULT 0",
+                      "named TEXT"),
             "attempts": ("machine TEXT", "because TEXT", "detail TEXT"),
             "usage": ("machine TEXT", "photos INTEGER", "long_side INTEGER"),
             "jobs": ("inventory TEXT", "member_id TEXT", "warnings TEXT"),
@@ -789,6 +795,9 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                     "backends": json.loads(row["backends"]),
                     "memory_gb": row["memory_gb"],
                     "machine": json.loads(row["machine"] or "{}"),
+                    # What a job names the node by (ADR-0059), and whether the viewer's may.
+                    "key": key_of(row),
+                    "nameable": member_id is None or takes_members_work(row),
                     "task": task,
                     **(totals if member_id is None else {}),
                 })  # fmt: skip
@@ -896,6 +905,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             agent["registered_at"],
             bool(json.loads(agent["machine"] or "{}").get("drops_members_files")),
             _os_of(agent["machine"]),
+            key_of(agent),
         )
 
     def _tried(self) -> set[str]:
@@ -913,7 +923,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             stage in node.stages
             and stage not in node.behind
             and bool(node.backends & set(STAGES[stage].backends))
-            and self._targeted(task, node.name)
+            and self._targeted(task, node.name, node.machine)
             # RFC-0020: never more than the agent's owner allows
             and (node.memory_gb is None or task["need_gb"] <= node.memory_gb)
             and (node.drops or task["member_id"] == OWNER)
@@ -1048,9 +1058,13 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             task["stage"], task["targets"], task["need_gb"], task["photos"], task["long_side"],
             task["member_id"] == OWNER,
             task["task_id"] if task["task_id"] in tried or self._remembered(task) else None,
+            task["named"] and (task["named"], task["job_id"]),
         )  # fmt: skip
         if key not in known:
-            known[key] = self._why_blocked(task, agents)
+            why = self._why_waits if task["named"] else self._why_blocked
+            known[key] = why(task, agents)
+        if task["named"]:
+            return known[key]
         if known[key] and task["stage"] == "sfm/colmap":
             return self._why_no_guided(task) or known[key]
         return known[key]
@@ -1115,7 +1129,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 f"waiting: no node has {stage} at version {STAGES[stage].version};"
                 f" {', '.join(has.values())}"
             )
-        aimed = [a for a in current if self._targeted(task, a["name"])]
+        aimed = [a for a in current if self._targeted(task, a["name"], key_of(a))]
         if not aimed:
             return f"waiting: the job aims {stage} at other nodes than {names(current)}"
         backed = [a for a in aimed if set(json.loads(a["backends"])) & set(STAGES[stage].backends)]
@@ -1131,9 +1145,12 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         """Why the task can never be taken: every node registered for it, live or not, has less
         memory than it needs. None when one has enough, or none is registered for it."""
         stage = task["stage"]
+        # A task that names a node is waited for (ADR-0059).
+        if task["named"] is not None:
+            return None
         able = [
             a for a in nodes
-            if stage in json.loads(a["stages"]) and self._targeted(task, a["name"])
+            if stage in json.loads(a["stages"]) and self._targeted(task, a["name"], key_of(a))
         ]  # fmt: skip
         if not able or any(
             (a["memory_gb"] is None or task["need_gb"] <= a["memory_gb"])
@@ -1307,6 +1324,11 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             self._require_member(member_id)
             self.check_open_jobs(member_id)
             self.check_room(member_id, 0)
+            if "node" in spec:
+                try:
+                    spec = spec | {"node": self._resolve_node(spec, params, member_id)}
+                except NamingError as exc:
+                    raise JobError(str(exc)) from exc
             self._db.execute(
                 "INSERT INTO jobs (job_id, kind, recipe, spec, state, outputs, error, created_at,"
                 " inventory, member_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -1330,6 +1352,10 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 own = {k: v for k, v in params.items() if k in STAGES[first].params}
                 self._add_task(job_id, 0, first, mesh_inputs, own)
         return job_id
+
+    @staticmethod
+    def _recipe(spec: dict) -> tuple[str, ...]:
+        return recipe_stages(spec)
 
     def check_targets(self, spec: dict) -> None:
         """A stage aimed only at names no paired node has would wait for ever."""
@@ -1396,6 +1422,14 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
              hit["sizes"] if hit else None, self._clock(), key,
              hit["produced_by"] if hit else None, member_id, *placed),
         )  # fmt: skip
+        if (wanted := spec.get("node")) and not hit:
+            if stage in wanted["stages"]:
+                self._db.execute(
+                    "UPDATE tasks SET named=? WHERE task_id=?", (wanted["key"], task_id)
+                )
+            else:
+                said = f"{wanted['name']} cannot make this step, so another computer does"
+                note = "; ".join(filter(None, (note, said)))
         if note:
             self._db.execute("UPDATE tasks SET note=? WHERE task_id=?", (note, task_id))
         if hit:
@@ -1457,8 +1491,11 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         where one that held it still reduced, the estimate was short, and it is not asked again."""
         made_on = json.loads(row["produced_by"] or "{}").get("memory_gb") or 0
         targets = spec.get("targets", {}).get(stage)
+        wanted = spec.get("node")
         for agent in self._node_rows():
             node = self._info(agent)
+            if wanted and stage in wanted["stages"] and node.machine != wanted["key"]:
+                continue
             if (
                 not agent["paused"]
                 and self._live(agent)
@@ -1481,6 +1518,11 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         parameters, so of its cache key."""
         need = self._placement(spec, "sfm/colmap", params | {"guided": "required"})[0]
         able = self._matching_nodes(need, spec.get("targets", {}).get("sfm/colmap"), member_id)
+        wanted = spec.get("node")
+        if wanted and "sfm/colmap" in wanted["stages"]:
+            # The named node is waited for, off or not: its own choice is what counts.
+            able = [row for row in able if key_of(row) == wanted["key"]]
+            return ("required", None) if able else ("off", _UNGUIDED)
         if any(not row["paused"] and self._live(row) for row in able):
             return "required", None
         return "off", _UNREACHABLE if able else _UNGUIDED
@@ -1514,7 +1556,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
         nodes = self._node_rows() if rows else []
         for row in rows:
             params = json.loads(row["params"])
-            if params.get("guided") != "required" or self._named_guided(row["job_id"]):
+            asked = self._named_guided(row["job_id"]) or row["named"] is not None
+            if params.get("guided") != "required" or asked:
                 continue
             since = row["stranded_since"]
             # A silent holder that is waited for (ADR-0029) is still the task's node.
@@ -1728,6 +1771,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             said = held(task)
             if not said and (name := self._awaited(task["task_id"])):
                 said = f"waiting: for {name}, which stopped answering, to answer again"
+            if not said and task["named"]:
+                said = self._named_busy(task)
             if not said and task["member_id"] == viewer:
                 said = self._standing(task)
             if said:
@@ -1792,6 +1837,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             ),
         }
         self._explain(out["stages"], blocked, turn, before, assigned, conditions)
+        self._say_node(out, spec, queued, blocked | turn)
         self._note_matching(out["stages"], tasks)
         errors = {t["stage"]: t["error"] for t in tasks if t["state"] == "failed"}
         warnings = self._stage_warnings(tasks)
@@ -1930,7 +1976,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             and stage in json.loads(agent["stages"])
             and stage not in self._behind(agent)
             and bool(set(json.loads(agent["backends"])) & set(STAGES[stage].backends))
-            and self._targeted(task, agent["name"])
+            and self._targeted(task, agent["name"], key_of(agent))
             and (agent["memory_gb"] is None or task["need_gb"] <= agent["memory_gb"])
             and (task["member_id"] == OWNER or self._info(agent).drops)
             and not self._refusal(task, agent["name"], agent["registered_at"])
@@ -2151,8 +2197,10 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
 
     # leases
 
-    def _targeted(self, row: sqlite3.Row, agent_name: str) -> bool:
-        """Whether the task's job lets the node of this name run its stage."""
+    def _targeted(self, row: sqlite3.Row, agent_name: str, key: str) -> bool:
+        """Whether the task's job lets the node of this name and key run its stage."""
+        if row["named"] is not None and row["named"] != key:
+            return False
         return row["targets"] is None or agent_name in json.loads(row["targets"])
 
     def _renew_leases(self) -> None:
@@ -2288,6 +2336,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             ).fetchone()
             stage = STAGES[row["stage"]]
             because = placing.because(row) if placing else "first to ask: scoring is off"
+            if row["named"]:
+                because = "chosen for this pass"
             inputs, params = json.loads(row["inputs"]), json.loads(row["params"])
             holders = [*json.loads(row["holders"] or "[]"), agent_id]
             # The key is taken again: a task queued before an update is made by the new code.
@@ -2766,6 +2816,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 ending = f"{_REFUSED}{error}"[:_ENDING_CHARS]
                 self._db.execute("UPDATE tasks SET attempts=attempts-1 WHERE task_id=?", (task_id,))
             judged = ending != "cancelled" and not (retryable or not_this_node or starved)
+            row = self._released(row, agent_id, error, judged)
             if judged and (again := self._elsewhere(row, agent_id, error)):
                 retryable, error = True, again[1]
                 if not again[0]:
@@ -2778,6 +2829,7 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
             if starved and node:
                 self._remember_starved(row)
             if starved:
+                row = self._released(row, agent_id, error, judged=False)
                 retryable, error = self._after_starving(row, error)
                 row = self._db.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
             log.info(
@@ -3021,6 +3073,8 @@ class Coordinator(Ownership, Accounting, Queueing, Scoring, Housekeeping, Holdin
                 "SELECT state FROM tasks WHERE task_id=?", (row["task_id"],)
             ).fetchone()
             if now["state"] != "queued" or not (row["extra"] or self._remembered(row)):
+                continue
+            if self._release_if_starved(row):
                 continue
             if why := self._too_big(row, nodes):
                 why = why.removeprefix("waiting: ")
