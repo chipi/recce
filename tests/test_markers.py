@@ -19,19 +19,22 @@ def _look_at(centre, target):
 
 
 def _shoot(tmp_path, n=5):
-    """Photographs of the sheet lying on z = 0 (sheet mm to model units through UNIT_M)."""
+    """Photographs of the sheet lying on z = 0 (sheet mm to model units through UNIT_M), with
+    the cameras in COLMAP's convention: the top-left pixel's centre at (0.5, 0.5)."""
     sheet = np.array(markers.sheet_image(first=4))
     mm_per_px = 25.4 / markers.DPI
     to_plane = np.diag([mm_per_px / 1000 / UNIT_M] * 2 + [1.0])  # sheet pixel to plane units
     k = np.array([[F, 0, W / 2], [0, F, H / 2], [0, 0, 1]])
     target = np.array([0.105, 0.15, 0.0]) / UNIT_M
+    # OpenCV, which warps, has a pixel's centre at a whole number, in both pictures.
+    half = np.array([[1, 0, 0.5], [0, 1, 0.5], [0, 0, 1]])
     projections, images = {}, {}
     for i in range(n):
         a = 2 * np.pi * i / n
         centre = target + np.array([0.25 * np.cos(a), 0.25 * np.sin(a), -0.55]) / UNIT_M
         rot, t = _look_at(centre, target)
         p = k @ np.hstack([rot, t[:, None]])
-        homography = p[:, [0, 1, 3]] @ to_plane
+        homography = np.linalg.inv(half) @ p[:, [0, 1, 3]] @ to_plane @ half
         img = cv2.warpPerspective(sheet, homography, (W, H), borderValue=200)
         path = tmp_path / f"{i}.png"
         cv2.imwrite(str(path), img)
