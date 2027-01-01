@@ -19,7 +19,7 @@ from recon import gps as gps_words
 from recon.project import Project, measure, new_id, scale
 from recon.project.store import now_iso
 from recon.safe import UnsafeNameError, resolve_within, safe_name
-from recon.service import check_points, pass_record
+from recon.service import bar_sizes, check_points, pass_record
 from recon.service.runtime import ProjectRuntime
 
 log = logging.getLogger("recon.service")
@@ -144,17 +144,24 @@ def presented(sheet: dict, found: dict) -> dict:
     own = sheet.get("scale") if isinstance(sheet.get("scale"), dict) else {}
     by_reference = found["state"] == "from-reference"
     by_points = found["state"] == "from-points"
+    by_bars = found["state"] == "from-bars"
     scale_block = {
         **own,
-        "source": "points" if by_points else "reference" if by_reference else "model",
+        "source": "points"
+        if by_points
+        else "bars"
+        if by_bars
+        else "reference"
+        if by_reference
+        else "model",
         "factor": found["factor"],
         "uncertainty": found["uncertainty"],
         "model": own,
     }
-    if found["references"] or by_points:
+    if found["references"] or found["bars"] or by_points:
         scale_block["statement"] = found["statement"]
     out = {**sheet, "scale": scale_block}
-    if by_reference or by_points:
+    if by_reference or by_bars or by_points:
         scale_block["state"] = found["state"]
         out["limits"] = sized_limits(sheet.get("limits"))
     if sheet.get("kind") == "full" and "limits" in out:
@@ -271,6 +278,7 @@ class Scales:
             gps=rec in self._gps,
             said=self._said.get(rec),
             points=check_points.points_scale(self.project, rec, serve),
+            bars=bar_sizes.said_of(self.project, rec),
         )
         return {"reconstruction": rec, **answer}
 
@@ -420,7 +428,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         rec = known(found, body.reconstruction)
         measure.set_trust(found.project, rec, body.trust)
         pass_record.note_scale(found.project, rec)
-        said = "the model's own scale" if body.trust == "model" else "the distances given"
+        said = "the model's own scale" if body.trust == "model" else "the lengths given"
         found.project.log(f"scale of {rec}: {said}")
         return found.answer(rec)
 

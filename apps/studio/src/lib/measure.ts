@@ -21,6 +21,8 @@ export interface Scale {
   /** Relative standard uncertainty of the factor, a fraction. */
   uncertainty: number | null;
   references: number;
+  /** The project's scale bars over this pass; null where it has none. */
+  bars?: { given: number; used: number; notes: string[] } | null;
   agreement: number | null;
   disagreement: number | null;
   trust: 'model' | 'reference' | null;
@@ -130,18 +132,33 @@ export function lengthText(m: { length_units: number; length_m: number | null; u
     : { text: formatMetres(m.length_m, m.uncertainty_m), known: true };
 }
 
+/** The words of the choice between the model's own scale and what the person gave: distances,
+    bars, or both. `it` is what checks the own scale, before what it checks. */
+export function trustWords(scale: { references?: number; bars?: Scale['bars'] } | null | undefined): { label: string; title: string; check: string; it: string } {
+  const bars = scale?.bars?.used ?? 0;
+  const [label, title, them, it] = !bars
+    ? ['Your distance', 'the distances you gave', 'the distances check', 'the distance you gave checks']
+    : scale?.references
+      ? ['Bars and distances', 'your bars and distances', 'they check', 'your bars and distances check']
+      : bars === 1
+        ? ['Your bar', 'the bar you marked', 'the bar checks', 'your bar checks']
+        : ['Your bars', 'the bars you marked', 'the bars check', 'your bars check'];
+  return { label, title: `Size the model from ${title}`, check: `Keep the model's own scale; ${them} it`, it };
+}
+
 /** What the "±" of the lengths listed covers, or why there is none; '' where no length is in metres. */
 export function lengthNote(
   list: { length_m: number | null; uncertainty_m: number | null }[],
-  scale?: { state: string; gps?: boolean; trust: Scale['trust'] } | null
+  scale?: { state: string; gps?: boolean; trust: Scale['trust']; references?: number; bars?: Scale['bars'] } | null
 ): string {
   const metric = list.filter((m) => m.length_m !== null);
   if (!metric.length) return '';
   if (metric.some((m) => m.uncertainty_m !== null))
     return '± covers your two clicks and the size, 19 times in 20. A bend in the model itself is not in it.';
-  // `trust` is set only where a distance was given to a model that has a size of its own.
+  // `trust` is set only where a distance or a bar was given to a model that has a size of its own.
+  const given = trustWords(scale);
   return scale?.gps && scale.state === 'metric-from-priors' && scale.trust === 'model'
-    ? 'No ±: the distance you gave checks the GPS size. Choose “Your distance” under “Which scale to use” for lengths with a ±.'
+    ? `No ±: ${given.it} the GPS size. Choose “${given.label}” under “Which scale to use” for lengths with a ±.`
     : 'No ±: how sure the size is, is not known. Give a distance you measured.';
 }
 

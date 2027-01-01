@@ -11,6 +11,9 @@ independent parts added in quadrature:
 - the typed distance: half a unit of the last digit typed, at most 1% of it (a person who types
   "2" read a tape, not a figure good to half a metre), unless they say how good it is.
 
+Scale bars given by their marked ends (ADR-0051) stand where typed distances stand: each bar with
+both ends placed is one more estimate, and they are combined with the distances.
+
 Several references give the mean weighted by 1 / sigma^2. When they differ by more than their
 sigmas allow, the mean's sigma is widened by the Birge ratio sqrt(chi^2 / (n - 1)).
 """
@@ -19,7 +22,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from recon.gps import UNKNOWN_ERROR
 
@@ -43,7 +46,7 @@ def typed(distance: str, unit: str) -> tuple[float, float]:
         raise ValueError(f"the unit is one of {', '.join(UNITS)}")
     text = distance.strip().replace(",", ".")
     if not _NUMBER.fullmatch(text) or not float(text) > 0:
-        raise ValueError("the distance is a number above zero, such as 2.45")
+        raise ValueError("a length is a number above zero, such as 2.45")
     decimals = len(text.partition(".")[2])
     metres = float(text) * UNITS[unit]
     return metres, assumed_sigma(metres, 0.5 * 10**-decimals * UNITS[unit])
@@ -105,6 +108,33 @@ def combine(found: list[Estimate]) -> Combined:
         birge = math.sqrt(chi2 / (len(found) - 1))
     agree = birge <= _BIRGE_AGREES or spread <= _SPREAD_AGREES
     return Combined(mean, sigma * max(1.0, birge) / mean, spread, agree)
+
+
+@dataclass
+class Bars:
+    """What the scale bars of a project say of one pass (recon.service.bar_sizes): the estimate of
+    each bar that takes part, how they compare with each other, and what is to be said of them."""
+
+    given: int
+    estimates: list[Estimate]
+    aside: int = 0
+    spread: float | None = None
+    agree: bool | None = None
+    disagreeing: list[str] = field(default_factory=list)  # names
+    compared: list[str] = field(default_factory=list)  # sentences on the bars that take part
+    notes: list[str] = field(default_factory=list)  # sentences on those that do not, and doubts
+
+    def block(self) -> dict:
+        """Counts and words only: it goes to a paired phone too."""
+        return {
+            "given": self.given,
+            "used": len(self.estimates),
+            "aside": self.aside,
+            "spread": self.spread,
+            "agree": self.agree,
+            "disagreeing": self.disagreeing,
+            "notes": self.compared + self.notes,
+        }
 
 
 # The engine's scale states, as the Studio's answer names them.
@@ -172,8 +202,24 @@ def _against(who: str, source: float, points: float) -> str:
     return f"{who} {_percent(apart)} {'longer' if apart > 0 else 'shorter'}."
 
 
+def _counted(bars: int, distances: int) -> tuple[str, str]:
+    """("your bars", "say"): the person's known lengths, as a sentence names them."""
+    if not bars:
+        return ("your distance", "says") if distances == 1 else ("your distances", "say")
+    named = "your bar" if bars == 1 else "your bars"
+    if distances:
+        named += " and distance" if distances == 1 else " and distances"
+    return named, "says" if bars + distances == 1 else "say"
+
+
 def _from_points(
-    points: dict, named: str, own: str | None, found: Combined | None, references: int
+    points: dict,
+    named: str,
+    own: str | None,
+    found: Combined | None,
+    references: int,
+    bars: list[Estimate],
+    pooled: Combined | None,
 ) -> dict:
     said = ["The size comes from the control points."]
     doubts = []
@@ -187,13 +233,18 @@ def _from_points(
         said.append(_against(who, found.factor, points["factor"]))
         source = "your distance" if one else "your distances"
         doubts.append(_unit_doubt(source, found.factor, points["factor"]))
+    if bars:
+        source, says = _counted(len(bars), 0)
+        factor = combine(bars).factor
+        said.append(_against(f"{source.capitalize()} {says}", factor, points["factor"]))
+        doubts.append(_unit_doubt(source, factor, points["factor"]))
     said += [d for d in doubts if d]
     return {
         "state": "from-points",
         "factor": points["factor"],
         "uncertainty": points["relative"],
         "checked": points["relative"] is not None,
-        "disagreement": found.factor / points["factor"] - 1 if found else None,
+        "disagreement": pooled.factor / points["factor"] - 1 if pooled else None,
         "trust": None,
         "statement": " ".join(said),
     }
@@ -207,25 +258,30 @@ def effective(
     gps: bool = False,
     said: str | None = None,
     points: dict | None = None,
+    bars: Bars | None = None,
 ) -> dict:
-    """The one scale every surface shows: the model's own, or the person's distances.
+    """The one scale every surface shows: the model's own, or the person's known lengths.
 
-    A model already in metres keeps its own scale, and the references are a check of it, unless
-    the person chose to trust them. Surveyed control points that place the model give its size
-    over all of these (ADR-0049): `points` is their `factor` and `relative` uncertainty, None
-    where no point checks them, and each other source is stated as a difference from them."""
+    A model already in metres keeps its own scale, and the typed distances and scale bars are a
+    check of it, unless the person chose to trust them. Surveyed control points that place the
+    model give its size over all of these (ADR-0049): `points` is their `factor` and `relative`
+    uncertainty, None where no point checks them, and each other source is stated as a
+    difference from them."""
     own = _METRIC.get(base_state)
     # `metric-from-priors` is the phone's tracking or the files' GPS; the words say which.
     gps = gps and own == "metric-from-priors"
     named = _GPS if gps else _OWN.get(own or "", "")
-    found = combine(references) if references else None
-    n = len(references)
+    sized = bars.estimates if bars else []
+    pooled = references + sized
+    found = combine(pooled) if pooled else None
+    n, count = len(references), len(pooled)
     out: dict = {
         "state": own or "arbitrary",
         "factor": 1.0 if own else None,
         "uncertainty": base_relative if own else None,
         "references": n,
-        "agreement": found.spread if found and n > 1 else None,
+        "bars": bars.block() if bars else None,
+        "agreement": found.spread if found and count > 1 else None,
         "disagreement": found.factor - 1.0 if own and found else None,
         "trust": trust if own and found else None,
         "model_state": own or "arbitrary",
@@ -235,34 +291,32 @@ def effective(
         "statement": said
         or (_GPS_STATEMENT if gps else _OWN_STATEMENT.get(own or "", "Size unknown.")),
     }
+    remarks = bars.notes if bars else []
     if points is not None:
-        return out | _from_points(points, named, own, found, n)
-    if found is None:
+        typed = combine(references) if references else None
+        out |= _from_points(points, named, own, typed, n, sized, found)
+        if bars:
+            out["statement"] = " ".join([out["statement"], *bars.compared, *remarks])
         return out
-    if not found.agree:
-        apart = _percent(found.spread)
-        together = f"{n} distances you gave disagree: they differ by up to {apart}."
-    elif n > 1:
-        together = f"{n} references agree within {_percent(found.spread)}."
-    else:
-        together = "From one distance you gave: unchecked."
+    if found is None:
+        out["statement"] = " ".join([out["statement"], *remarks])
+        return out
     if own is None or trust == "reference":
-        out |= {
-            "state": "from-reference",
-            "factor": found.factor,
-            "uncertainty": found.relative,
-            "checked": n > 1 and found.agree,
-            "statement": together,
-        }
+        if sized:
+            out |= _from_bars(bars, references, found)
+        else:
+            out |= _from_distances(found, n)
         if own is not None:
             out["statement"] += f" It differs from {named} by {_percent(found.factor - 1)}."
+        out["statement"] = " ".join([out["statement"], *remarks])
         return out
     difference = found.factor - 1.0
     way = "longer" if difference > 0 else "shorter"
-    which = "your distance says" if n == 1 else "your distances say"
-    matches = found.agree and abs(difference) <= max(2 * found.relative, _SPREAD_AGREES)
+    source, says = _counted(len(sized), n)
+    agree = found.agree and not (bars and bars.agree is False)
+    matches = agree and abs(difference) <= max(2 * found.relative, _SPREAD_AGREES)
     out["checked"] = out["checked"] or matches
-    says = f"{which} {_percent(difference)} {way} than {named}"
+    stated = f"{source} {says} {_percent(difference)} {way} than {named}"
     # With a check to report, the model's own statement must not go on to say there is none.
     out["statement"] = (
         out["statement"]
@@ -270,11 +324,70 @@ def effective(
         .replace(f" {UNKNOWN_ERROR}", "")
         .replace(" Measure one long distance to check it.", "")
     )
+    tell = "the pick" if not sized else "they" if n else "the marks"
     out["statement"] += (
-        f" Checked: {says}, within the {_percent(2 * found.relative)} the pick can tell."
+        f" Checked: {stated}, within the {_percent(2 * found.relative)} {tell} can tell."
         if matches
-        else f" But {says}."
+        else f" But {stated}."
     )
-    if n > 1 and not found.agree:
-        out["statement"] += f" {together}"
+    if sized and n:
+        out["statement"] = " ".join([out["statement"], *_kinds(bars, references, found)])
+    if not sized and n > 1 and not found.agree:
+        out["statement"] += f" {_from_distances(found, n)['statement']}"
+    if bars:
+        out["statement"] = " ".join([out["statement"], *bars.compared, *remarks])
     return out
+
+
+def _from_distances(found: Combined, n: int) -> dict:
+    if not found.agree:
+        apart = _percent(found.spread)
+        together = f"{n} distances you gave disagree: they differ by up to {apart}."
+    elif n > 1:
+        together = f"{n} references agree within {_percent(found.spread)}."
+    else:
+        together = "From one distance you gave: unchecked."
+    return {
+        "state": "from-reference",
+        "factor": found.factor,
+        "uncertainty": found.relative,
+        "checked": n > 1 and found.agree,
+        "statement": together,
+    }
+
+
+def _kinds(bars: Bars, references: list[Estimate], found: Combined) -> list[str]:
+    """What the typed distances say against the bars, where both are given."""
+    theirs, says = _counted(0, len(references))
+    other, _ = _counted(len(bars.estimates), 0)
+    apart = combine(references).factor / combine(bars.estimates).factor - 1
+    way = f"{_percent(apart)} {'longer' if apart > 0 else 'shorter'} than"
+    if abs(apart) < 0.0005:
+        way = "the same as"
+    said = [f"{theirs.capitalize()} {says} {way} {other}."]
+    if not found.agree:
+        said.append(f"Together they differ by up to {_percent(found.spread)}, more than expected.")
+    return said
+
+
+def _from_bars(bars: Bars, references: list[Estimate], found: Combined) -> dict:
+    """The size from the bars, with the typed distances where there are some. That the known
+    lengths agree is a check of one by another, not the model's accuracy."""
+    many, n = len(bars.estimates), len(references)
+    source = f"{many} bar{'' if many == 1 else 's'}"
+    if n:
+        source += f" and {n} distance{'' if n == 1 else 's'} you gave"
+    within = _percent(SHOWN_SIGMAS * found.relative)
+    said = [f"Size from {source}, within {within}.", *bars.compared]
+    if n:
+        said += _kinds(bars, references, found)
+    if many + n == 1:
+        said.append("Unchecked: a second bar would check it.")
+    said.append("No accuracy check.")
+    return {
+        "state": "from-bars",
+        "factor": found.factor,
+        "uncertainty": found.relative,
+        "checked": many + n > 1 and found.agree and bars.agree is not False,
+        "statement": " ".join(said),
+    }

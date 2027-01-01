@@ -58,6 +58,8 @@ export function stamps(sheet: Datasheet | null, sized: Pick<Scale, 'state' | 'ch
     measure = { ...base, verdict: 'pass', because: statement ?? 'The scale was checked against a reference.' };
   } else if (scale === 'from-points') {
     measure = { ...base, verdict: 'unknown', because: statement ?? 'Sized from control points, and no point checks it.' };
+  } else if (scale === 'from-bars') {
+    measure = { ...base, verdict: 'unknown', because: statement ?? 'Sized from a scale bar nothing checked.' };
   } else if (scale === 'from-reference') {
     measure = { ...base, verdict: 'unknown', because: statement ?? 'Sized from a distance nothing checked.' };
   } else if (scale === 'metric-from-priors') {

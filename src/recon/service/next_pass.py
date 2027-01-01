@@ -160,6 +160,7 @@ def _seen(project: Project, folder: Path, document: dict | None) -> next_pass.Se
     sized = measure_api.Scales(project).effective(folder.name, serve=False)["state"] in (
         "from-reference",
         "from-points",
+        "from-bars",
     )
     size = None if sized else next((v for k, v in _SIZE.items() if k in shown), None)
     cameras, points = _solved(project, folder, sheet)

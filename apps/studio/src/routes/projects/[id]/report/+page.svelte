@@ -18,6 +18,7 @@
   import PlacementLine from '#lib/PlacementLine.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import CheckPoints from '#lib/CheckPoints.svelte';
+  import ScaleBars from '#lib/ScaleBars.svelte';
   import SheetPhotos from '#lib/SheetPhotos.svelte';
   import type { CheckPoints as Checked } from '#lib/checkPoints.ts';
   import ProductIcon from '#lib/ProductIcon.svelte';
@@ -58,13 +59,16 @@
       loaded = true;
     }
   }
-  onMount(() => {
-    const ctrl = new AbortController();
-    void load(ctrl.signal);
-    // 404: no full pass yet, so there is nothing to say of one.
+  let watching: AbortController | undefined;
+  /** What the full pass found and what to do before the next: both change with the size. */
+  function watch() {
+    watching?.abort();
+    const ctrl = (watching = new AbortController());
+    findingsFailed = nextFailed = '';
+    // 404: no full pass yet, so there is nothing to say of one. 403: a phone is not told them.
     watchFindings(() => api.findings(info.id, ctrl.signal, info.pass), (f) => (findings = f), ctrl.signal).catch((e: Error) => {
       if (ctrl.signal.aborted) return;
-      if (!(e instanceof ApiError && e.status === 404)) findingsFailed = e.message;
+      if (!(e instanceof ApiError && (e.status === 404 || e.status === 403))) findingsFailed = e.message;
     });
     // It is said of the newest pass alone.
     if (!info.pass) {
@@ -72,8 +76,14 @@
         if (!ctrl.signal.aborted) nextFailed = e.message;
       });
     }
+  }
+  onMount(() => {
+    const ctrl = new AbortController();
+    void load(ctrl.signal);
+    watch();
     return () => {
       ctrl.abort();
+      watching?.abort();
       clearFrame();
     };
   });
@@ -138,7 +148,8 @@
         <!-- The point of the report: said before any number. -->
         <section class="unknown" aria-label="What it does not know">
           <h3>What it does not know</h3>
-          <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) void load(); }} />
+          <CheckPoints project={info.id} pass={info.pass} onchange={(found, changed) => { checked = found; if (changed) { void load(); watch(); } }} />
+          <ScaleBars project={info.id} pass={info.pass} scale={sized} onchange={() => { void load(); watch(); }} />
           {#if limits.length}
             <ul class="limits">{#each limits as l, i (i)}<li>{l}</li>{/each}</ul>
           {:else if !checked?.given}

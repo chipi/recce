@@ -211,7 +211,7 @@ export function marksCount(row: Pick<MarkPointRow, 'hand' | 'file'>): string {
 
 const two = (v: number) => Number(v.toPrecision(2)).toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 2 });
 
-const sentence = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`;
+export const sentence = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`;
 
 /** More than one mark is flagged: the server cannot say which of them is wrong, and nor does the page. */
 export const oneIsOff = (view: PointView) => view.marks.filter((m) => m.flagged).length > 1;
@@ -239,3 +239,63 @@ export async function frameSize(stored: Size, cuts: (size: Size) => Promise<bool
   if (stored.width === stored.height || (await cuts(stored))) return stored;
   return { width: stored.height, height: stored.width };
 }
+
+/** One thing to mark, as the panel lists it: a surveyed point, or one end of a scale bar. */
+export interface MarkItem {
+  id: string;
+  title: string;
+  note: string;
+}
+
+/** What the marking panel is given to work on: which things, and the routes that mark them. */
+export interface MarkSource {
+  dialog: string;
+  noun: 'point' | 'end';
+  /** Said of an item the list does not hold. */
+  unlisted: string;
+  /** The items in order, and the one to open at where none is asked for. */
+  list(signal: AbortSignal): Promise<{ items: MarkItem[]; first: string | null }>;
+  view(id: string, signal: AbortSignal): Promise<PointView>;
+  put(id: string, mark: { run_id: string; photo_id: string; x: number; y: number }): Promise<PointView>;
+  remove(id: string, runId: string, photoId: string): Promise<PointView>;
+}
+
+const ROLE = { control: 'Control point, places the model', check: 'Check point, held back', aside: 'Set aside, not used' };
+
+export const pointItems = (points: MarkPointRow[]): MarkItem[] =>
+  points.map((p, i) => ({
+    id: p.label,
+    title: p.label,
+    note: `${p.role ? ROLE[p.role] : 'No role yet'}. Point ${i + 1} of ${points.length}, in the order to mark them.`
+  }));
+
+export interface MarkBarRow {
+  id: string;
+  name: string;
+  aside: boolean;
+  ends: Record<'a' | 'b', { usable: number }>;
+}
+
+const ENDS = ['a', 'b'] as const;
+
+/** The ends of the bars in the order to go through them: A, B, then the next bar. */
+export function barEnds(bars: MarkBarRow[]): (MarkItem & { bar: string; end: 'a' | 'b' })[] {
+  return bars
+    .flatMap((bar) => ENDS.map((end) => ({ bar, end })))
+    .map(({ bar, end }, i) => ({
+      id: `${bar.id}/${end}`,
+      bar: bar.id,
+      end,
+      title: `${bar.name}, end ${end.toUpperCase()}`,
+      note: `${bar.aside ? 'Set aside by you. ' : ''}End ${i + 1} of ${bars.length * 2}, bar by bar.`
+    }));
+}
+
+/** The end to open at: of `bar`, or of all bars, the first seen in fewer than two photographs. */
+export function firstEnd(bars: MarkBarRow[], bar: string | null): string | null {
+  const of = bars.filter((b) => bar === null || b.id === bar);
+  const ends = barEnds(of.length ? of : bars);
+  const rows = new Map(bars.map((b) => [b.id, b]));
+  return (ends.find((e) => rows.get(e.bar)!.ends[e.end].usable < 2) ?? ends[0])?.id ?? null;
+}
+

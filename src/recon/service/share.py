@@ -44,15 +44,20 @@ def scale_sentence(found: dict, own: str) -> str | None:
             return "Size from surveyed control points, not checked."
         return f"Size from surveyed control points (±{scale.SHOWN_SIGMAS * shown * 100:.1f}%)."
     n = found.get("references") or 0
-    if not n:
+    sized = (found.get("bars") or {}).get("used") or 0
+    if not n + sized:
         return None
     given = "a distance its author gave" if n == 1 else f"{n} distances its author gave"
-    if found["state"] != "from-reference":
+    if sized:
+        bars = f"{sized} scale bar{'' if sized == 1 else 's'}"
+        distances = f" and {n} distance{'' if n == 1 else 's'}" if n else ""
+        given = f"{bars}{distances} its author gave"
+    if found["state"] not in ("from-reference", "from-bars"):
         apart = found.get("disagreement") or 0.0
         return f"{own} Compared with {given}: they differ by {abs(apart) * 100:.1f}%."
     shown = scale.SHOWN_SIGMAS * found["uncertainty"]
     said = f"Size from {given} (±{shown * 100:.1f}%)"
-    if n == 1:
+    if n + sized == 1:
         return f"{said}, not checked against another."
     spread = found.get("agreement") or 0.0
     word = "which agree within" if found.get("checked") else "which differ by up to"
