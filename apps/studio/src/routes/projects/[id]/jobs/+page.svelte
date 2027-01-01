@@ -51,6 +51,15 @@
     }
     await load();
   }
+  async function automatic(jobId: string) {
+    cancelError = '';
+    try {
+      await api.continueAutomatic(info.id, jobId);
+    } catch (e) {
+      cancelError = `The job still waits: ${(e as Error).message}`;
+    }
+    await load();
+  }
   let retrying = $state('');
   let retryError = $state('');
   async function retry(jobId: string) {
@@ -151,6 +160,7 @@
           error={j.error}
           warnings={j.warnings}
           oncancel={j.job_id ? () => cancel(j.job_id!) : undefined}
+          onautomatic={j.job_id ? () => automatic(j.job_id!) : undefined}
         />
         {#if j.state === 'done' && (j.outcome?.state === 'partial' || failedMark(j.product_states))}
           {const more = $derived(unsaid(j.outcome, [...(j.warnings ?? []), ...(j.stages ?? []).map((s) => s.warning)]))}
