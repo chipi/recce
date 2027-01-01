@@ -92,9 +92,10 @@ _AS_THE_MAPPER = (50, 1.0)
 # where its centre is told too, as tangential terms and the centre stand in for each other. 320
 # made-up models (2027-01-01): of those so accepted, none was more than 1.12 times further from
 # the truth than without it. The limit is on the standard deviation of the distortion at the
-# corners and edge middles, as a share of the long side: all accepted but two were at most 0.0051;
-# those two (0.08 and 0.17) had their points in the middle, and their corners were extrapolated.
-UPGRADE_MAX_STD = 0.01
+# corners and edge middles, as a share of the long side: 90 of 96 accepted were at most 0.005. Of
+# the rest, four (0.0051, 12 photographs) gained 0.2 mm at most and two (0.08, 0.17) had their
+# corners extrapolated.
+UPGRADE_MAX_STD = 0.005
 # Up to this many photographs the adjustment is solved directly; past 1,000 the adjuster's own
 # choice is iterative, which on 1,294 photographs had not ended after 30 minutes where the direct
 # one took 4 (5 GB). Past this many, a dense factor alone would pass 7 GB.

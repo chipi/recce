@@ -1470,19 +1470,27 @@ def _camera_id(db_path: Path, name: str) -> int:
         db.close()
 
 
-def _set_prior_flags(db_path: Path, priors: dict[str, float], unsure: bool) -> dict[int, float]:
+def _set_prior_flags(
+    db_path: Path,
+    priors: dict[str, float],
+    unsure: bool,
+    start_only: set[str] = frozenset(),
+) -> dict[int, float]:
     """`priors` (by photograph) by camera id; `unsure`: COLMAP is told the focal length it starts
-    from is not the camera's, and searches about it.
+    from is not the camera's, and searches about it. It is told so too of the cameras of
+    `start_only`, whose focal length is borrowed (ADR-0057).
 
     Not for a fisheye: COLMAP marks every pair of one without a focal length degenerate, as it
     cannot be recovered from a fundamental matrix. A fisheye is verified with the one it starts
     from, which bundle adjustment refines; `priors` alone says what may be held."""
     db = pycolmap.Database.open(db_path)
     try:
-        found = {i.camera_id: priors[i.name] for i in db.read_all_images() if i.name in priors}
+        images = db.read_all_images()
+        found = {i.camera_id: priors[i.name] for i in images if i.name in priors}
+        loose = {i.camera_id for i in images if i.name in start_only}
         for camera in db.read_all_cameras():
             fisheye = "FISHEYE" in camera.model.name
-            if fisheye or unsure:
+            if fisheye or unsure or camera.camera_id in loose:
                 camera.has_prior_focal_length = fisheye
                 db.update_camera(camera)
     finally:
@@ -1615,7 +1623,7 @@ def _cameras_of(
             "lens": meta.get("lens"),
             "focal_mm": meta.get("focal_mm"),
             "chosen_by": group.get("chosen_by"),
-            "same_size_as": _named(group["like"]) if group.get("like") else None,
+            "same_size_as": _named(like) if (like := _borrowed(group)) else None,
         }
         same = list(bodies.get(_named(meta), {}))
         if len(same) > 1 and meta.get("body"):
@@ -1637,10 +1645,30 @@ def _cameras_of(
     return out
 
 
+def _borrowed(group: dict) -> dict | None:
+    """The known camera's data a group starts with, where that is what chose it: a second lens
+    try takes its own."""
+    return group.get("like") if group.get("chosen_by") == SAME_SIZE else None
+
+
+def _start_only(groups: list[dict]) -> set[str]:
+    """The photographs whose borrowed focal length COLMAP starts from and is not to trust."""
+    return {n for g in groups if _borrowed(g) and not g.get("trusted") for n in g["names"]}
+
+
+def _key_groups(groups: list[dict], starts: list[tuple[str, str]]) -> list[tuple]:
+    """Each group as a kept database's key sees it: verification differs with the trust in a
+    borrowed focal length."""
+    return [
+        (g["names"], *start, *(("start only",) if _start_only([g]) else ()))
+        for g, start in zip(groups, starts, strict=True)
+    ]
+
+
 def _lens_start(group: dict, model: str, port: str | None) -> tuple[sfm_checks.Lens, float | None]:
     """What is known of a group's lens before mapping, and the file's focal length where it may
     be held."""
-    meta, size = group.get("like") or group["meta"], group["size"]
+    meta, size = _borrowed(group) or group["meta"], group["size"]
     focal = None
     if meta.get("f35"):
         focal = camera_meta.focal_pixels(meta, size) * PORT_FOCAL.get(port, 1.0)
@@ -1655,7 +1683,7 @@ def _lens_starts(
     port: str | None,
     lens: str,
     preview: dict | None = None,
-    borrow: bool = True,
+    borrow: bool | str = True,
 ) -> list[tuple[str, str]]:
     """The camera model and starting parameters each group is extracted with; what chose the
     model is noted in the group, and under `like` the known camera it starts as (`borrow`)."""
@@ -1664,7 +1692,7 @@ def _lens_starts(
     for group in groups:
         like = _like(group, groups) if borrow and lens == "auto" and not camera_model else None
         if like:
-            group["like"] = like
+            group["like"], group["trusted"] = like, borrow == "trusted"
         else:
             group.pop("like", None)
         model, group["chosen_by"] = _model_for(group, len(groups) > 1, camera_model, port, lens)
@@ -1672,7 +1700,7 @@ def _lens_starts(
         if group["chosen_by"] == "camera maker" and any(group is g for g in first):
             model, _ = _model_for(group, len(groups) > 1, None, port, "normal")
             group["chosen_by"], fisheye = LIVE_PREVIEW, False
-        meta = group.get("like") or group["meta"]
+        meta = _borrowed(group) or group["meta"]
         starts.append((model, _camera_params(model, meta, group["size"], port, fisheye)))
     return starts
 
@@ -1700,7 +1728,7 @@ def _extract_groups(
     port: str | None,
     lens: str,
     preview: dict | None = None,
-    borrow: bool = True,
+    borrow: bool | str = True,
 ) -> tuple[dict, dict[int, float]]:
     """Each camera's photographs extracted with the model and start its lens calls for; what is
     known of each photograph's lens, and the file's focal lengths by camera id."""
@@ -1714,7 +1742,7 @@ def _extract_groups(
             reader_options=reader, extraction_options=extraction, device=device,
         )  # fmt: skip
     lenses, priors_by_name = _known_lenses(groups, starts, port)
-    priors = _set_prior_flags(db_path, priors_by_name, unsure=port == "unknown")
+    priors = _set_prior_flags(db_path, priors_by_name, port == "unknown", _start_only(groups))
     return lenses, priors
 
 
@@ -1728,7 +1756,7 @@ def _second_type(groups: list[dict]) -> tuple[str, list[dict]] | None:
         return "fisheye", previewed
     silent = []
     for g in groups:
-        said = g.get("like") or g["meta"]
+        said = _borrowed(g) or g["meta"]
         stated = said.get("f35") or said.get("focal_mm")
         if g.get("chosen_by") in (None, SAME_SIZE) and not stated:
             silent.append(g)
@@ -1773,7 +1801,7 @@ def _relens(
         db.clear_two_view_geometries()
     finally:
         db.close()
-    priors = _set_prior_flags(db_path, priors_by_name, unsure=port == "unknown")
+    priors = _set_prior_flags(db_path, priors_by_name, port == "unknown", _start_only(groups))
     verifier = pycolmap.GeometricVerifierOptions()
     verifier.num_threads = threads
     pycolmap.geometric_verification(
@@ -1998,7 +2026,7 @@ def _matched_database(
     port: str | None,
     lens: str,
     preview: dict | None,
-    borrow: bool = True,
+    borrow: bool | str = True,
 ) -> tuple[dict, dict[int, float], dict]:
     """The matching database at `db_path`, the one the node kept or a new one; what is known of
     each photograph's lens, the file's focal lengths by camera id and the stats' `matching`."""
@@ -2012,7 +2040,7 @@ def _matched_database(
         starts = _lens_starts(groups, camera_model, port, lens, preview, borrow)
         key = sfm_matching.step_key(
             images,
-            [(g["names"], *start) for g, start in zip(groups, starts, strict=True)],
+            _key_groups(groups, starts),
             unsure=port == "unknown",
             features=features,
             sift=sift,
@@ -2030,7 +2058,7 @@ def _matched_database(
     if matched:
         kept.reused()
         lenses, by_name = _known_lenses(groups, starts, port)
-        priors = _set_prior_flags(db_path, by_name, unsure=port == "unknown")
+        priors = _set_prior_flags(db_path, by_name, port == "unknown", _start_only(groups))
         return lenses, priors, matched | {"database": "reused"}
     lenses, priors = _extract_groups(
         db_path, out_folder, groups, extraction, device, camera_model, port, lens, preview, borrow
@@ -2069,7 +2097,7 @@ def build_from_images(
     preview: dict | None = None,
     kept: sfm_matching.Kept | None = None,
     extract_threads: int | None = None,
-    borrow_lens: bool = True,
+    borrow_lens: bool | str = True,
     upgrade_lens: bool = True,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
@@ -2099,7 +2127,8 @@ def build_from_images(
     the same step key stands in for extraction and matching, which `matching.database` says
     (`reused`, else `made`).
 
-    `borrow_lens` starts photographs that say nothing as a known camera of their size, and
+    `borrow_lens` starts photographs that say nothing as a known camera of their size, their
+    borrowed focal length no prior to COLMAP (`"trusted"`: a prior, for comparison), and
     `upgrade_lens` gives a SIMPLE_RADIAL camera OPENCV in the last adjustment where the
     photographs tell it, unless `camera_model` names one (ADR-0057). Both are for comparison, not
     settings a person has."""

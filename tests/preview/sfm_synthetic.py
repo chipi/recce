@@ -137,3 +137,53 @@ def point_error(rec: pycolmap.Reconstruction, truth: pycolmap.Reconstruction) ->
     own = np.array([rec.points3D[i].xyz for i in ids])
     true = np.array([truth.points3D[i].xyz for i in ids])
     return _fitted_rms(own, true)
+
+
+def database(path, scenes, focals, starts, distortion, seed: int = 0) -> None:
+    """A matching database of made-up photographs, its matches not yet verified: one camera per
+    entry of `scenes` (poses; all see the first one's points), `focals[i]` its true focal length.
+    `starts[i]` is what the database says of it: model, starting focal length, and whether that is
+    a prior."""
+    draw = np.random.default_rng(seed)
+    points = scenes[0][1]
+    seen: dict[int, dict[int, int]] = {}
+    db = pycolmap.Database.open(path)
+    try:
+        image_id = 0
+        for camera_id, ((poses, _), focal, (kind, start, prior)) in enumerate(
+            zip(scenes, focals, starts, strict=True), start=1
+        ):
+            true = pycolmap.Camera.create_from_model_name(camera_id, "OPENCV", focal, WIDTH, HEIGHT)
+            true.params = [*true.params[:4], *distortion]
+            camera = pycolmap.Camera.create_from_model_name(camera_id, kind, start, WIDTH, HEIGHT)
+            camera.has_prior_focal_length = prior
+            db.write_camera(camera, use_camera_id=True)
+            rig = pycolmap.Rig(rig_id=camera_id)
+            rig.add_ref_sensor(camera.sensor_id)
+            db.write_rig(rig, use_rig_id=True)
+            for pose in poses:
+                image_id += 1
+                keypoints, own = [], {}
+                for index, point in enumerate(points):
+                    at = true.img_from_cam(pose * point)
+                    if at is None or not (0 < at[0] < WIDTH and 0 < at[1] < HEIGHT):
+                        continue
+                    own[index] = len(keypoints)
+                    keypoints.append(at + draw.normal(0, NOISE_PX, 2))
+                seen[image_id] = own
+                image = pycolmap.Image(
+                    name=f"{image_id - 1:06d}.jpg", camera_id=camera_id, image_id=image_id
+                )
+                db.write_image(image, use_image_id=True)
+                frame = pycolmap.Frame(frame_id=image_id, rig_id=camera_id)
+                frame.add_data_id(image.data_id)
+                db.write_frame(frame, use_frame_id=True)
+                db.write_keypoints(image_id, np.array(keypoints, np.float32))
+        for a in seen:
+            for b in seen:
+                both = sorted(seen[a].keys() & seen[b].keys()) if a < b else []
+                if len(both) >= 30:
+                    matches = [[seen[a][i], seen[b][i]] for i in both]
+                    db.write_matches(a, b, np.array(matches, np.uint32))
+    finally:
+        db.close()

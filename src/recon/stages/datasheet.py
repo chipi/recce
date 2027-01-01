@@ -91,6 +91,27 @@ def _scale_and_limits(
     return state, limits
 
 
+def _unjudged(flights: dict) -> list[str]:
+    """Whose GPS the fit by flights did without: those with no time, and those of a flight that
+    could not be judged by itself."""
+    untimed = flights.get("untimed", 0)
+    other = flights.get("not_judged", 0) - untimed
+    said = []
+    if untimed:
+        said.append(
+            f"{_count(untimed)} {'says' if untimed == 1 else 'say'} no time of capture, so"
+            f" {'its' if untimed == 1 else 'their'} flight is not known;"
+            f" {'its' if untimed == 1 else 'their'} GPS was left out of the fit."
+        )
+    if other:
+        said.append(
+            f"{_count(other)} {'was' if other == 1 else 'were'} taken in a flight that could not"
+            f" be judged by itself; the GPS of {'that photograph' if other == 1 else 'those'} was"
+            " left out of the fit."
+        )
+    return said
+
+
 def _gps_limits(sfm: dict, state: str) -> list[str]:
     """What the GPS in the photographs' files did and did not do (recon.gps)."""
     found = sfm.get("gps")
@@ -99,13 +120,9 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     if not found["usable"]:
         return [found["statement"]]
     limits = []
-    small = (found.get("flights") or {}).get("not_judged", 0)
-    if small:
-        limits.append(
-            f"{_count(small)} {'was' if small == 1 else 'were'} taken in a part of the capture too"
-            " small to judge by itself; the GPS of that part was left out of the fit."
-        )
-    if (left := len(found.get("left_out") or []) - small) > 0:
+    limits += _unjudged(found.get("flights") or {})
+    unjudged = (found.get("flights") or {}).get("not_judged", 0)
+    if (left := len(found.get("left_out") or []) - unjudged) > 0:
         limits.append(
             f"{_count(left)} had a GPS position that does not fit where the pictures put"
             f" {'it' if left == 1 else 'them'}; left out of the fit."

@@ -3,11 +3,13 @@ lens model and focal length, as a camera of their own (ADR-0057)."""
 
 from types import SimpleNamespace
 
+import numpy as np
 import pycolmap
 import pytest
+import sfm_synthetic as sy
 from test_camera_groups import cameras, write
 
-from recon import sfm
+from recon import sfm, sfm_checks
 from recon.stages import datasheet
 
 SAID = "same size as a known camera"
@@ -147,3 +149,97 @@ def test_the_stats_and_the_datasheet_say_it(tmp_path):
     assert said["chosen_by"] == SAID and said["same_size_as"] == "NIKON D850"
     (line,) = datasheet._guessed_lens({"cameras": [said]})
     assert "NIKON D850" in line and "5 photographs" in line
+
+
+def _priors(tmp_path, monkeypatch, images, **kw):
+    """Whether COLMAP is told each camera's focal length is a prior, as it verifies and places."""
+    return [camera.has_prior_focal_length for _, _, camera in
+            cameras(tmp_path, monkeypatch, images, **kw)]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "kw,priors",
+    [({}, [True, False]), (dict(borrow_lens="trusted"), [True, True])],
+    ids=["a start only", "trusted"],
+)
+def test_a_borrowed_focal_length_is_no_prior(tmp_path, monkeypatch, kw, priors):
+    images = _known(tmp_path, 4) + _lost(tmp_path, 5)
+    assert _priors(tmp_path, monkeypatch, images, **kw) == priors
+
+
+def test_a_borrowed_fisheye_keeps_its_prior(tmp_path, monkeypatch):
+    images = _known(tmp_path, 4, lens="8mm fisheye") + _lost(tmp_path, 5)
+    assert _priors(tmp_path, monkeypatch, images) == [True, True]
+
+
+def test_trusted_and_not_do_not_share_a_kept_database(tmp_path):
+    images = _known(tmp_path, 4) + _lost(tmp_path, 4)
+    keys = []
+    for borrow in (True, "trusted"):
+        groups = sfm._camera_groups(images, tmp_path / "images")
+        starts = sfm._lens_starts(groups, None, None, "auto", borrow=borrow)
+        keys.append(sfm._key_groups(groups, starts))
+    assert keys[0] != keys[1]
+
+
+def test_a_second_try_that_drops_the_borrow_says_nothing_of_it(tmp_path):
+    images = _known(tmp_path, 4, f35=None) + _lost(tmp_path, 4)
+    groups = sfm._camera_groups(images, tmp_path / "images")
+    starts = sfm._lens_starts(groups, None, None, "auto")
+    db_path = tmp_path / "database.db"
+    db = pycolmap.Database.open(db_path)
+    for camera_id, (group, (model, _)) in enumerate(zip(groups, starts, strict=True), start=1):
+        camera = pycolmap.Camera.create_from_model_name(camera_id, model, 384.0, 320, 240)
+        db.write_camera(camera, use_camera_id=True)
+        for name in group["names"]:
+            db.write_image(pycolmap.Image(name=name, camera_id=camera_id))
+    db.close()
+    to, changed = sfm._second_type(groups)
+    sfm._relens(db_path, groups, to, changed, None, 1)
+    assert not any(sfm._borrowed(g) for g in groups)
+    camera = pycolmap.Camera.create_from_model_name(1, "OPENCV_FISHEYE", 160.0, 320, 240)
+    images_of = {i: SimpleNamespace(camera_id=1, name=f"{i:06d}.jpg") for i in range(4, 8)}
+    (said,) = sfm._cameras_of(SimpleNamespace(cameras={1: camera}, images=images_of), groups)
+    assert said["chosen_by"] == "second try" and "same_size_as" not in said
+
+
+def _arc(count, seed=0):
+    """Along a sixth of a circle round a block of points."""
+    draw = np.random.default_rng(seed)
+    points = draw.uniform(-1.0, 1.0, (900, 3))
+    poses = []
+    for i, angle in enumerate(np.linspace(0, np.radians(60), count)):
+        eye = (5 * np.cos(angle), 5 * np.sin(angle), 0.6 + 0.1 * (i % 2))
+        poses.append(sy.looking(eye, draw.uniform(-0.2, 0.2, 3)))
+    return poses, points
+
+
+@pytest.mark.parametrize("variant", ["today", "a start only", "trusted"])
+def test_a_second_body_with_a_longer_lens_is_placed(tmp_path, variant):
+    """16 photographs of the known camera and 8 of a second body of the same pixel size whose
+    focal length is 1.4 times the first's; the database says of the second what each rule says."""
+    scenes = [_arc(16), _arc(8)]
+    borrowed = ("OPENCV", sy.FOCAL, True)
+    own = ("SIMPLE_RADIAL", 1.2 * sy.WIDTH, False)
+    db_path = tmp_path / "database.db"
+    sy.database(
+        db_path,
+        scenes,
+        [sy.FOCAL, 1.4 * sy.FOCAL],
+        [("OPENCV", sy.FOCAL, True), own if variant == "today" else borrowed],
+        (-0.064, 0.051, 0.0, 0.0),
+    )
+    start_only = {f"{i:06d}.jpg" for i in range(16, 24)} if variant == "a start only" else set()
+    sfm._set_prior_flags(db_path, {}, unsure=False, start_only=start_only)
+    pycolmap.set_random_seed(sfm.SEED)
+    verifier = pycolmap.GeometricVerifierOptions()
+    verifier.num_threads = 2
+    pycolmap.geometric_verification(
+        db_path, verifier_options=verifier, two_view_geometry_options=sfm._verification()
+    )
+    models = pycolmap.incremental_mapping(db_path, tmp_path, tmp_path, options=sfm._pipeline(2))
+    rec = max(models.values(), key=lambda r: r.num_reg_images())
+    rec, _ = sfm_checks.refine_centres(rec, "determined", None, tmp_path / "centre_test", 2)
+    assert rec.num_reg_images() == 24
+    assert rec.cameras[2].params[0] == pytest.approx(1.4 * sy.FOCAL, rel=0.01)
+    assert sy.position_error(rec, scenes[0][0] + scenes[1][0]) < 0.0015

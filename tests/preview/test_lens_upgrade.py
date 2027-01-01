@@ -200,3 +200,10 @@ def test_a_stray_camera_of_a_few_photographs_keeps_its_one_term(tmp_path):
     found, said = _refine(rec, tmp_path)
     assert said[2]["lens_upgrade"] == {"upgraded": False, "why": "few photographs of this camera"}
     assert found.cameras[2].model.name == "SIMPLE_RADIAL"
+
+
+def test_a_distortion_held_to_over_half_a_percent_is_refused(tmp_path):
+    rec, _ = _models(sy.orbit(12, seed=1), lens=STRONG)
+    found, said = _refine(rec, tmp_path)
+    assert said[1]["lens_upgrade"]["std"] > 0.005
+    _kept(rec, found, said, "not told")

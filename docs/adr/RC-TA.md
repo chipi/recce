@@ -2504,8 +2504,10 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   nearly straight flight has a size and no georeference. Unusable GPS leaves the model as it was:
   `scale.gps` has `usable` false, and its `statement` is in `limits`. Where one height a flight
   was used ([ADR-0055](ADR-0055-one-gps-height-per-flight.md)), `scale.gps` also has `flights`
-  (`count`, `offsets_m` from the first flight in time, `jump_m`, `not_judged`), the statement says
-  the jump, and so does the georeference's `note`.
+  (`count`, `offsets_m` from the first judged flight, `jump_m`, `sideways_m`, `not_judged` and,
+  within it, `untimed`), the statement says the jump, and so does the georeference's `note`. Over
+  1 m apart sideways it says that too
+  ([ADR-0058](ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md)).
 - `mesh` is absent from a pass that made no mesh. `provenance` carries `matching` and `versions`.
 
 A set with no baseline fails the stage with a sentence for the person. A phone's path that is near
@@ -2525,7 +2527,8 @@ fisheye. The param `lens` overrules both rules: `normal` makes no camera of the 
 `fisheye` makes every one a fisheye (`wide`, from stored jobs and older Studios, means the same).
 Under `auto` with no `camera_model`, photographs whose files say nothing start with the lens model
 and focal length of a known camera of their pixel size, as a camera of their own, with `chosen_by`
-`same size as a known camera` and `same_size_as`
+`same size as a known camera` and `same_size_as`; the borrowed focal length is not given to COLMAP
+as a prior
 ([ADR-0057](ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md)).
 
 **Placing again with the other type** ([ADR-0018](ADR-0018-a-guessed-fisheye-is-placed-again-as-a-normal-lens.md)).
@@ -3002,6 +3005,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0055](ADR-0055-one-gps-height-per-flight.md) | Photographs of several flights get one GPS height each | Accepted; built; tried on synthetic flights only in this build |
 | [ADR-0056](ADR-0056-a-poor-pass-tries-the-other-lens-type.md) | A poor pass tries the other lens type, and every piece of the preview counts | Accepted; built; supersedes in part ADR-0018 and ADR-0021 |
 | [ADR-0057](ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md) | A camera is not held to one radial term for want of its files' data | Accepted; built; made models only; supersedes in part ADR-0041 |
+| [ADR-0058](ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md) | A flight's own is its height and a small drift sideways | Accepted; built; synthetic flights only; supersedes in part ADR-0055 |
 
 ### Decisions awaiting an ADR
 
@@ -3384,3 +3388,5 @@ ADR (no RFC) once the first build confirms it:
   mapped with one radial term is given `OPENCV` where the photographs tell it
   ([ADR-0057](ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md); `sfm.cameras` gains
   `same_size_as` and `lens_upgrade`; `sfm/colmap` 27).
+- **2027-01-01.** A GPS result by flights says a drift sideways over 1 m and counts photographs
+  with no time apart (ADR-0058; `scale.gps.flights.untimed`; no stage version change).

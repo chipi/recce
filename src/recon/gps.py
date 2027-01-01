@@ -54,6 +54,8 @@ FLIGHT_JUMP_M = 5.0
 JUMP_OVER_SCATTER = 3.0
 # How far the flights may differ in what a new height reading does not explain.
 FLIGHTS_SIDEWAYS_M = 3.0
+# A drift sideways between flights past this is said with the result.
+SIDEWAYS_SAID_M = 1.0
 FLIGHTS_SIZE_SHARE = 0.015
 FLIGHTS_TURN_DEG = 2.0
 
@@ -136,8 +138,8 @@ def georeference(origin: dict, offset: list[float], jump_m: float | None = None)
         "note": "Altitude is as the files give it (above sea level by EXIF's convention, not"
         " checked)."
         + (
-            f" It is the first flight's reading; the flights' readings stood {_metres(jump_m)}"
-            " apart."
+            " It is the reading of the first flight that could be judged; the flights' readings"
+            f" stood {_metres(jump_m)} apart."
             if jump_m
             else ""
         ),
@@ -163,11 +165,17 @@ def jumped(found: dict) -> str | None:
         return None
     count, jump = flights["count"], _metres(flights["jump_m"])
     between = "between two flights" if count == 2 else f"between {count} flights"
-    return (
+    said = (
         f"The GPS height reading jumped by {'' if count == 2 else 'up to '}{jump} {between}; each"
-        " flight's own heights were used. The height of the place is the first flight's, and"
-        " heights above sea level are not known to better than the jump."
+        " flight's own heights were used. The height of the place is that of the first flight"
+        " that could be judged, and heights above sea level are not known to better than the jump."
     )
+    if (aside := flights.get("sideways_m", 0)) > SIDEWAYS_SAID_M:
+        said += (
+            f" The flights also stood {_metres(aside)} apart sideways. This was taken as the GPS"
+            " receiver drifting; flights joined wrongly by that much would look the same."
+        )
+    return said
 
 
 def statement(found: dict) -> str | None:
@@ -472,5 +480,6 @@ def _by_flight(
         "jump_m": jump,
         "sideways_m": max(float(np.linalg.norm(a - b)) for a, b in combinations(sideways, 2)),
         "not_judged": int((~every).sum()),
+        "untimed": int((flight < 0).sum()),
     }
     return result | {"statement": statement(result)}
