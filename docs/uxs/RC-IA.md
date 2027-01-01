@@ -200,9 +200,14 @@ the model the heading is **Control and check points**.
   point**, **Remove mark**, **Undo**, **Close**. Beside it: the photographs to offer as thumbnails in
   the service's order; the whole photograph, where a click only chooses where to zoom; and the zoomed
   crop at four times, where a click or an arrow makes a pending mark that **Save mark** or Enter
-  stores and Escape discards; removing a stored mark asks once. The service's line or ring is drawn as a search
-  aid, with nothing to accept. The dialog asks only the marking, photograph, region and thumbnail
-  routes, and the figures are read again after it closes.
+  stores and Escape discards; removing a stored mark asks once. After a click, or **C** at a pending
+  mark, a printed quartered target's centre is looked for
+  ([ADR-0053](../adr/ADR-0053-the-program-centres-a-mark-on-a-printed-target.md)): the pending mark
+  stands where clicked at once and moves to the centre when it is found, with "Moved to the target's
+  centre." and **Use my click**. Where none is found nothing is said and nothing moves, and a later
+  click or arrow drops a late answer. The service's line or ring is drawn as a search aid, with
+  nothing to accept. The dialog asks only the marking, photograph, region, target-centre and
+  thumbnail routes, and the figures are read again after it closes.
 - **Placed**, in this order: the first line (the error at the check points; "Placed, not checked"
   with the reason; "Sized from the points, not turned or placed"; "Not turned or placed: the
   surveyed points fit only as a mirror image. Check the order of the columns."; or "Not placed" with
