@@ -8,8 +8,8 @@ import pytest
 import sfm_synthetic as syn
 import survey_scene as ss
 
-from recon import sfm, sfm_placing
-from recon.stages import datasheet
+from recon import sfm, sfm_checks, sfm_placing
+from recon.stages import datasheet, external, memory
 from recon.stages.sfm_colmap import _by_photo_id
 
 PHOTOS = 24
@@ -324,8 +324,125 @@ def test_each_try_places_in_another_order(tmp_path):
 
     assert first == again
     assert len({tuple(first), tuple(second), tuple(third)}) == 3
-    assert sfm._pipeline(8, 0).num_threads == 8 and sfm._pipeline(8, 2).num_threads == 6
+    assert [sfm._pipeline(8, turn).num_threads for turn in (0, 1, 2)] == [8, 7, 7]
     assert sfm._pipeline(1, 2).num_threads == 1 and sfm._pipeline(-1, 2).num_threads == -1
+
+
+def _only(truth, first: int, last: int) -> pycolmap.Reconstruction:
+    """A piece of the model: the photographs of ids `first` to `last` alone."""
+    return _without(truth, [i for i in range(1, PHOTOS + 1) if not first <= i <= last])
+
+
+@pytest.mark.parametrize(
+    ("first", "others"),
+    [
+        ((1, 12), [(13, 24), (13, 24)]),  # two pieces that share nothing
+        ((1, 12), [(13, 24), (1, 12)]),
+        ((1, 10), [(11, 24), (11, 24)]),  # the other piece is the larger
+        ((1, 14), [(13, 24), (13, 24)]),  # they share 2 photographs of 12
+        ((1, 12), [None, (13, 24)]),  # one try with no model, one of another piece
+    ],
+)
+def test_another_piece_is_nothing_to_judge_by_and_the_first_stands(made, first, others):
+    truth, _ = made
+    kept_first = _only(truth, *first)
+
+    kept, said, _ = _confirm(
+        made, kept_first, *(None if o is None else _only(truth, *o) for o in others)
+    )
+
+    assert kept.rec is kept_first and said["state"] == "pieces" and said["kept"] == 1
+    assert datasheet._placing_limits({"placing": said}) == []
+
+
+def test_a_third_try_of_another_piece_does_not_join_the_choice(made):
+    truth, _ = made
+    bent, good = _bent(truth, set(range(13, 19))), _clone(truth)
+    first, second = _without(bent, range(19, 25)), _without(good, range(19, 25))
+
+    kept, said, _ = _confirm(made, first, second, _only(truth, 17, 24))
+
+    assert kept.rec is second and said["kept"] == 2 and said["explained"][2] is None
+
+
+@pytest.mark.parametrize("piece", [12, 17])  # under and over 65% of the whole
+def test_a_try_that_joins_what_the_first_had_one_piece_of_wins(made, piece):
+    truth, _ = made
+    first, joined = _only(truth, 1, piece), _clone(truth)
+
+    kept, said, _ = _confirm(made, first, joined, _only(truth, 1, piece))
+
+    assert kept.rec is joined and said["kept"] == 2 and said["state"] != "pieces"
+
+
+def test_the_score_is_taken_once_for_each_placing(made):
+    truth, db = made
+    asked = []
+
+    def pairs_of(rec, px):
+        asked.append((id(rec), px))
+        return sfm._agreeing(rec, db, px)
+
+    bent = _bent(truth, set(range(13, 25)))
+    mapper = Mapper(_clone(truth), _clone(truth))
+    sfm_placing.confirm(_placed(bent), mapper, pairs_of, PHOTOS, 1.0)
+
+    assert len(asked) == len(set(asked))
+
+
+def _checked(made, tmp_path, placed):
+    _, db = made
+    lenses = {n: sfm_checks.Lens(None, False, syn.WIDTH) for n in sfm.keypoint_counts(db)}
+    return sfm._checked(
+        placed, lenses, 1.0, db_path=db, folder=tmp_path, out=tmp_path, photos=PHOTOS,
+        threads=1, on=True,
+    )  # fmt: skip
+
+
+def test_the_pairs_are_not_fitted_again_for_a_repeat(made, tmp_path, monkeypatch):
+    def again(*args):
+        raise AssertionError("every pair was fitted again")
+
+    monkeypatch.setattr(sfm_checks, "turning_pairs", again)
+    first = _placed(made[0])
+    first.turned = {"turning": set(), "moving": set(), "still": False}
+
+    kept, said = _checked(made, tmp_path, first)
+
+    assert said["placing"]["state"] == "agreed" and kept.turned is first.turned
+
+
+def test_a_repeat_that_raises_does_not_fail_the_solve(made, tmp_path, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("the mapper failed")
+
+    monkeypatch.setattr(sfm, "_map", broken)
+    first = _placed(made[0])
+
+    kept, said = _checked(made, tmp_path, first)
+
+    assert kept is first and said["placing"]["state"] == "unconfirmed"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        external.StoppedError(),
+        external.StageKilledError("killed"),
+        MemoryError(),
+        memory.StageMemoryError("out of memory"),
+        KeyboardInterrupt(),
+    ],
+    ids=lambda e: type(e).__name__,
+)
+def test_a_cancel_or_no_memory_in_a_repeat_goes_through(made, tmp_path, monkeypatch, error):
+    def stopped(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(sfm, "_map", stopped)
+
+    with pytest.raises(type(error)):
+        _checked(made, tmp_path, _placed(made[0]))
 
 
 def _solve(images, folder, **kw) -> dict:

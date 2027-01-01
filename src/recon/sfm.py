@@ -34,7 +34,7 @@ from recon import (
     sfm_placing,
 )
 from recon.preview import compute
-from recon.stages import camera_meta, memory
+from recon.stages import camera_meta, external, memory
 
 log = logging.getLogger("recon.stages")
 
@@ -109,7 +109,7 @@ def _pipeline(threads: int, turn: int = 0) -> pycolmap.IncrementalPipelineOption
     turn 1 also chooses the next photograph by another rule, turn 2 starts from a pair at a wider
     angle."""
     options = pycolmap.IncrementalPipelineOptions()
-    options.num_threads = max(1, threads - turn) if threads > 0 else threads
+    options.num_threads = max(1, threads - min(turn, 1)) if threads > 0 else threads
     options.random_seed = SEED + turn
     if turn == 1:
         method = pycolmap.ImageSelectionMethod.MAX_VISIBLE_POINTS_RATIO
@@ -1861,11 +1861,14 @@ def _map(
     threads: int,
     lenses: dict,
     turn: int = 0,
+    turned: dict | None = None,
 ) -> _Placed:
     """The cameras placed from the database's matches, under the lenses it holds now; `turn`
-    chooses how (`_pipeline`)."""
-    turned = sfm_checks.turning_pairs(db_path, lenses)
-    sfm_checks.refuse_without_baseline(turned)
+    chooses how (`_pipeline`). `turned` is what an earlier placing of the same database found of
+    its pairs, where it is not to be asked again."""
+    if turned is None:
+        turned = sfm_checks.turning_pairs(db_path, lenses)
+        sfm_checks.refuse_without_baseline(turned)
     mapped = out / "mapped"
     shutil.rmtree(mapped, ignore_errors=True)
     mapped.mkdir()
@@ -1994,9 +1997,20 @@ def _checked(
     (recon.sfm_placing); `placed` itself and nothing where the check is not `on`."""
     if not on:
         return placed, {}
+
+    def again(turn: int) -> _Placed:
+        try:
+            return _map(db_path, folder, out, photos, threads, lenses, turn, placed.turned)
+        except (external.StoppedError, external.StageKilledError, MemoryError,
+                memory.StageMemoryError):  # fmt: skip
+            raise
+        except Exception:  # the pass has a model: a check of it must not lose it
+            log.warning("placing the cameras again failed", exc_info=True)
+            return _Placed(placed.turned, [], None, set(), [], set(), {})
+
     kept, said = sfm_placing.confirm(
         placed,
-        lambda turn: _map(db_path, folder, out, photos, threads, lenses, turn),
+        again,
         lambda rec, within: _agreeing(rec, db_path, within),
         photos,
         seconds,

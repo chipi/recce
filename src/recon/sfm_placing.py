@@ -40,6 +40,10 @@ EQUAL_SHARE = 0.003
 # agreement guard's own figures (recon.sfm).
 SUPPORT_PX = 4.0
 SUPPORT_SHARE = 0.4
+# Two placings are of the same piece of the set where they share this share of the smaller's
+# photographs, and this many. Of different pieces neither says anything about the other.
+SHARED_SHARE = 0.5
+SHARED_MIN = 3
 # A first placing longer than this is not repeated: three of them would be hours. A choice; the
 # seconds are the mapping's alone, as a kept database's matching time is not known.
 PLACE_AGAIN_MAX_S = 3600
@@ -135,6 +139,11 @@ def apart(first, second, photos: int) -> Apart:
     return Apart(len(off) > most, sorted(off), max(shares), max(angles), far > most)
 
 
+def _one_piece(first, second) -> bool:
+    smaller = min(len(first.main), len(second.main))
+    return len(first.main & second.main) >= max(SHARED_MIN, SHARED_SHARE * smaller)
+
+
 def explained(pairs: Pairs, names: set[str]) -> float:
     """The share of the matches between `names` that the cameras explain, over pairs of
     SCORED_MATCHES or more; over all pairs where there is none so large."""
@@ -155,17 +164,22 @@ def supported(pairs: Pairs, names: set[str]) -> set[str]:
 
 
 def choose(
-    placings: list, pairs_of: Callable[[pycolmap.Reconstruction, float], Pairs], photos: int
+    placings: list,
+    pairs_of: Callable[[pycolmap.Reconstruction, float], Pairs],
+    photos: int,
+    shares: dict[int, float] | None = None,
 ) -> int:
     """Which placing to keep. Judged on the photographs all of them placed, so that placing more
     photographs cannot make up for a bent model. Of those that explain as much: the ones with the
     most supported photographs, or as many short of it as two placings may differ by (one weak
     photograph more says nothing); then the larger share, then the fewer unsupported. A placing
-    with few of the largest's photographs is not of the same kind and is left out."""
+    with few of the largest's photographs is not of the same kind and is left out. `shares` is
+    given each judged placing's share, by its place."""
     largest = max(len(p.main) for p in placings)
     pool = [i for i, p in enumerate(placings) if len(p.main) >= pass_outcome.POOR_BELOW * largest]
     common = set.intersection(*(placings[i].main for i in pool))
-    shares = {i: explained(pairs_of(placings[i].rec, FINE_PX), common) for i in pool}
+    shares = {} if shares is None else shares
+    shares |= {i: explained(pairs_of(placings[i].rec, FINE_PX), common) for i in pool}
     best = max(shares.values())
     equal = [i for i in pool if shares[i] >= best - EQUAL_SHARE]
     held = {
@@ -197,9 +211,10 @@ def confirm(
 ) -> tuple[object, dict]:
     """The placing to go on with and what `sfm.placing` says of it. `first` took `seconds`;
     `place(turn)` places the same database again, another way for each turn. `state`: `agreed`
-    (the first stands), `close` (they differed by little, and the best was kept), `chosen` (they
-    were far apart and another try is close to the one kept), `unconfirmed` (none is) or `once`
-    (too long to repeat)."""
+    (the first stands), `pieces` (another try placed another piece of the set, so there is nothing
+    to judge the first by, and it stands), `close` (they differed by little, and the best was
+    kept), `chosen` (they were far apart and another try is close to the one kept), `unconfirmed`
+    (none is) or `once` (too long to repeat)."""
     if seconds > PLACE_AGAIN_MAX_S:
         return first, {"tries": 1, "state": "once", "kept": 1, "seconds": round(seconds)}
     second = place(1)
@@ -207,23 +222,30 @@ def confirm(
     if not one.differ:
         said = {"tries": 2, "state": "agreed", "kept": 1, "apart": [_said((1, 2), one)]}
         return first, said | ({"moved": one.off} if one.off else {})
+    if second.main and not _one_piece(first, second):
+        return first, {"tries": 2, "state": "pieces", "kept": 1, "apart": [_said((1, 2), one)]}
     placings = [first, second, place(2)]
     found = {(1, 2): one}
     found |= {(i, 3): apart(placings[i - 1], placings[2], photos) for i in (1, 2)}
-    kept = choose(placings, pairs_of, photos) + 1
-    close = [pair for pair, d in found.items() if not d.far]
-    confirmed = any(kept in pair for pair in close)
-    said_of = "chosen" if confirmed else "unconfirmed"
-    common = set.intersection(*(p.main for p in placings if p.main))
+    other = {n for n, p in enumerate(placings, 1) if p.main and not _one_piece(first, p)}
+    judged = [n for n, p in enumerate(placings, 1) if p.main and n not in other]
+    shares: dict[int, float] = {}
+    kept = judged[choose([placings[n - 1] for n in judged], pairs_of, photos, shares)]
+    of_one = [pair for pair in found if not other & set(pair)]
+    close = [pair for pair in of_one if not found[pair].far]
+    if other and len(judged) == 1:
+        state = "pieces"
+    elif of_one and len(close) == len(of_one):
+        state = "close"
+    else:
+        state = "chosen" if any(kept in pair for pair in close) else "unconfirmed"
+    scored = {judged[i]: share for i, share in shares.items()}
     said = {
         "tries": 3,
-        "state": "close" if len(close) == len(found) else said_of,
+        "state": state,
         "kept": kept,
         "apart": [_said(pair, d) for pair, d in found.items()],
         "placed": [len(p.main) for p in placings],
-        "explained": [
-            round(explained(pairs_of(p.rec, FINE_PX), common), 4) if p.main else None
-            for p in placings
-        ],
+        "explained": [round(scored[n], 4) if n in scored else None for n in (1, 2, 3)],
     }
     return placings[kept - 1], said
