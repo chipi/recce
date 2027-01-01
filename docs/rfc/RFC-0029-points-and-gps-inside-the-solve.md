@@ -72,6 +72,21 @@ needs no dependency.
 
 **B with marks** does not combine as it stands: the prior adjuster moves held points with the rest.
 
+## Design B: measured and built for precise GPS (2027-01-01)
+
+The owner decided that precise (RTK) GPS enters the solve whenever the photographs carry it.
+[ADR-0061](../adr/ADR-0061-precise-gps-enters-the-camera-solve.md) records what is built: a last
+adjustment with priors, not mapping with priors, kept only where held-back cameras say so.
+
+| Flight, before the build | Positions after the solve only | In a last adjustment |
+| --- | --- | --- |
+| Real RTK flight, 215 photographs; every second position used, judged at the other 107 | 389 mm rms, largest 790 | 58 mm, largest 122 |
+| The same, positions blurred to 2 m | 389 mm in shape | 389 mm: no gain |
+| 112 photographs, positions simulated at 3 cm; 60 reference points, shape after a similarity | 720 mm | 65 mm; the ground stayed 0.7 m high |
+
+GPS of metres gains nothing, so B is built for precise positions only. Designs A and C, and B with
+marks, stay open; surveyed points do not enter the solve.
+
 ## Independence
 
 The hard part. Today a role changes and the figure follows at once, and nothing of the survey

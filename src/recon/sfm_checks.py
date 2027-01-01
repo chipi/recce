@@ -760,3 +760,30 @@ def refine_centres(
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(adjusted, ignore_errors=True)
     return found, said
+
+
+# flown straight down (ADR-0061)
+
+DOWN_DEG = 15.0  # a look this near straight down counts
+DOWN_SHARE = 0.8  # of the photographs
+ONE_HEIGHT = 0.05  # the cameras' heights spread (std) by under this share of the flying height
+DOWN_MIN_PHOTOS = 20
+
+
+def straight_down(rec: pycolmap.Reconstruction) -> float | None:
+    """The flying height, in model units, of a model whose z is up and that is mostly flown
+    straight down from one height, over ground wider than that height; else None."""
+    images = [rec.image(i) for i in rec.reg_image_ids()]
+    if len(images) < DOWN_MIN_PHOTOS:
+        return None
+    views = np.array([im.cam_from_world().rotation.matrix()[2] for im in images])
+    if np.mean(views[:, 2] < -np.cos(np.radians(DOWN_DEG))) < DOWN_SHARE:
+        return None
+    centres = np.array([im.projection_center() for im in images])
+    xyz = np.array([p.xyz for p in rec.points3D.values()])
+    if not len(xyz):
+        return None
+    height = float(np.median(centres[:, 2]) - np.median(xyz[:, 2]))
+    if height <= 0 or np.std(centres[:, 2]) > ONE_HEIGHT * height:
+        return None
+    return height if np.linalg.norm(np.ptp(centres[:, :2], axis=0)) > height else None

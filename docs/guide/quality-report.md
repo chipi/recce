@@ -337,6 +337,27 @@ in it, so the size's error is not known until you measure a distance. Measure so
 length, or use [printed markers](#set-the-size-with-printed-markers). With markers, they give the
 size, GPS gives up and the map position, and the report says how far the two sizes differ.
 
+#### A drone with precise (RTK) GPS
+
+A drone with an RTK receiver writes into each photograph how good its position is. Where the file
+says the solution is fixed and good to a few centimetres, a full pass also corrects the camera
+solve with it, which can straighten a model that is bent. There is nothing to switch on. The pass
+keeps the correction only where cameras it did not use come out nearer their positions, and the
+report says by how much: "cameras it did not use are 6 cm off, before 39 cm". That figure is about
+the cameras. It is not an accuracy of the ground.
+
+- It takes 20 photographs with a precise position.
+- Every fifth one is kept out of the correction to check it. The check cannot see an error that
+  changes smoothly across the whole flight in the GPS itself; surveyed points can.
+- Where GPS positions are left out, the report names their files.
+- A float or single solution, and a drone or phone without RTK, change nothing in the solve.
+- Flying straight down from one height, how high the ground is stays uncertain: expect about 1%
+  of the flying height. Some photographs at an angle settle it.
+
+The report warns that a model may be bent where the photographs look straight down from about one
+height and no precise GPS corrected or confirmed them, with a drone or without. Add some photographs
+taken at an angle, use a drone with precise GPS, or measure points on the ground and [check the model against them](#check-your-model-against-surveyed-points).
+
 GPS does not give a size when:
 
 - fewer than 10 placed photographs have a position with a height;

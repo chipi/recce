@@ -145,6 +145,20 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     return limits
 
 
+BEND_RISK = (
+    "These photographs look straight down from about one height. The model may then be bent,"
+    " higher or lower in the middle than at the edges, and the photographs alone cannot show it."
+    " Some photographs taken at an angle help. So does measuring a few points on the ground to"
+    " check the model against. With a drone, precise (RTK) GPS helps too."
+)
+
+
+def _position_limits(sfm: dict) -> list[str]:
+    """What precise positions did to the solve, and whether a flight may be bent (ADR-0061)."""
+    said = (sfm.get("positions") or {}).get("statement")
+    return ([said] if said else []) + ([BEND_RISK] if sfm.get("bend_risk") else [])
+
+
 def _untested(focal: dict) -> bool:
     """Neither re-fit of the focal length's test gave a result (ADR-0015)."""
     return focal.get("refits_failed") == 2
@@ -833,7 +847,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     sheet |= _mesh_block(mesh, counts, fusion, fused["unit"])
     sheet["limits"] += _lens_limits(sfm, focal, underwater)
     sheet["limits"] += _sfm_limits(sfm) + _placing_limits(sfm) + _guarded_limits(sfm)
-    sheet["limits"] += _gps_limits(sfm, state)
+    sheet["limits"] += _gps_limits(sfm, state) + _position_limits(sfm)
     sheet |= {"focal": focal} if focal else {}
     sheet["registration"] |= {k: sfm[k] for k in ("sift", "guarded") if k in sfm}
     if from_photos:
