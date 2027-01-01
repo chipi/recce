@@ -70,8 +70,8 @@ NOTES = {
     "picking_assumed": "How exactly the spots were picked was not recorded; a typical pick is"
     " assumed.",
     "holes": "{share} of the outline has no surface under it and is not counted.",
-    "holes_range": "{share} of the outline has no surface under it, so a range is given: the"
-    " holes filled as low and as high as their edges.",
+    "holes_range": "{share} of the outline has no surface under it, so a range is given. It covers"
+    " the holes, your clicks and, where that is known, how sure the size is.",
     "floaters_dropped": "Small loose pieces floating apart from the surface were left out.",
     "surfaces_overlap": "Surfaces lie over one another inside the outline and are all counted.",
     "rough_surface": "The surface is rough, so this is the area of a smoothed copy; a finer model"

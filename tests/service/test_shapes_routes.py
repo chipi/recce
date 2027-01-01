@@ -336,6 +336,33 @@ def test_some_holes_give_a_volume_as_a_range_with_no_plus_minus(client, app, pid
     assert any("8" in n["text"] and n["code"] == "holes_range" for n in row["notes"])
 
 
+def test_a_range_covers_the_size_and_the_clicks_and_not_the_holes_alone():
+    """Holes alone gave "between 5.84 and 6.04" where the size was 5% uncertain: a volume is then
+    uncertain by 15%, whatever the holes do."""
+    from recon.service import shape_figures
+    from recon.shapes.figure import Size
+
+    one = {"raw": 6.0, "raw_sigma": 0.0, "reasons": []}
+    none = {"raw": 0.0, "raw_sigma": 0.0, "reasons": []}
+    found = {
+        "kind": "volume", "empty_share": 0.04, "reasons": ["holes"],
+        "above": one, "below": none, "above_range": (5.9, 6.1), "below_range": (0.0, 0.0),
+    }  # fmt: skip
+    ranges = [
+        {f["figure"]: f["range"] for f in shape_figures._volume_figures(None, found, s).figures}
+        for s in (Size(1.0, 0.025), Size(1.0, None))
+    ]
+    low, high = ranges[0]["above"]
+    assert low == pytest.approx(5.9 * 0.85, abs=0.11) and high == pytest.approx(
+        6.1 * 1.15, abs=0.11
+    )
+    assert ranges[0]["below"] == [0.0, 0.0]
+    assert ranges[1]["above"] == [5.9, 6.1]  # not known, which a note says
+    found["above"] = one | {"raw_sigma": 0.5}
+    low, high = shape_figures._volume_figures(None, found, Size(1.0, None)).figures[0]["range"]
+    assert low <= 4.9 and high >= 7.1
+
+
 def test_some_holes_give_an_area_of_what_is_there_and_the_share_not_counted(client, app, pid):
     rec = fake_pass(app, pid, floor_with_hole(0.08))
     refer(client, pid, rec, 2.0)

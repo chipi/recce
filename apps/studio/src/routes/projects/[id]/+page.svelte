@@ -332,7 +332,7 @@
 
 {#if comparing}<Compare3D project={info.id} pair={comparing.pair} onclose={closeCompare} />{/if}
 
-<div class={['app', sheet && `sheet-${sheet}`]}>
+<div class={['app', sheet && `sheet-${sheet}`, measurer.bench.open && 'measuring']}>
   <aside class="left scroll" aria-label="Outliner">
     <div class="sheethead"><b>Layers and counts</b><button class="iconbtn" onclick={() => (sheet = null)} aria-label="Close"><Icon of={X} /></button></div>
     <Outliner {store} bind:layers fullMesh={!!store.fullMeshPath} catalogRuns={info.detail?.runs ?? []} onruns={earlier ? undefined : () => info.reload()} pass={info.pass} {checks} />
@@ -408,6 +408,9 @@
   .view { grid-area: view; position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   .stage { flex: 1 1 0; min-height: 200px; position: relative; }
   /* The measuring card lies under the model, and never takes more than half of the height. */
+  /* Measuring has the room of the photograph strip, which has nothing to say meanwhile. */
+  .app.measuring { grid-template-rows: minmax(0, 1fr) 0 28px; }
+  .app.measuring .timeline { display: none; }
   .under { flex: 0 1 auto; max-height: 55%; min-height: 0; display: flex; flex-direction: column; }
   .timeline { grid-area: time; min-width: 0; min-height: 0; }
   .statusbar { grid-area: status; min-width: 0; }

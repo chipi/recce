@@ -146,3 +146,11 @@ test('a click lands on the first spot when it is near it on the screen, nearer f
   assert.ok(closesOn({ x: 10, y: 10 }, { x: 32, y: 10 }, true));
   assert.ok(!closesOn(null, { x: 1, y: 1 }, false));
 });
+
+test('what lies over the model lets a tool\'s clicks through', async () => {
+  // Seen on a real project: a surveyed point's label took the click and opened its photographs.
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(new URL('../src/lib/live/SceneView.svelte', import.meta.url), 'utf8');
+  assert.match(source, /measurer\.clicking && 'clicking'/);
+  assert.match(source, /\.clicking :global\(:is\(\.marks, \.shapes\) :is\(button, a\)\) \{ pointer-events: none !important; \}/);
+});

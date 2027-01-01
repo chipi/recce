@@ -610,7 +610,7 @@
   const confirmedRuns = $derived(store.perRun.map((r, i) => ({ ...r, i })).filter((r) => r.confirmed > 0));
 </script>
 
-<section class="view" aria-label="3D scene">
+<section class={['view', measurer.clicking && 'clicking']} aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
   {#if scene && !planBlock}<ShapeLayer {measurer} {scene} tick={frameTick} model="{loadedMesh} {loadedSurface} {shownProduct}" clear={toolsHeight} />{/if}
   <MeasureLayer {measurer} />
@@ -618,7 +618,7 @@
     <TapeLayer {scene} draw={sizeDraw} tick={frameTick} />
   {/if}
   {#if sizeOpen}<div class="sizecard">{@render sizeCard?.()}</div>{/if}
-  {#if scene && judged && checksOn && onItsPass && !planBlock && !sizeOpen}
+  {#if scene && judged && checksOn && onItsPass && !planBlock && !sizeOpen && !measurer.bench.open}
     <CheckMarks {scene} result={judged.result!} unit={judged.given?.unit ?? 'unknown'} tick={frameTick} chosen={checkChosen?.label ?? null} onpick={(label) => oncheck?.(label)} />
   {/if}
   {#if scene && drawn && plan}
@@ -724,7 +724,7 @@
     {#if loading && scene}
       <p class="loading" role="status"><i class="of busy"><ProductIcon name={loading.product.kind} size={14} /></i>{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>
     {/if}
-    {#if judged && checksOn && !planBlock && !sizeOpen}
+    {#if judged && checksOn && !planBlock && !sizeOpen && !measurer.bench.open}
       {#if onItsPass}
         <CheckLegend result={judged.result!} unit={judged.given?.unit ?? 'unknown'} />
       {:else if !loading}
@@ -805,6 +805,9 @@
     background: radial-gradient(120% 90% at 50% 40%, var(--view-glow) 0%, var(--view-edge) 70%);
   }
   .canvas { position: absolute; inset: 0; }
+  /* While a tool waits for clicks, what lies over the model lets them through and steps back. */
+  .clicking :global(:is(.marks, .shapes) :is(button, a)) { pointer-events: none !important; }
+  .clicking :global(.marks) { opacity: .35; }
   .sizecard {
     position: absolute; left: var(--sp-4); bottom: var(--sp-4); width: min(440px, calc(100% - 2 * var(--sp-4))); max-height: 60%; overflow: auto; z-index: 3;
     border: 1px solid var(--border-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop);

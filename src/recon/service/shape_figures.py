@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from recon.project import Project, measure, shapes
+from recon.project.scale import SHOWN_SIGMAS
 from recon.service import check_points, shape_words
 from recon.shapes import RefusedError
 from recon.shapes.figure import Size, figure, spot_sigma
@@ -340,10 +341,10 @@ def _sized(
 
 
 def _outward(value: float, up: bool) -> float:
-    """Three figures, rounded away from the middle of a range."""
+    """Two figures, rounded away from the middle of a range."""
     if not value:
         return 0.0
-    place = math.floor(math.log10(abs(value))) - 2
+    place = math.floor(math.log10(abs(value))) - 1
     step = 10.0**place
     whole = math.ceil(value / step - 1e-9) if up else math.floor(value / step + 1e-9)
     return round(whole * step, -place)
@@ -406,8 +407,15 @@ def _volume_figures(made: Plan, found: dict, size: Size) -> _Made:
     unit = "m3" if size.metres_per_unit else "u3"
     out = []
     for name in ("above", "below"):
-        low, high = found[f"{name}_range"]
-        between = [_outward(low * factor, False), _outward(high * factor, True)]
+        # The holes alone would claim more than is known: each end goes further out by how sure the
+        # size and the clicks are.
+        clicks = found[name]["raw_sigma"] or 0.0
+        low, high = (
+            factor
+            * (end + way * SHOWN_SIGMAS * math.hypot(3 * (size.relative or 0.0) * end, clicks))
+            for end, way in zip(found[f"{name}_range"], (-1, 1), strict=True)
+        )
+        between = [_outward(max(0.0, low), False), _outward(high, True)]
         out.append(_figure(name, None, unit, between=between))
     return _Made(out, [*codes, "holes_range"], share=share)
 
