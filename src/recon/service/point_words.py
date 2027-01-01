@@ -195,12 +195,12 @@ def _order(label: str) -> list:
 
 
 def hand_notes(
-    by: list[str], what: str, again: int, steered: int, ringed: int, waiting: int
+    by: list[str], what: str, again: int, steered: int, ringed: int, waiting: int, centred: int = 0
 ) -> list[str]:
     """What is said of marks made by hand. `by` is how each point of the figure was marked and
     `what` those points are, `again` the check points and `steered` the control points marked
     after an error could be seen, `ringed` the marks made with a ring shown, `waiting` the points
-    marked in fewer than two photographs."""
+    marked in fewer than two photographs, `centred` the marks whose place the program found."""
     out = []
     if {"hand", "both"} & set(by):
         words = (("hand", "marked by hand"), ("file", "from the file"), ("both", "both"))
@@ -218,6 +218,9 @@ def hand_notes(
     if ringed:
         which = "mark was" if ringed == 1 else "marks were"
         out.append(f"{ringed} {which} made with a ring from earlier marks shown.")
+    if centred:
+        which = "mark was" if centred == 1 else "marks were"
+        out.append(f"{centred} {which} centred on a printed target.")
     if waiting:
         out.append(f"{_many(waiting, 'point')} {'is' if waiting == 1 else 'are'} not yet marked.")
     return out

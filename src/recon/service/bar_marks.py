@@ -61,7 +61,7 @@ def _bar(said: object) -> dict:
     for mark in said["marks"]:
         if (
             not isinstance(mark, dict)
-            or set(mark) != _MARK
+            or not hand_marks.fields_of(mark, _MARK)
             or mark["end"] not in ENDS
             or not hand_marks.on_photograph(mark)
         ):

@@ -5076,7 +5076,7 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
         protected, project_of, runtime, owner, named_pass, lambda request: phone_of(request) is None
     )
     sheet_look.add_routes(protected, project_of, named_pass, owner)
-    photo_views.add_routes(protected, project_of, named_pass)
+    photo_views.add_routes(protected, project_of, named_pass, owner)
     marks_api.add_routes(protected, project_of, runtime, owner, named_pass)
     bars_api.add_routes(protected, project_of, runtime, owner, named_pass)
     passes_of_phones = phone_passes.Studio(

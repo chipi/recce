@@ -10,11 +10,11 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from recon.project import Project, new_id
 from recon.project.store import now_iso
-from recon.service import bar_marks, bar_sizes, check_points, measure_api
+from recon.service import bar_marks, bar_sizes, check_points, hand_marks, measure_api
 from recon.service.marking_views import Key, name_of, offered, quality
 from recon.service.runtime import ProjectRuntime
 
@@ -47,6 +47,8 @@ class EndBody(_Strict):
     photo_id: str = Field(max_length=200)
     x: float
     y: float
+    # The Studio's page says that the program found this place (ADR-0053).
+    centred: StrictBool = False
 
 
 def _name(text: str) -> str:
@@ -125,6 +127,7 @@ def end_view(found: bar_sizes.Bars, bar: dict, end: str, metres_per_unit: float 
                 # Nothing of a survey is at stake: what was shown is not kept.
                 "shown": None,
                 "after_figure": False,
+                "centred": mark.centred,
             }
         )
     return {
@@ -265,6 +268,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         end: str,
         key: Key,
         pixel: tuple[float, float] | None,
+        centred: bool = False,
     ) -> dict:
         project = project_of(project_id)
         folder = pass_of(request, project, rec)
@@ -303,6 +307,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
                         "width": size[0],
                         "height": size[1],
                         "at": now_iso(),
+                        **({hand_marks.CENTRED: True} if centred else {}),
                     }
                 )
             bars[i] = bars[i] | {"marks": marks}
@@ -332,7 +337,9 @@ def add_routes(  # noqa: C901 - a route table in one closure
         reconstruction: str | None = None,
     ) -> dict:
         key, pixel = (body.run_id, body.photo_id), (body.x, body.y)
-        return change_mark(request, project_id, reconstruction, bar_id, end, key, pixel)
+        return change_mark(
+            request, project_id, reconstruction, bar_id, end, key, pixel, body.centred
+        )
 
     @router.delete(end_of, dependencies=owner)
     def end_unmark(

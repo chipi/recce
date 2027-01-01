@@ -991,10 +991,15 @@ def _hand_notes(project: Project, result: dict) -> list[str]:
         m["shown"] == "ring" and (m["run_id"], m["photo_id"], m["label"]) in used
         for m in inputs.marks
     )
+    centred = sum(
+        m.get(hand_marks.CENTRED, False) and (m["run_id"], m["photo_id"], m["label"]) in used
+        for m in inputs.marks
+    )
     waiting = sum(marked.get(n, {}).get("marks", 0) < 2 for n in inputs.surveyed)
     # Where nothing is marked at all, the first line already says it.
     what = "check point" if of_checks else "point"
-    return point_words.hand_notes(by, what, again, steered, ringed, waiting if marked else 0)
+    waiting = waiting if marked else 0
+    return point_words.hand_notes(by, what, again, steered, ringed, waiting, centred)
 
 
 def _said(

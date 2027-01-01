@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from recon.project import Project
 from recon.project.store import now_iso
@@ -139,6 +139,7 @@ def point_view(found: Marking, label: str, metres_per_unit: float | None) -> dic
                 "unused": row.unused,
                 "shown": mark.get("shown"),
                 "after_figure": mark.get("after_figure", False),
+                "centred": mark.get(hand_marks.CENTRED, False),
             }
         )
     return {
@@ -155,7 +156,13 @@ def _stronger(one: str, other: str) -> str:
     return max(one, other, key=hand_marks.SHOWN.index)
 
 
-def change(found: Marking, label: str, key: Key, pixel: tuple[float, float] | None) -> None:
+def change(
+    found: Marking,
+    label: str,
+    key: Key,
+    pixel: tuple[float, float] | None,
+    centred: bool = False,
+) -> None:
     """Sets the hand mark of `label` in `key`, or with no pixel removes it; under the write lock.
     What was shown and whether the error could be seen are read from the state before."""
     inputs = found.inputs
@@ -201,6 +208,7 @@ def change(found: Marking, label: str, key: Key, pixel: tuple[float, float] | No
                 "at": now_iso(),
                 "shown": _stronger(shown, old["shown"]) if old else shown,
                 "after_figure": seen_late or bool(old and old["after_figure"]),
+                **({hand_marks.CENTRED: True} if centred else {}),
             }
         )
     try:
@@ -243,6 +251,8 @@ class MarkBody(BaseModel):
     photo_id: str = Field(max_length=200)
     x: float
     y: float
+    # The Studio's page says that the program found this place (ADR-0053).
+    centred: StrictBool = False
 
 
 def add_routes(  # noqa: C901 - a route table in one closure
@@ -274,6 +284,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
         label: str,
         key: Key,
         pixel: tuple[float, float] | None,
+        centred: bool = False,
     ) -> dict:
         with check_points._write_lock:
             found = opened(request, project_id, rec)
@@ -283,7 +294,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
                 raise HTTPException(404, "no such point")
             if pixel is not None and key not in found.catalog:
                 raise HTTPException(404, "no such photograph")
-            change(found, label, key, pixel)
+            change(found, label, key, pixel, centred)
         done = "made" if pixel is not None else "removed"
         found.project.log(f"a mark of a surveyed point {done} by hand")
         check_points.record_after(found.project)
@@ -310,7 +321,7 @@ def add_routes(  # noqa: C901 - a route table in one closure
     ) -> dict:
         key = (body.run_id, body.photo_id)
         pixel = (body.x, body.y)
-        return changed(request, project_id, reconstruction, body.label, key, pixel)
+        return changed(request, project_id, reconstruction, body.label, key, pixel, body.centred)
 
     @router.delete(f"{base}/marks", dependencies=owner)
     def unmark(
