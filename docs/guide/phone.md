@@ -91,7 +91,8 @@ On a project's screen, under **Results**:
 
 Each button asks once and says what will run and on which node, and whether all of the pass is made
 again. An offer that cannot be taken is greyed, with the reason under it. Earlier passes, settings
-and the choice of nodes stay in the Studio.
+and the choice of nodes stay in the Studio. A pass started from the phone runs on the
+computer [chosen for the project](render-nodes.md#pick-the-computer-yourself).
 
 <!-- screenshot: iPhone, a project's screen with a pass running and Stop -->
 

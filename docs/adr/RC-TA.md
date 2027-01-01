@@ -220,7 +220,9 @@ unless stated; a [download](#downloads) carries a ticket in its address instead.
 | `DELETE /projects/{id}/set-aside/{item}` | | `{"ok": true}`; the file is deleted; the Studio's own token only |
 | `GET /projects/{id}/jobs/{job_id}/inventory?items=` | | The job's [inventory](#the-inventory); `404` for an unknown job |
 | `POST /projects/{id}/verify` | | [Checks every stored file](#the-inventory); `409` while the project is being checked |
-| `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"], "from_scratch"?}` | `{"job_id", "redo"?}`; `from_scratch` computes every stage again and [takes no earlier result](#contractsserver-api), `422` with `add`, `409` for a server without the `from_scratch` feature; photographs without depth with no product on are a pass of [cameras only](ADR-0033-a-pass-may-make-only-cameras.md) (`products: []`), `409` for a server without the `cameras_only` feature; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one, and when [no linked node can hold](#the-point-cloud-and-the-extras) a stage the pass cannot do without; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; on this computer's own server, `409` [`programs_needed`](#contractsprograms) before anything is sent; the Studio's own token only |
+| `GET /projects/{id}/runs-on` | `?add=splat` for an addition | `{"options": [{"key", "name", "state", "says"}], "chosen", "said"}`: the computers a pass may name on the workflow's server, none where there is one; `says` is what that computer cannot make of the pass and who does; `said` that the remembered one is gone |
+| `POST /projects/{id}/jobs/{job_id}/automatic` | | `{"job_id"}`: the running pass [stops waiting for its computer](#a-job-that-names-a-node); `409` when it names none or runs on no server; `502` when the server does not answer |
+| `POST /projects/{id}/full-pass` | `{"products"?, "add"?: ["splat"], "from_scratch"?, "node"?: "auto" or a key}` | `{"job_id", "redo"?}`; `from_scratch` computes every stage again and [takes no earlier result](#contractsserver-api), `422` with `add`, `409` for a server without the `from_scratch` feature; photographs without depth with no product on are a pass of [cameras only](ADR-0033-a-pass-may-make-only-cameras.md) (`products: []`), `409` for a server without the `cameras_only` feature; `add` (`fused`, `dense`, `splat`) [adds products](#the-point-cloud-and-the-extras) to the last pass, `422` for another step, `409` when no node can make one, and when [no linked node can hold](#the-point-cloud-and-the-extras) a stage the pass cannot do without; the pass goes to the [workflow's server](#the-linked-servers); `422` for a body that names a server, `502` when that server does not answer, `409` when none is linked; the project's workflow at its version gives the node targets and settings, and the products when the body names none; the job and the datasheet record its id and version; `409` when the workflow cannot be used; on this computer's own server, `409` [`programs_needed`](#contractsprograms) before anything is sent; the Studio's own token only |
 | `GET /projects/{id}/passes` | | the Studio's own token; every finished full pass, newest first, `[{"id", "made_at", "shown", "workflow": {"id", "version", "name"}, "settings", "outcome", "placed", "total", "products", "bytes", "scale", "focal", "points", "picture", "picture_stale"}]`: `shown` marks the newest; `workflow` is the job's and null where no job records it; `settings` holds those of `made_with.json` that differ from the workflow catalogue's defaults, null for a pass that keeps none; `products` as `product_states`, and for a pass without them only what it made, as `made`; `bytes` counts the pass's folder, so a carried file counts in each pass that links it; `scale`, `focal` and `points` are the datasheet's own, null where it says nothing; `picture` is when [the pass's picture](#which-pass-a-route-reads) was taken, null without one, and `picture_stale` says that a product in the pass is newer than it (a viewing copy made later is not one) ([which pass a route reads](#which-pass-a-route-reads)) |
 | `PUT /projects/{id}/passes/{reconstruction}/picture` | a JPEG of at most 2 MiB | `{"picture"}`, the time of the picture the pass now has: a pass keeps its first one, and the body replaces it only when a product in the pass is newer; `404` for anything but a finished full pass of the project; `422` for what is not such a JPEG; the Studio's own token only |
 | `GET /projects/{id}/passes/{reconstruction}/picture` | | the JPEG, with an `ETag` of the file's time and `Cache-Control: private, no-cache` (`304` on a matching `If-None-Match`); `404` without one, or for anything but a finished full pass of the project; the Studio's own token only |
@@ -1763,7 +1765,7 @@ Studio's `GET /servers` warns. Update in this order: the server, then the nodes 
 line), then the Studios. The database records a schema number (12), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`, `holdings`,
-`from_scratch`, `positions`, `splat_stats`.
+`from_scratch`, `positions`, `splat_stats`, `job_node`.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -2192,7 +2194,24 @@ gets the next task it is the right node for, or `204`.
 `assigned_because` of a stage in `GET /jobs/{job_id}` is what the latest attempt recorded:
 `fastest free node for this step`, `only node that can run it`, `held 18 s for x3`,
 `x3 did not take it within 30 s`, `first to ask: no history yet`, `first to ask: scoring is off`,
-or `free now; no other node would finish it clearly sooner`.
+or `free now; no other node would finish it clearly sooner`. A task kept to a named node says
+`chosen for this pass`.
+
+#### A job that names a node
+
+[ADR-0059](ADR-0059-a-pass-may-name-its-render-node.md). `params.node` of `POST /jobs` is a node's
+`key` from `GET /nodes`: its `machine.node_id`, else its host name, else its name. A server with
+this lists `job_node` in `features`.
+
+| Part | Rule |
+|---|---|
+| Refused (`409`) | No node has the key; for a member, none of its pairings has the role `node` and drops members' files |
+| Own stages | Decided when the job is made: offered at the server's version, a backend, within `targets`, memory for the asked parameters. Their tasks carry `tasks.named` and only that node is given them |
+| Other stages | Placed as without a name; the stage's `note` says `<name> cannot make this step, so another computer does` |
+| Waiting | A stage `waiting for a node` with `waiting for <name>: ...` (removed, paused, offline, resting, busy, cannot as it is now, refused), and `waits_for_node`; the job has `node: {"name", "waiting"}` while it is queued or running |
+| Matching | Guided where the named node could do it, off or not; it is not lowered while the node is waited for |
+| Let go | After a memory failure that bars the node while another could take the task, and after a stage failure that is not the input's, the task's name is cleared and its `note` says why |
+| `POST /jobs/{job_id}/automatic` | Clears the name of every unfinished task and of the job; `409` for a job that names none |
 
 #### When a node or the server fails
 
@@ -2955,7 +2974,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0005](ADR-0005-where-an-import-may-read.md) | Where an import may read, and what it brings in again | Accepted |
 | [ADR-0006](ADR-0006-where-a-catalogs-parts-live.md) | Where a catalog's parts live on other disks | Accepted; built |
 | [ADR-0007](ADR-0007-forgetting-a-location.md) | A location whose disk is gone for good is forgotten, not moved | Accepted; built |
-| [ADR-0008](ADR-0008-tasks-go-to-the-node-that-finishes-first.md) | A task goes to the node that would finish it first | Accepted; built |
+| [ADR-0008](ADR-0008-tasks-go-to-the-node-that-finishes-first.md) | A task goes to the node that would finish it first | Accepted; built; changed in part by ADR-0059 |
 | [ADR-0009](ADR-0009-the-server-serves-its-shares.md) | The server serves its share links itself, and keeps everything until deleted | Accepted; built |
 | [ADR-0010](ADR-0010-refuse-or-say-what-photographs-do-not-determine.md) | What photographs do not determine is refused or said | Accepted; built in the engine; its focal-length rule superseded by ADR-0014 |
 | [ADR-0011](ADR-0011-the-owner-manages-nodes-and-data-from-the-studio.md) | The owner manages nodes and the server's data from the Studio | Accepted; built; its sending of names superseded by ADR-0012 |
@@ -3006,6 +3025,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0056](ADR-0056-a-poor-pass-tries-the-other-lens-type.md) | A poor pass tries the other lens type, and every piece of the preview counts | Accepted; built; supersedes in part ADR-0018 and ADR-0021 |
 | [ADR-0057](ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md) | A camera is not held to one radial term for want of its files' data | Accepted; built; made models only; supersedes in part ADR-0041 |
 | [ADR-0058](ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md) | A flight's own is its height and a small drift sideways | Accepted; built; synthetic flights only; supersedes in part ADR-0055 |
+| [ADR-0059](ADR-0059-a-pass-may-name-its-render-node.md) | A pass may name its render node | Accepted; built; tried with stand-in nodes only |
 
 ### Decisions awaiting an ADR
 
@@ -3390,3 +3410,9 @@ ADR (no RFC) once the first build confirms it:
   `same_size_as` and `lens_upgrade`; `sfm/colmap` 27).
 - **2027-01-01.** A GPS result by flights says a drift sideways over 1 m and counts photographs
   with no time apart (ADR-0058; `scale.gps.flights.untimed`; no stage version change).
+- **2027-01-01.** A pass may name its render node
+  ([ADR-0059](ADR-0059-a-pass-may-name-its-render-node.md)): `params.node`, the `job_node` feature,
+  `POST /jobs/{job_id}/automatic`, `key` and `nameable` of `GET /nodes`, `node` of a job and
+  `waits_for_node` of its stages, the Studio's `runs-on` and `automatic` routes, `node` of
+  `full-pass`, `runs_on` in a project's record; server database schema 13; no protocol or stage
+  version change; the phone's contract is unchanged.
