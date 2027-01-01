@@ -18,7 +18,8 @@ with relaxed thresholds, and `measures` holds what each photograph given shows
 uncompressed tar,
 `sfm_stats` (JSON; given the input `positions`, its `gps` says what they did; `weak` says what
 the rule for photographs on few points did; `placing` how often the cameras were placed and how
-far apart, ADR-0060), and
+far apart, ADR-0060; `positions` what precise GPS did to the solve, and `bend_risk` that a flight
+straight down had none, ADR-0061), and
 `sfm_cameras` (JSON): the model's cameras by run and photograph and at most 20,000 of its
 points, in the frame the dense products are made in (recon.sfm.model_cameras states the axes).
 Output `rough_ply`, where the points are enough for one: the rough surface in that frame with its
@@ -40,6 +41,7 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from recon import (
+    gps,
     limits,
     pass_outcome,
     photo_reason,
@@ -128,9 +130,11 @@ def _positions(inputs: dict[str, Path], names: list[str]) -> dict[str, dict]:
             continue
         xyz = [entry.get(k) for k in ("east", "north", "up")]
         if all(type(v) in (int, float) and abs(v) <= MAX_OFFSET_M for v in xyz):
-            found[f"{entry.get('run_id')}/{entry.get('photo_id')}"] = dict(
-                zip(("east", "north", "up"), xyz, strict=True)
-            )
+            at = dict(zip(("east", "north", "up"), xyz, strict=True))
+            # Only as the rule for a precise position gives it (recon.gps.precise_std).
+            if std := gps.precise_std({"std_m": entry.get("std_m")}):
+                at["std_m"] = std
+            found[f"{entry.get('run_id')}/{entry.get('photo_id')}"] = at
     by_name = {}
     for i, name in enumerate(names):
         if (uid := name.removeprefix("image/")) not in found:
@@ -161,9 +165,9 @@ def _by_photo_id(result: dict, names: list[str]) -> None:
     for holder, key in ((result, "relaxed"), (result, "one_spot"), (placing, "moved")):
         if key in holder:
             holder[key] = [photo(n) for n in holder[key]]
-    if gps_said := result.get("gps"):
-        if "left_out" in gps_said:
-            gps_said["left_out"] = [photo(n) for n in gps_said["left_out"]]
+    for key in ("gps", "positions"):
+        if (said := result.get(key)) and "left_out" in said:
+            said["left_out"] = [photo(n) for n in said["left_out"]]
     share = pass_outcome.COMPLETE_FROM
     if (left := result.get("unregistered")) and result["registered"] < share * result["photos"]:
         result["warning"] = f"{left} of {result['photos']} photographs were not placed"

@@ -123,8 +123,14 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     limits += _unjudged(found.get("flights") or {})
     unjudged = (found.get("flights") or {}).get("not_judged", 0)
     if (left := len(found.get("left_out") or []) - unjudged) > 0:
+        # Precise positions that did not correct the solve: a bent model misses good ones too.
+        left_as_solved = (sfm.get("positions") or {}).get("applied") is False
         limits.append(
-            f"{_count(left)} had a GPS position that does not fit where the pictures put"
+            f"{_count(left)}: GPS and camera as solved stand far apart, so"
+            f" {'its' if left == 1 else 'their'} GPS was left out of the size; a bent model or a"
+            " wrong position can cause this."
+            if left_as_solved
+            else f"{_count(left)} had a GPS position that does not fit where the pictures put"
             f" {'it' if left == 1 else 'them'}; left out of the fit."
         )
     if not found.get("up_applied"):
@@ -143,6 +149,20 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
             f" {abs(over) * 100:.1f}% {'larger' if over > 0 else 'smaller'}."
         )
     return limits
+
+
+BEND_RISK = (
+    "These photographs look straight down from about one height. The model may then be bent,"
+    " higher or lower in the middle than at the edges, and the photographs alone cannot show it."
+    " Some photographs taken at an angle help. So does measuring a few points on the ground to"
+    " check the model against. With a drone, precise (RTK) GPS helps too."
+)
+
+
+def _position_limits(sfm: dict) -> list[str]:
+    """What precise positions did to the solve, and whether a flight may be bent (ADR-0061)."""
+    said = (sfm.get("positions") or {}).get("statement")
+    return ([said] if said else []) + ([BEND_RISK] if sfm.get("bend_risk") else [])
 
 
 def _untested(focal: dict) -> bool:
@@ -833,7 +853,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     sheet |= _mesh_block(mesh, counts, fusion, fused["unit"])
     sheet["limits"] += _lens_limits(sfm, focal, underwater)
     sheet["limits"] += _sfm_limits(sfm) + _placing_limits(sfm) + _guarded_limits(sfm)
-    sheet["limits"] += _gps_limits(sfm, state)
+    sheet["limits"] += _gps_limits(sfm, state) + _position_limits(sfm)
     sheet |= {"focal": focal} if focal else {}
     sheet["registration"] |= {k: sfm[k] for k in ("sift", "guarded") if k in sfm}
     if from_photos:

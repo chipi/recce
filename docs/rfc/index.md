@@ -40,7 +40,7 @@ Step 0), a module's own build, or the desktop app's first signed build.
 | [RFC-0026](RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | Both underwater sets and two sets in air through a full pass |
 | [RFC-0027](RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.2 | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
 | [RFC-0028](RFC-0028-the-pass-as-a-graph-of-small-tasks.md) | The pass as a graph of small tasks | Draft v0.2 | A mesh retried on another node without densifying, a focal-test change without matching and a colour change without a solve, on real sets through the Studio |
-| [RFC-0029](RFC-0029-points-and-gps-inside-the-solve.md) | Surveyed points, scale bars and GPS inside the camera solve | Draft v0.1 | A bend measured on surveyed sets, then each design against the similarity at points held back |
+| [RFC-0029](RFC-0029-points-and-gps-inside-the-solve.md) | Surveyed points, scale bars and GPS inside the camera solve | Draft v0.2 | A bend measured on surveyed sets, then each design against the similarity at points held back |
 
 The first nineteen questions come from RC-04 §12, "Open questions for Phase 2". Two checks there
 are verifications, not questions, and have no RFC. RFC-0020 opened from the first full passes on

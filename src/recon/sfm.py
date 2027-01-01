@@ -32,6 +32,7 @@ from recon import (
     sfm_matching,
     sfm_pairs,
     sfm_placing,
+    sfm_precise,
 )
 from recon.preview import compute
 from recon.stages import camera_meta, external, memory
@@ -756,7 +757,10 @@ def _make_upright(rec: pycolmap.Reconstruction) -> dict:
 
 
 def _place_by_gps(
-    rec: pycolmap.Reconstruction, positions: dict[str, dict] | None, upright: dict
+    rec: pycolmap.Reconstruction,
+    positions: dict[str, dict] | None,
+    upright: dict,
+    precise: bool = False,
 ) -> tuple[dict | None, dict]:
     """The model brought to GPS metres and east-north-up where the positions of its photographs,
     by file name, allow it (recon.gps): size and up together about the model's zero, the size
@@ -766,7 +770,7 @@ def _place_by_gps(
         {"photo_id": img.name, "position": img.projection_center()}
         for img in (rec.image(i) for i in rec.reg_image_ids())
     ]
-    found = gps.evaluate(cameras, positions) if positions else None
+    found = gps.evaluate(cameras, positions, precise) if positions else None
     if found is None or not found["usable"]:
         return found, upright
     found["up_applied"] = found.pop("up") is not None
@@ -777,6 +781,25 @@ def _place_by_gps(
     scale = found["metres_per_model_unit"]
     rec.transform(pycolmap.Sim3d(scale, pycolmap.Rotation3d(turn), np.zeros(3)))
     return found | {"turn": turn}, upright
+
+
+def _said_of_positions(
+    rec: pycolmap.Reconstruction, said: dict, upright: dict, *, metric: bool
+) -> dict:
+    """The stats' `positions`, what precise positions did, and `bend_risk` for a flight straight
+    down from one height that none straightened or agrees with. `rec` is upright; `metric`, its
+    units are metres."""
+    # Cameras alone say it: nothing of it needs metres or a position.
+    flown = sfm_checks.straight_down(rec) if upright.get("determined") else None
+    found: dict = {}
+    sound = said.get("applied") or said.get("why") == sfm_precise.AGREES
+    if said:
+        if sound and flown and metric:
+            said["height_m"] = 0.01 * flown
+        found["positions"] = said | {"statement": sfm_precise.statement(said)}
+    if flown and not sound:
+        found["bend_risk"] = True
+    return found
 
 
 def _settle_gps(found: dict | None, scale: dict) -> dict:
@@ -2196,6 +2219,7 @@ def build_from_images(
     borrow_lens: bool | str = True,
     upgrade_lens: bool = True,
     check_placing: bool = True,
+    precise_positions: bool = True,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -2229,7 +2253,10 @@ def build_from_images(
     `upgrade_lens` gives a SIMPLE_RADIAL camera OPENCV in the last adjustment where the
     photographs tell it, unless `camera_model` names one (ADR-0057). `check_placing` places the
     cameras a second time and a third where the two differ (`placing` in the result, ADR-0060).
-    All three are for comparison, not settings a person has."""
+    `precise_positions` adjusts the cameras to the positions that say they are precise, where
+    cameras held back from it come nearer theirs (recon.sfm_precise; `positions` in the result,
+    ADR-0061); where it does, the model is placed by those positions.
+    All four are for comparison, not settings a person has."""
     lens = LENS_ALIASES.get(lens, lens)
     hw = compute.current()
     threads = threads or hw.threads
@@ -2274,6 +2301,12 @@ def build_from_images(
         rec, focal["state"], port, out / "centre_test", threads,
         upgrade=upgrade_lens and not camera_model,
     )  # fmt: skip
+    # After the placing check and the lens centre: it adjusts the model those left.
+    straightened, adjusted = {}, None
+    if precise_positions and positions and not port:
+        rec, straightened, adjusted = sfm_precise.straighten(
+            rec, positions, threads, focal_state=focal["state"]
+        )
     used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
     focal["pixels"] = round(float(rec.cameras[max(rec.cameras, key=used.count)].params[0]), 1)
     if port:
@@ -2285,7 +2318,9 @@ def build_from_images(
         for p in (rec, *others)
     ]  # fmt: skip
     upright = _make_upright(rec)
-    found_gps, upright = _place_by_gps(rec, positions, upright)
+    found_gps, upright = _place_by_gps(
+        rec, adjusted or positions, upright, precise=adjusted is not None
+    )
     sparse = out / "sparse" / "0"
     shutil.rmtree(out / "sparse", ignore_errors=True)
     sparse.mkdir(parents=True)
@@ -2313,6 +2348,8 @@ def build_from_images(
         rec = pycolmap.Reconstruction(out / "sparse" / "0")
         scale = {"scale": "scaled-by-markers", "markers": by_markers}
     scale = _settle_gps(found_gps, scale)
+    metric = scale["scale"] != "arbitrary"
+    said_of_positions = _said_of_positions(rec, straightened, upright, metric=metric)
     return {
         **stats(rec),
         "photos": len(images),
@@ -2336,5 +2373,6 @@ def build_from_images(
         **({"preview": _preview_said(preview, reordered)} if preview else {}),
         **_video(rec, groups, db_path, main),
         **({"look_images": looked} if looked else {}),
+        **said_of_positions,
         **scale,
     }
