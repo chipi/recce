@@ -2538,7 +2538,7 @@ as [ADR-0014](ADR-0014-the-focal-length-test-leaves-out-points-behind-a-camera.m
   ([ADR-0058](ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md)).
 - With precise positions ([ADR-0061](ADR-0061-precise-gps-enters-the-camera-solve.md)),
   `sfm_stats.positions`: `precise`, `placed`, `applied`, `statement` (in `limits`); where a trial
-  was made `focal_held`, `checked`, `before_m`, `after_m`; `why` where not applied; `used` and
+  was made `focal_held` (true for a `from-prior` focal length), `checked`, `before_m`, `after_m`; `why` where not applied; `used` and
   `left_out` where applied; `height_m` where applied or agreeing, straight down from one height, in
   a model in metres. `scale.gps` then has `precise` true and, after a correction, `checked`, with
   `residual_m` and `uncertainty_rel` measured at those held-back positions. The Studio adds a limit
