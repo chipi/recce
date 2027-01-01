@@ -229,8 +229,10 @@ def statement(found: dict) -> str | None:
     if not residual or not extent:
         return None
     precise = bool(found.get("precise"))
+    where = "At cameras the solve did not use, the" if found.get("checked") else "The"
     return (
-        "Metres from the GPS in the photographs' files. The GPS positions and the model typically"
+        f"Metres from the GPS in the photographs' files. {where} GPS positions and the model"
+        " typically"
         f" differ by {_residual(residual['horizontal']['median'], precise)} sideways and"
         f" {_residual(residual['vertical']['median'], precise)} in height, over {_metres(extent)}."
         f"{' ' + jumped(found) if found.get('flights') else ''} {UNKNOWN_ERROR}"
@@ -258,10 +260,10 @@ def evaluate(cameras: list[dict], positions: dict[str, dict], precise: bool = Fa
         [[positions[c["photo_id"]][k] for k in ("east", "north", "up")] for c in usable], float
     )
     ids = [c["photo_id"] for c in usable]
-    plain = _plain(counts, ids, source, target, PRECISE_DRIFT_M if precise else DRIFT_M)
-    if precise and plain["usable"]:
-        plain["precise"] = True
-        return plain | {"statement": statement(plain)}
+    if precise:
+        check = np.array([bool(positions[i].get("check")) for i in ids])
+        return _precise(counts, ids, source, target, check)
+    plain = _plain(counts, ids, source, target)
     if plain["usable"] and len(plain["left_out"]) <= LEFT_OUT_SHARE * len(usable):
         return plain
     flight = _flights([positions[i] for i in ids])
@@ -274,6 +276,32 @@ def evaluate(cameras: list[dict], positions: dict[str, dict], precise: bool = Fa
     if split and split["usable"] and (not plain["usable"] or split["used"] > plain["used"]):
         return split
     return plain
+
+
+def _precise(
+    counts: dict, ids: list[str], source: np.ndarray, target: np.ndarray, check: np.ndarray
+) -> dict:
+    """One similarity on the precise positions the solve was adjusted to, or agrees with. What
+    it misses by, and with it the size's uncertainty, is measured at those `check` held back
+    from the solve, where there are any: at the others it is a fit to its own constraints."""
+    fit = ~check
+    used = [i for i, f in zip(ids, fit, strict=True) if f]
+    found = _plain(counts, used, source[fit], target[fit], PRECISE_DRIFT_M)
+    if not found["usable"]:
+        return found
+    found["precise"] = True
+    if check.any():
+        turned = (source[check] - found["source_mean"]) @ np.array(found["rotation"]).T
+        miss = found["metres_per_model_unit"] * turned + found["target_mean"] - target[check]
+        flat, high = np.linalg.norm(miss[:, :2], axis=1), np.abs(miss[:, 2])
+        rms = float(np.sqrt(np.mean(np.sum(miss**2, axis=1))))
+        found["checked"] = int(check.sum())
+        found["uncertainty_rel"] = max(rms, PRECISE_DRIFT_M) / found["extent_m"]
+        found["residual_m"] = {
+            name: {"median": float(np.median(v)), "max": float(v.max())}
+            for name, v in (("horizontal", flat), ("vertical", high))
+        }
+    return found | {"statement": statement(found)}
 
 
 def _plain(

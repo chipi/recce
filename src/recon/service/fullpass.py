@@ -100,6 +100,8 @@ NO_PRECISE = (
 # The largest share of a project's photographs a pass leaves out and still runs; one photograph
 # is always allowed, or a single bad file would stop every small set.
 OMITTED_SHARE = 0.02
+# The most files named for a GPS position that was left out.
+_NAMED_FILES = 5
 # The most files a failure's message names.
 _NAMED = 10
 _MOST_SAID = 500
@@ -1185,6 +1187,26 @@ def _say_strays(project: Project, job_id: str | None, datasheet: dict) -> bool:
     return True
 
 
+def _say_left_out_positions(project: Project, datasheet: dict) -> None:
+    """A limit naming the files whose GPS the correction of the camera solve left out: only the
+    Studio knows what they are called."""
+    said = (datasheet.get("sfm") or {}).get("positions") or {}
+    if not (left := set(said.get("left_out") or [])):
+        return
+    names = sorted(
+        p["record"].get("source_name") or p["record"]["file"]
+        for p in project.photos()
+        if f"{p['run']}/{p['id']}" in left
+    )
+    if not names:
+        return
+    text = ", ".join(names[:_NAMED_FILES])
+    if more := len(names) - _NAMED_FILES:
+        text += f" and {more} more" if more > 0 else ""
+    said = f"Photographs whose GPS was left out of the correction: {text}."
+    datasheet["limits"] = [*(datasheet.get("limits") or []), said]
+
+
 def _describe(
     project: Project,
     client: httpx.Client,
@@ -1233,6 +1255,7 @@ def _describe(
     if skipped:
         datasheet["limits"] = [*(datasheet.get("limits") or []), *(f"{s}." for s in skipped)]
     _place_on_map(datasheet, asked.get("gps") or {})
+    _say_left_out_positions(project, datasheet)
 
 
 def _carry_previous(

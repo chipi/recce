@@ -146,10 +146,10 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
 
 
 BEND_RISK = (
-    "Flown straight down from one height: the model may be bent, higher or lower in the middle"
-    " than at the edges, and nothing in these photographs shows it. Some photographs taken at an"
-    " angle help, as does a drone with precise (RTK) GPS; surveyed points to check show how far"
-    " off it is."
+    "These photographs look straight down from about one height. The model may then be bent,"
+    " higher or lower in the middle than at the edges, and the photographs alone cannot show it."
+    " Some photographs taken at an angle help. So does measuring a few points on the ground to"
+    " check the model against. With a drone, precise (RTK) GPS helps too."
 )
 
 

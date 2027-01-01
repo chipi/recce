@@ -2,6 +2,7 @@
 ground is known."""
 
 import json
+import re
 import shutil
 
 import numpy as np
@@ -40,7 +41,8 @@ def test_precise_positions_straighten_a_bent_model(bent):
     rec, said, adjusted = _straighten(bent, bent.positions())
 
     shape, height = ground_error(bent, rec)
-    assert said["applied"] and said["used"] == len(adjusted) == 112 and not said["focal_held"]
+    assert said["applied"] and len(adjusted) == 112 and not said["focal_held"]
+    assert said["used"] == 90 and said["checked"] == 22
     assert shape < 0.1 and abs(height) < 0.3
     assert said["before_m"] > 0.8 and said["after_m"] < 0.1
     assert sfm_precise.statement(said) == (
@@ -61,7 +63,7 @@ def test_a_file_that_claims_a_precision_it_does_not_have_bends_nothing(bent, noi
     rec, said, adjusted = _straighten(bent, bent.positions(noise=(noise,) * 3))
 
     assert rec is bent.rec and not said["applied"] and adjusted is None
-    assert "not used to correct the camera solve" in sfm_precise.statement(said)
+    assert "was left aside" in sfm_precise.statement(said)
 
 
 @pytest.mark.parametrize(("count", "by"), [(1, 5.0), (5, 2.0), (3, 0.5)])
@@ -73,8 +75,10 @@ def test_wrong_positions_are_left_out_and_named(bent, count, by):
     rec, said, _ = _straighten(bent, bent.positions(shift=shift))
 
     assert said["applied"] and ground_error(bent, rec)[0] < 0.1
-    assert set(said["left_out"]) <= {bent.names[i] for i in wrong}
-    assert len(said["left_out"]) >= count - 1
+    # A wrong one that was held back is not named: the trial does not choose its judges.
+    held = set(HELD) & set(wrong.tolist())
+    assert set(said["left_out"]) <= {bent.names[i] for i in set(wrong.tolist()) - held}
+    assert len(said["left_out"]) >= count - 1 - len(held)
 
 
 def test_only_precise_photographs_enter_a_mixed_set(bent):
@@ -86,7 +90,7 @@ def test_only_precise_photographs_enter_a_mixed_set(bent):
 
     rec, said, adjusted = _straighten(bent, positions)
 
-    assert said["applied"] and said["precise"] == said["used"] == 112 - len(plain)
+    assert said["applied"] and said["precise"] == said["used"] + said["checked"] == 112 - len(plain)
     assert not set(adjusted) & plain
     assert ground_error(bent, rec)[0] < 0.1
 
@@ -170,7 +174,7 @@ def test_a_flight_straight_down_from_one_height_may_be_bent(tilt):
     rec, upright = _upright(nadir(tilt=tilt, **SOUND).rec)
 
     assert upright["determined"] and sfm_checks.straight_down(rec) is not None
-    assert sfm._said_of_positions(rec, {}, upright) == {"bend_risk": True}
+    assert sfm._said_of_positions(rec, {}, upright, metric=False) == {"bend_risk": True}
 
 
 @pytest.mark.parametrize("kind", ["oblique", "heights", "round the subject", "wall"])
@@ -192,14 +196,14 @@ def test_other_captures_are_not_warned(kind):
         return
     rec, upright = _upright(rec)
 
-    assert sfm._said_of_positions(rec, {}, upright) == {}
+    assert sfm._said_of_positions(rec, {}, upright, metric=False) == {}
 
 
 def test_no_warning_where_the_solve_was_straightened(bent):
     rec, said, _ = _straighten(bent, bent.positions())
     rec, upright = _upright(rec)
 
-    found = sfm._said_of_positions(rec, said, upright)
+    found = sfm._said_of_positions(rec, said, upright, metric=True)
 
     assert "bend_risk" not in found and found["positions"]["height_m"] == pytest.approx(
         0.01 * sfm_checks.straight_down(rec)
@@ -250,7 +254,7 @@ def test_a_pass_on_a_kept_database_places_the_model_by_the_precise_positions(flo
         runs[name] = stats
 
     stats = runs["with"]
-    assert stats["positions"]["applied"] and stats["positions"]["used"] == 40
+    assert stats["positions"]["applied"] and stats["positions"]["used"] == 32
     assert stats["positions"]["statement"].startswith("The drone's precise GPS straightened")
     assert stats["gps"]["precise"] and stats["gps"]["uncertainty_rel"] < 0.001
     assert "bend_risk" not in stats
@@ -290,3 +294,108 @@ def test_the_stage_as_a_node_runs_it_uses_the_precise_positions(flown, tmp_path,
     )
     limits = json.loads(sheet["datasheet"].read_text())["limits"]
     assert stats["positions"]["statement"] in limits and datasheet.BEND_RISK not in limits
+
+
+# what the independent review found (2027-01-01)
+
+HELD = range(2, 112, 5)  # every fifth position, from the third
+
+
+def _sound_solve():
+    flight = nadir(**SOUND)
+    first, _, _ = sfm_precise.straighten(flight.rec, flight.positions(), 4)
+    return flight, first
+
+
+def test_a_model_that_agrees_is_not_warned_of_and_is_placed_by_the_precise_positions():
+    flight, first = _sound_solve()
+    positions = flight.positions()
+
+    again, said, adjusted = sfm_precise.straighten(first, positions, 4)
+
+    assert again is first and said["why"] == sfm_precise.AGREES
+    assert adjusted is not None and len(adjusted) == 112
+    turned, upright = _upright(again)
+    found = sfm._said_of_positions(turned, dict(said), upright, metric=True)
+    assert "bend_risk" not in found
+    # Agreeing cameras say nothing of the ground's height, so that is still said.
+    assert "how high the ground is" in found["positions"]["statement"].lower()
+
+
+def test_the_trial_cannot_choose_the_cameras_that_judge_it(bent):
+    # Four held-back positions of one corner disagree with what the others make of it.
+    corner = [bent.names[i] for i in (2, 7, 12, 17)]
+    shift = np.zeros((112, 3))
+    shift[[2, 7, 12, 17], 2] = 1.5
+
+    rec, said, _ = _straighten(bent, bent.positions(shift=shift))
+
+    assert rec is bent.rec and not said["applied"]
+    assert not set(said.get("left_out", [])) & set(corner)
+
+
+def test_the_model_a_person_gets_is_the_one_judged_and_owes_nothing_to_the_held_back(bent):
+    positions = bent.positions()
+    moved = bent.positions()
+    for i in HELD:
+        moved[bent.names[i]]["east"] += 0.1
+
+    first, said, _ = _straighten(bent, positions)
+    second, _, _ = _straighten(bent, moved)
+
+    ids = sorted(first.reg_image_ids())
+    a = np.array([first.image(i).projection_center() for i in ids])
+    b = np.array([second.image(i).projection_center() for i in ids])
+    np.testing.assert_allclose(a, b, atol=2e-3)
+    held = [bent.names[i] for i in HELD]
+    at = np.array([[positions[n][k] for k in ("east", "north", "up")] for n in held])
+    off = np.sort(np.linalg.norm(a[list(HELD)] - at, axis=1))
+    kept = off[: len(off) - int(sfm_precise.TRIM * len(off))]
+    assert said["checked"] == len(held)
+    assert said["after_m"] == pytest.approx(float(np.sqrt(np.mean(kept**2))), rel=0.02)
+    assert said["used"] == 112 - len(held)
+
+
+def test_the_places_residual_is_measured_where_the_solve_did_not_look(bent):
+    positions = bent.positions()
+    rec, _, adjusted = _straighten(bent, positions)
+    rec, upright = _upright(rec)
+
+    found, _ = sfm._place_by_gps(rec, adjusted, upright, precise=True)
+
+    assert found["checked"] == len(HELD) and found["used"] == 112 - len(HELD)
+    assert "the solve did not use" in found["statement"]
+    # Centimetres of noise, as the positions have: not the fit to its own constraints.
+    assert found["residual_m"]["horizontal"]["median"] > 0.01
+
+
+def test_an_adjustment_that_cannot_align_is_said_and_not_taken_for_a_trial(bent):
+    rec = pycolmap.Reconstruction(bent.rec)
+    draw = np.random.default_rng(0)
+    priors = {
+        i: (bent.centres[i - 1] + draw.normal(0, 200, 3), np.full(3, 0.01))
+        for i in rec.reg_image_ids()
+    }
+
+    with pytest.raises(sfm_precise._RefusedError, match="could not be computed"):
+        sfm_precise._adjust(rec, priors, {1}, 4, False, False)
+
+
+def test_the_height_doubt_is_in_metres_only_where_the_model_is(bent):
+    rec, said, _ = _straighten(bent, bent.positions())
+    rec, upright = _upright(rec)
+
+    found = sfm._said_of_positions(rec, dict(said), upright, metric=False)
+
+    assert "height_m" not in found["positions"]
+
+
+@pytest.mark.parametrize(
+    "why",
+    ["TOO_FEW", "UNFIT", "TOO_MANY", "LINE", "FAR", "NOT_BETTER", "SHAPE", "WORSE", "LENS"],
+)
+def test_what_is_said_of_a_refusal_is_plain(why):
+    text = sfm_precise.statement({"applied": False, "why": getattr(sfm_precise, why)})
+
+    assert "behind the cameras" not in text
+    assert len(re.findall(r"\b(?:not|no)\b", text)) <= 1, text

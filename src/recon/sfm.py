@@ -783,17 +783,21 @@ def _place_by_gps(
     return found | {"turn": turn}, upright
 
 
-def _said_of_positions(rec: pycolmap.Reconstruction, said: dict, upright: dict) -> dict:
+def _said_of_positions(
+    rec: pycolmap.Reconstruction, said: dict, upright: dict, *, metric: bool
+) -> dict:
     """The stats' `positions`, what precise positions did, and `bend_risk` for a flight straight
-    down from one height that none straightened. `rec` is upright and placed."""
+    down from one height that none straightened or agrees with. `rec` is upright; `metric`, its
+    units are metres."""
     # Cameras alone say it: nothing of it needs metres or a position.
     flown = sfm_checks.straight_down(rec) if upright.get("determined") else None
     found: dict = {}
+    sound = said.get("applied") or said.get("why") == sfm_precise.AGREES
     if said:
-        if said["applied"] and flown:
+        if sound and flown and metric:
             said["height_m"] = 0.01 * flown
         found["positions"] = said | {"statement": sfm_precise.statement(said)}
-    if flown and not said.get("applied"):
+    if flown and not sound:
         found["bend_risk"] = True
     return found
 
@@ -2315,7 +2319,6 @@ def build_from_images(
     found_gps, upright = _place_by_gps(
         rec, adjusted or positions, upright, precise=adjusted is not None
     )
-    said_of_positions = _said_of_positions(rec, straightened, upright)
     sparse = out / "sparse" / "0"
     shutil.rmtree(out / "sparse", ignore_errors=True)
     sparse.mkdir(parents=True)
@@ -2343,6 +2346,8 @@ def build_from_images(
         rec = pycolmap.Reconstruction(out / "sparse" / "0")
         scale = {"scale": "scaled-by-markers", "markers": by_markers}
     scale = _settle_gps(found_gps, scale)
+    metric = scale["scale"] != "arbitrary"
+    said_of_positions = _said_of_positions(rec, straightened, upright, metric=metric)
     return {
         **stats(rec),
         "photos": len(images),

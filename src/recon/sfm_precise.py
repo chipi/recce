@@ -31,7 +31,8 @@ OUT_M, OUT_STDS = 0.25, 8.0
 OUT_SHARE = 0.1  # more left out than this must be one offset together
 BETTER = 0.8  # the held-back cameras' error falls to this share of what it was, or less
 HELD_M, HELD_STDS = 0.3, 10.0  # and ends under this
-AGREES_M, AGREES_STDS = 0.05, 3.0  # under this before, there is nothing to correct
+# Under this before, there is nothing to correct; deviations of a position's three together.
+AGREES_M, AGREES_STDS = 0.05, 2.0
 WORSE_PX, WORSE_SHARE = 0.02, 1.05  # reprojection may rise by no more
 BEHIND = 0.05
 FOCAL_CHANGE = 0.1
@@ -40,6 +41,24 @@ FOCAL_CHANGE = 0.1
 FOCAL_PROBE = 0.02
 FOCAL_AGREE = 0.005
 LOOSE = 30.0  # how much looser the positions are held first
+TRIM = 0.05  # the share of held-back cameras, the worst, that do not count; before and after
+
+# Why the positions do not correct the solve, as a person is told it.
+TOO_FEW = f"it takes {MIN_PRECISE} photographs with a precise position"
+UNFIT = "the GPS positions and the photographs disagree about where the cameras were"
+LINE = "the positions lie along one line"
+TOO_MANY = "too many positions disagree with the photographs"
+FAR = "in a trial, cameras kept out of the correction stayed far from their GPS positions"
+NOT_BETTER = "in a trial, cameras kept out of the correction gained too little"
+SHAPE = "the correction gave an impossible shape"
+WORSE = "the photographs matched the corrected model worse than before"
+LENS = "the correction changed the lens more than is believable"
+FAILED = "the correction could not be computed"
+AGREES = "the cameras already agree with them"
+
+
+class _RefusedError(Exception):
+    """Why the positions do not correct the solve."""
 
 
 def _adjust(
@@ -78,7 +97,20 @@ def _adjust(
     prior_options.alignment_ransac.random_seed = 0
     if robust:  # a wrong position loses its pull instead of bending what is around it
         prior_options.ceres.prior_position_loss_function_type = pycolmap.LossFunctionType.CAUCHY
-    pycolmap.create_pose_prior_bundle_adjuster(options, prior_options, config, given, rec).solve()
+    observations = rec.compute_num_observations()
+    adjuster = pycolmap.create_pose_prior_bundle_adjuster(
+        options, prior_options, config, given, rec
+    )
+    summary = adjuster.solve()
+    # The adjuster first moves the model onto the positions, and where it cannot, it goes on
+    # without them or does nothing: neither is an adjustment to them.
+    solved = summary.ceres_summary
+    if (
+        not summary.is_solution_usable()
+        or solved.num_residual_blocks < observations + len(given)
+        or solved.num_successful_steps < 1
+    ):
+        raise _RefusedError(FAILED)
 
 
 def _centres(rec: pycolmap.Reconstruction, ids: list[int]) -> np.ndarray:
@@ -141,22 +173,21 @@ def _sane(before: pycolmap.Reconstruction, after: pycolmap.Reconstruction) -> st
     was, now = sfm_checks._errors(before), sfm_checks._errors(after)
     newly = sfm_checks._behind(now, after) - sfm_checks._behind(was, before)
     if len(newly) > BEHIND * len(now):
-        return "the adjustment put points behind the cameras"
+        return SHAPE
     old = sfm_checks._mean(was, set())
     if sfm_checks._mean(now, newly) > max(old * WORSE_SHARE, old + WORSE_PX):
-        return "the photographs fit the adjusted model worse"
-    unbelievable = "the adjustment changed a lens more than is believable"
+        return WORSE
     for camera_id, camera in after.cameras.items():
         first = before.cameras[camera_id]
         change = camera.calibration_matrix()[[0, 1], [0, 1]]
         change = change / first.calibration_matrix()[[0, 1], [0, 1]] - 1
         if np.abs(change).max() > FOCAL_CHANGE:
-            return unbelievable
+            return LENS
         if sfm_checks._shift(first, camera) > sfm_checks.CENTRE_MAX_SHIFT:
-            return unbelievable
+            return LENS
         if camera.model.name == "OPENCV" and sfm_checks._folds(camera):
             if not sfm_checks._folds(first):
-                return unbelievable
+                return LENS
     return None
 
 
@@ -169,23 +200,13 @@ def _sample(rec: pycolmap.Reconstruction) -> pycolmap.Reconstruction:
     return found
 
 
-class _RefusedError(Exception):
-    """Why the positions do not correct the solve."""
-
-
-TOO_FEW = f"it takes {MIN_PRECISE} photographs with a precise position"
-UNFIT = "the positions do not fit where the cameras were solved"
-TOO_MANY = "too many positions do not fit the photographs"
-AGREES = "the cameras already agree with them"
-
-
 def _moved(
     rec: pycolmap.Reconstruction, ids: list[int], target: np.ndarray, usual: float
 ) -> tuple[pycolmap.Reconstruction, np.ndarray]:
     """A copy of `rec` moved onto the positions by a similarity, and which of them fit it."""
     across = np.linalg.svd(target - target.mean(axis=0), compute_uv=False)[1]
     if across / np.sqrt(len(target)) < max(WIDTH_M, 20 * usual):
-        raise _RefusedError("the positions lie along one line")
+        raise _RefusedError(LINE)
     source = _centres(rec, ids)
     found = robust_similarity(source, target)
     if found is None:
@@ -200,57 +221,65 @@ def _moved(
     return start, usable
 
 
-def _tried(rec, ids, target, stds, threads: int, said: dict) -> tuple:
-    """The adjusted model and which positions it kept; `said` gets what the trial found."""
+def _trimmed(off: np.ndarray) -> float:
+    """The rms of `off` without its worst TRIM share."""
+    return _rms(np.sort(off)[: len(off) - int(TRIM * len(off))])
+
+
+def _tried(rec, ids, target, stds, threads: int, said: dict, sets: dict) -> pycolmap.Reconstruction:
+    """The adjusted model; `said` gets what the trial found, `sets` which positions adjust it
+    (`fit`) and which are held back to judge it (`held`)."""
     usual = float(np.median(stds))
     start, usable = _moved(rec, ids, target, usual)
+    # Chosen before any adjustment, by nothing an adjustment found.
     held = np.zeros(len(ids), bool)
     held[np.flatnonzero(usable)[HOLD_EVERY // 2 :: HOLD_EVERY]] = True
+    fit = usable & ~held
     free = _free(rec, ids, usable)
     trial = _sample(start)
 
     def fitted(model, which: np.ndarray, hold: bool, robust: bool = False) -> _Fit:
         return _Fit(model, ids, target, stds, which, free, threads, hold, robust)
 
-    hold = not free or not _told(trial, free, lambda m: fitted(m, usable & ~held, False))
+    hold = not free or not _told(trial, free, lambda m: fitted(m, fit, False))
     said["focal_held"] = hold
-    limit = max(OUT_M, OUT_STDS * usual)
     # Found by an adjustment a wrong position cannot pull; judged and kept by a plain one.
-    wrong = usable & ~held & (fitted(trial, usable & ~held, hold, True).off > limit)
-    judged = fitted(trial, usable & ~held & ~wrong, hold)
-    # A held-back position that is itself wrong judges nothing: far off beside the others.
-    wrong |= held & (judged.off > max(limit, 3 * float(np.median(judged.off[held]))))
-    keep = usable & ~wrong
-    _judge(rec, ids, target, usual, judged, held & ~wrong, keep, said)
-    final = fitted(start, keep, hold)
-    if why := _sane(rec, final.rec):
-        raise _RefusedError(why)
-    return final.rec, keep
-
-
-def _judge(rec, ids, target, usual, judged: _Fit, judge, keep, said: dict) -> None:
-    """Refuses a trial the held-back cameras (`judge`) do not support."""
-    # The positions the trial was given: `keep` without the held-back ones.
-    base = keep & ~judge
-    if judge.sum() < 3 or keep.sum() < MIN_PRECISE - MIN_PRECISE // HOLD_EVERY:
+    fit = fit & (fitted(trial, fit, hold, True).off <= max(OUT_M, OUT_STDS * usual))
+    sets |= {"fit": fit, "held": held}
+    if held.sum() < 3 or fit.sum() < MIN_PRECISE - MIN_PRECISE // HOLD_EVERY:
         raise _RefusedError(TOO_MANY)
+    judged = fitted(trial, fit, hold)
     # Many left out are believed only as one flight's own offset: together, and in one shape.
-    if (~keep).sum() > OUT_SHARE * len(ids):
-        miss = (target - _centres(judged.rec, ids))[~keep]
+    left = ~(fit | held)
+    if left.sum() > OUT_SHARE * len(ids):
+        miss = (target - _centres(judged.rec, ids))[left]
         shape = np.linalg.norm(miss - np.median(miss, axis=0), axis=1)
         if float(np.median(shape)) > max(HELD_M, HELD_STDS * usual):
             raise _RefusedError(TOO_MANY)
-    # Before: one similarity on the positions the adjustment was given, judged at the others.
+    sets["agrees"] = max(AGREES_M, AGREES_STDS * float(np.median(np.linalg.norm(stds, axis=1))))
+    _judge(rec, ids, target, usual, judged, sets, said)
+    final = fitted(start, fit, hold)
+    if why := _sane(rec, final.rec):
+        raise _RefusedError(why)
+    # Judged again as it is: what is said is of the model a person gets.
+    _judge(rec, ids, target, usual, final, sets, said)
+    return final.rec
+
+
+def _judge(rec, ids, target, usual, adjusted: _Fit, sets: dict, said: dict) -> None:
+    """Refuses an adjustment that the held-back cameras do not support."""
+    fit, held = sets["fit"], sets["held"]
+    # Before: one similarity on the positions the adjustment is given, judged at the others.
     source = _centres(rec, ids)
-    before = _rms(errors(umeyama(source[base], target[base]), source[judge], target[judge]))
-    after = _rms(judged.off[judge])
-    said |= {"checked": int(judge.sum()), "before_m": before, "after_m": after}
-    if before <= max(AGREES_M, AGREES_STDS * usual):
+    before = _trimmed(errors(umeyama(source[fit], target[fit]), source[held], target[held]))
+    after = _trimmed(adjusted.off[held])
+    said |= {"checked": int(held.sum()), "before_m": before, "after_m": after}
+    if before <= sets["agrees"]:
         raise _RefusedError(AGREES)
     if after > max(HELD_M, HELD_STDS * usual):
-        raise _RefusedError("cameras it did not use stay far from their positions")
+        raise _RefusedError(FAR)
     if after > BETTER * before:
-        raise _RefusedError("cameras it did not use did not come nearer their positions")
+        raise _RefusedError(NOT_BETTER)
 
 
 def straighten(
@@ -258,8 +287,9 @@ def straighten(
 ) -> tuple[pycolmap.Reconstruction, dict, dict[str, dict] | None]:
     """`rec`, or a copy of it adjusted to the precise of `positions` (by file name: `east`,
     `north`, `up` metres and `std_m`, their stated deviations); what was done, empty where no
-    position is precise; and where the copy is taken, the positions it was adjusted to, for the
-    placing that follows."""
+    position is precise; and the precise positions for the placing that follows, where the copy
+    is taken or `rec` already agrees with them. Of a copy's, those marked `check` were held back
+    from it."""
     ids = [
         i
         for i in sorted(rec.reg_image_ids(), key=lambda i: rec.image(i).name)
@@ -271,24 +301,50 @@ def straighten(
     said: dict = {"precise": len(ids), "placed": rec.num_reg_images(), "applied": False}
     target = np.array([[positions[n][k] for k in ("east", "north", "up")] for n in names], float)
     stds = np.maximum(np.array([positions[n]["std_m"] for n in names], float), MIN_STD_M)
+    sets: dict = {}
+
+    def placing(check: np.ndarray) -> dict[str, dict]:
+        return {
+            names[i]: dict(zip(("east", "north", "up"), target[i].tolist(), strict=True))
+            | ({"check": True} if check[i] else {})
+            for i in np.flatnonzero(sets["fit"] | sets["held"])
+        }
+
     try:
         if len(ids) < MIN_PRECISE:
             raise _RefusedError(TOO_FEW)
-        found, keep = _tried(rec, ids, target, stds, threads, said)
+        found = _tried(rec, ids, target, stds, threads, said, sets)
     except _RefusedError as why:
         log.info("the precise positions were not used in the solve: %s", why)
-        return rec, said | {"why": str(why)}, None
-    left = [n for n, k in zip(names, keep, strict=True) if not k]
-    said |= {"applied": True, "used": int(keep.sum()), "left_out": left}
-    adjusted = {
-        names[i]: {"east": e, "north": n, "up": u}
-        for i, (e, n, u) in zip(np.flatnonzero(keep), target[keep].tolist(), strict=True)
-    }
-    return found, said, adjusted
+        agrees = str(why) == AGREES
+        # The model is the solve's own: none of the positions it agrees with was held back.
+        given = placing(np.zeros(len(ids), bool)) if agrees else None
+        return rec, said | {"why": str(why)}, given
+    kept = sets["fit"] | sets["held"]
+    left = [n for n, k in zip(names, kept, strict=True) if not k]
+    said |= {"applied": True, "used": int(sets["fit"].sum()), "left_out": left}
+    return found, said, placing(sets["held"])
 
 
 def _length(metres: float) -> str:
     return f"{metres * 100:.0f} cm" if metres < 1 else f"{metres:.1f} m"
+
+
+def _height(said: dict) -> str:
+    """What is said of the ground's height, where the flight leaves it open."""
+    if not (height := said.get("height_m")):
+        return ""
+    if said.get("focal_held"):
+        return (
+            " How high the ground is was not settled: seen straight down from one height, a"
+            " longer lens and lower ground look alike, and each percent of error in the focal"
+            f" length is {_length(height)} of height."
+        )
+    return (
+        " The photographs look straight down from one height, so how high the ground is"
+        f" rests on small differences between them and may be off by {_length(height)}"
+        " or more."
+    )
 
 
 def statement(said: dict) -> str | None:
@@ -300,9 +356,9 @@ def statement(said: dict) -> str | None:
             return (
                 "The cameras already agreed with the drone's precise GPS to"
                 f" {_length(said['before_m'])}, so the solve was left as it was."
-            )
+            ) + _height(said)
         return (
-            "The drone's precise GPS was not used to correct the camera solve:"
+            "The drone's precise GPS was left aside and the cameras stay as first solved:"
             f" {said.get('why', 'no reason was kept')}."
         )
     text = (
@@ -310,19 +366,7 @@ def statement(said: dict) -> str | None:
         f" {_length(said['after_m'])} off, before {_length(said['before_m'])}."
     )
     if left := len(said.get("left_out") or []):
-        text += f" {left} of its positions did not fit and {'was' if left == 1 else 'were'}"
-        text += " left out."
-    if height := said.get("height_m"):
-        if said.get("focal_held"):
-            text += (
-                " How high the ground is was not settled: seen straight down from one height, a"
-                " longer lens and lower ground look alike, and each percent of error in the focal"
-                f" length is {_length(height)} of height."
-            )
-        else:
-            text += (
-                " The photographs look straight down from one height, so how high the ground is"
-                f" rests on small differences between them and may be off by {_length(height)}"
-                " or more."
-            )
-    return text
+        of = "1 photograph" if left == 1 else f"{left} photographs"
+        text += f" The GPS of {of} disagreed with the rest and was left out; the report names"
+        text += f" the {'file' if left == 1 else 'files'}."
+    return text + _height(said)

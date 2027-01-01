@@ -196,3 +196,20 @@ def test_a_phones_positions_are_sent_as_before_byte_for_byte():
     now = {i: f | {"accuracy": None} for i, f in before.items()}
 
     assert json.dumps(gps.offsets(now)) == json.dumps(gps.offsets(before))
+
+
+def test_the_datasheet_names_the_files_whose_positions_were_left_out(tmp_path):
+    records = [{"file": f"{i}.jpg", "source_name": f"DJI_{i:04d}.JPG"} for i in range(8)]
+    sheet = {"limits": [], "sfm": {"positions": {"left_out": [f"r/{i}.jpg" for i in range(7)]}}}
+
+    fullpass._say_left_out_positions(held(records, tmp_path), sheet)
+
+    assert sheet["limits"] == [
+        "Photographs whose GPS was left out of the correction: DJI_0000.JPG, DJI_0001.JPG,"
+        " DJI_0002.JPG, DJI_0003.JPG, DJI_0004.JPG and 2 more."
+    ]
+
+
+def test_the_warning_of_a_bend_fits_a_person_without_a_drone():
+    assert "straight down" in datasheet.BEND_RISK and "With a drone" in datasheet.BEND_RISK
+    assert not datasheet.BEND_RISK.startswith("Flown")
