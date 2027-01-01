@@ -2899,7 +2899,7 @@ the ADR locks one, and the RFC index ([rfc/index.md](../rfc/index.md)).
 
 Each row gives its RFC's version. RFC-0001 to RFC-0019 opened 2026-12-23 from RC-04 §12 (sixteen) and from the open items of RC-03 and RC-01 that are RFC-shaped (three); RFC-0020 opened 2026-12-24 from the first full passes on the owner's captures. "Closing gate" names the point in the
 build whose evidence closes it: the **first build** is RC-04 §11, **RC-P7** is the distribution
-test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit. RFC-0023 opened 2026-12-26 from the owner's decision to ship the Studio as a desktop app. RFC-0024 opened 2026-12-27 from the owner's request for AI pathways. RFC-0025 opened 2026-12-27 from the owner's asks for a project-level findings record and a field notebook on the phone.
+test, **owner captures** are the first real captures after Step 0. RFC-0021 opened 2026-12-24 from the owner's question on sharing render hardware. RFC-0022 opened 2026-12-24 from the integrity audit. RFC-0023 opened 2026-12-26 from the owner's decision to ship the Studio as a desktop app. RFC-0024 opened 2026-12-27 from the owner's request for AI pathways. RFC-0025 opened 2026-12-27 from the owner's asks for a project-level findings record and a field notebook on the phone. RFC-0029 opened 2027-01-01 from PRD-0004, piece 7.
 
 | RFC | Title | Status | Closes into | Closing gate |
 |---|---|---|---|---|
@@ -2931,6 +2931,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | ADR (pending) | Both underwater sets and two sets in air through a full pass |
 | [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.2 | ADR (pending) | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
 | [RFC-0028](../rfc/RFC-0028-the-pass-as-a-graph-of-small-tasks.md) | The pass as a graph of small tasks | Draft v0.2 | ADR (pending) | A mesh retried on another node without densifying, a focal-test change without matching and a colour change without a solve, on real sets through the Studio |
+| [RFC-0029](../rfc/RFC-0029-points-and-gps-inside-the-solve.md) | Surveyed points, scale bars and GPS inside the camera solve | Draft v0.1 | ADR (pending) | A bend measured on surveyed sets, then each design against the similarity at points held back |
 
 ### ADRs
 

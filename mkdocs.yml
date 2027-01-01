@@ -184,6 +184,7 @@ nav:
           - "RFC-0026 Lens, port and the trial": rfc/RFC-0026-lens-port-and-the-trial.md
           - "RFC-0027 Rented render nodes": rfc/RFC-0027-rented-render-nodes.md
           - "RFC-0028 The pass as a graph of small tasks": rfc/RFC-0028-the-pass-as-a-graph-of-small-tasks.md
+          - "RFC-0029 Points and GPS inside the camera solve": rfc/RFC-0029-points-and-gps-inside-the-solve.md
   - Live lidar scouting:
       - live-lidar/concept/index.md
       - LL-01 Vision: live-lidar/concept/LL-01-vision.md

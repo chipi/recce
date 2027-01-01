@@ -153,7 +153,7 @@ Each piece is usable alone and is proven on a named set before the next begins.
 | 4 | A bar by its two marked ends; several bars. **Built 2026-12-31** ([ADR-0051](../adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md)); not run on Soneva | Soneva |
 | 5 | More printed markings found by themselves: a coded board first | AquaMVS; then MANATEE |
 | 6 | Measuring on the model: height, path, area, volume, angle, section. **Built 2027-01-01** ([ADR-0054](../adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md)): the service and the Studio's Live page; run on made meshes only | A set whose true figures are known; to be chosen |
-| 7 | Points and GPS inside the camera solve, not after it | HovoPhoto40 and a drone set with RTK |
+| 7 | Points and GPS inside the camera solve, not after it ([RFC-0029](../rfc/RFC-0029-points-and-gps-inside-the-solve.md), open) | HovoPhoto40 and a drone set with RTK |
 
 Piece 1 is small: the computing exists. Piece 7 is the science review's point and changes the
 camera solve; it needs an RFC and its own measurement first.

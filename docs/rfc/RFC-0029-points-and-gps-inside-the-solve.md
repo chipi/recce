@@ -1,0 +1,170 @@
+# RFC-0029: Surveyed points, scale bars and GPS inside the camera solve
+
+> Status · Draft v0.1 · 2027-01-01
+> TA anchor · [RC-TA §contracts/agent-stage](../adr/RC-TA.md#contractsagent-stage)
+> Related · [PRD-0004](../prd/PRD-0004-true-measures.md) (piece 7) · [ADR-0013](../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md) · [ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md) · [ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md) · [ADR-0055](../adr/ADR-0055-one-gps-height-per-flight.md)
+> Closes into · ADR (pending)
+> Why this is an RFC · It changes what the cameras depend on, what a check point is independent of and what a change of role costs, with four workable designs. A measurement decides before code: a wrong choice bends good models, or makes figures look better and mean less.
+
+## The question
+
+Does anything a person knows about the world enter the **bundle adjustment** (the step that moves
+cameras and points together until they agree with the photographs), and if so how? Today nothing
+does. GPS gives size, up and place on the node after
+it (ADR-0013); surveyed points do the same when a model is read (ADR-0049); printed markers and
+bars size it. Each is a **similarity**: one shift, one turn, one size for the whole model. It cannot
+straighten a model that is **bent**: a long wall, a corridor, a drone block that domes, an underwater
+pass. A check point then shows an error that no placement removes. Professional photogrammetry
+programs put control points and camera position priors into the adjustment.
+
+## What is measured
+
+| Measured | Figure | Source | What it says of bending |
+| --- | --- | --- | --- |
+| A summit set, 2018, 40 photographs; 20 points, each left out of the fit that judges it | 10.8 mm rms at 3,200 px, 12.0 at 6,400. Two more points are 10 cm off in height, for the published cameras too | [v2 plan](../wip/v2-plan-2026-12-26.md) | Nothing: no bend term was fitted |
+| The same matches, the lens centre freed in one more adjustment | rms 12.0 to 5.1 mm, median 9.4 to 3.0, largest 32.7 to 12.9 | v2 plan; [ADR-0041](../adr/ADR-0041-the-principal-point-is-found-where-the-photographs-tell-it.md) gives 12.0 to 6.9 for the built rule | Much of what looked like survey error was the camera model |
+| A quarry drone flight with RTK, 430 photographs (a prototype, not the engine) | With no priors in the solve, 7.9 m median from RTK after a fit. With priors on half, a dome remains: centre 0.24 m, outer ring 0.09 m | [RC-P8](https://github.com/chipi/recce/tree/main/prototypes/RC-P8-learned) | This set bends, and position priors change the bend |
+| The same flight's ground against survey points | Spread (std) 0.27 m as mapped with priors, 0.15 m after an adjustment tied to all RTK centres, 0.11 m with the focal length free too. The mean offset goes from -1.00 to -0.46 m | RC-P8, "The height offset against the survey" | A part that no shift removes falls when positions enter the adjustment |
+| Two flights whose height reading jumps by 58 m; a receiver 1.6 m aside between flights | One height and one small drift a flight make all 146 positions fit | ADR-0055 | A fault of the receiver, not of the model's shape |
+| The half pixel in the printed sheet's corners | 0.50 px off before, within 0.05 px after; 0.22 to 0.92 mm before, 0.05 to 0.30 mm after, on a drawn sheet | [open list](../wip/open-2026-12-31.md) | Nothing: a fault of reading marks |
+
+**What is not known.** No set, solved by the engine as it is today, is shown to hold a bend that
+only the solve can mend. The drone flight is the closest: it ran in a prototype with another lens
+rule, and its ground figures compare a terrain grid, not points marked in photographs. Iuvanum's
+points are mostly not visible in the photographs (open list), so that set cannot serve.
+
+## What pycolmap 4.2.1 offers
+
+Read from the installed package; "tried" means run on 2027-01-01 on a synthetic model of six cameras.
+
+| Need | Offered |
+| --- | --- |
+| A camera position prior with its own 3x3 covariance | Yes: `PosePrior`, Cartesian or WGS84. One fallback standard deviation where a file gives none |
+| Priors during mapping | Yes: `use_prior_position` with a robust loss, off by default and off in Recce. Not tried here |
+| A last adjustment with priors | Yes: `create_pose_prior_bundle_adjuster`, with a robust loss. It first moves the **whole model** onto the priors, held points included (tried) |
+| A marked point as a new 3D point with its observations | Yes: append 2D points, `add_point3D` (tried) |
+| Hold that point at a fixed place | Yes: `add_constant_point` (tried). Hard: it does not move at all |
+| A **weight** on a 3D point's surveyed position, or on one observation | Not found in the API |
+| Custom cost functions | Not usable: they need `pyceres`, which is not installed and is a new dependency. Without it the adjuster's `problem` cannot be read (tried) |
+| Uncertainty of cameras and points | `estimate_ba_covariance`. Not established: whether it counts prior residuals |
+| A separate height offset for each flight | No |
+| A bend term | No |
+
+The pass's stored model (`sfm_tar`) holds only the **undistorted** model: an adjustment there cannot
+refit the lens. One that does runs inside `sfm/colmap` or needs the distorted model as a new output.
+
+## Designs
+
+| | A: a last adjustment with the control marks | B: GPS priors, in mapping or in the last adjustment | C: a bend fitted after the solve | D: leave it |
+| --- | --- | --- | --- | --- |
+| How | Place the model as today, add each control point held or weighted at its surveyed place, adjust | Give each camera its position and covariance; for each flight subtract its height offset first (ADR-0055) | Similarity plus a few bend terms (a dome: one) fitted to the control points; cameras and solve untouched | Similarity only; the check error says how wrong the model is |
+| Mends | A bend between and near the control points; focal and distortion where the lens is refit | A dome and drift where positions are good (RTK); little with metres of noise | The one shape of bend it has terms for | Nothing |
+| Can break | One wrong point or mark pulls the model; with few photographs around a point, a local dent | A wrong flight offset or a drifting receiver bends a good model; a mapping with priors can split | Extrapolates wildly outside the points; every extra term lowers error at the fitted points whether or not it is real | Nothing |
+| Cost | Minutes for the adjustment (not measured), then every dense product again | A flag and the priors, if in mapping; then a full solve and every product again | Seconds | None |
+| The mesh from the cameras | Made again: the cameras moved | Made again | Vertices bent when read; a splat and `placement.json` (one 4x4) cannot carry it | Unchanged |
+
+**Weighting in A.** The library gives hard or nothing. A hard 10 cm error goes into the model, so A
+as the library stands is not enough. Routes, none tried: `pyceres`; an own sparse solver with SciPy
+(present) over the marked points and the cameras near them; or a soft hold made of a synthetic
+camera with a fixed pose that "sees" the surveyed position. The prototype tries the third first: it
+needs no dependency.
+
+**B with marks** does not combine as it stands: the prior adjuster moves held points with the rest.
+
+## Independence
+
+The hard part. Today a role changes and the figure follows at once, and nothing of the survey
+touches the cameras. With points inside the solve:
+
+- **A check point is never in the adjustment**: not its position, not its marks, not as a weak
+  observation. Its marks are read only afterwards, from the adjusted cameras.
+- **Nothing chosen by looking at check errors.** Weights come from the stated accuracy of the survey
+  and of a mark, the same for every project. No weight, loss or term count is a setting in the
+  Studio.
+- **A change of control role means adjusting again.** Until the new adjustment is done, the old
+  model's error at a point that was control in it is not a check figure and is not served.
+- **Placement stays instant and stays the default.** The adjustment is a separate act a person
+  starts. Both models are kept, and the report says which one its figures are of.
+- **Tuning by trial is recorded.** As ADR-0050 records marks moved after an error was served, a role
+  changed and an adjustment made after that are counted and said: *"Adjusted again twice after check
+  errors were shown."*
+- **Marks made later**: a check mark needs no new adjustment. A control mark does; until then the
+  report says how many control marks the model does not use.
+- **The report says**: the adjustment used N control points; the error at check points before and
+  after it; that control errors are not accuracy; and for each point its weight and what is left over.
+- **The experiment spends independence**: designs and limits chosen on a set are tuned to it. One
+  set, named before the run, is opened only for the final figures.
+
+## A wrong point
+
+The summit has two points 10 cm off in height. The rule:
+
+- A weight follows the survey's stated accuracy. A file that states none is an open question below.
+- A robust loss lets a far point lose its pull, never silently: the point is named with its
+  disagreement and weight, and the person may set it aside (PRD-0004: "shown, not dropped").
+- A test passes only if the summit with points 14 and 15 as control gives check errors within the
+  run-to-run spread of the run without them.
+
+## Existing projects, versions and stored results
+
+- A project that does not ask for the adjustment gets today's result. No stored pass changes.
+- The adjustment is its own stage, keyed by the solved model and the hash of the control points,
+  their marks and the weights. Dense mesh and splat are keyed by its output, so they are made again
+  and the unadjusted ones stay.
+- If it needs the distorted model, `sfm/colmap` gets a new output and version, which marks stored
+  passes out of date. Passes made before cannot be adjusted without solving again; the matching
+  database a node keeps (ADR-0025) may spare the matching.
+- Surveyed coordinates are the owner's (ADR-0049). A node gets them as metres about an origin that
+  stays in the Studio, as it gets GPS positions (ADR-0013).
+
+## Alternatives considered
+
+- **Refine only the camera model.** Done for the lens centre (ADR-0041), with much gained on one
+  set. It does not use what a person knows.
+- **Points in the mapping from the start.** The mapper takes no held points, and a change of role
+  would cost a full solve.
+- **Replace the placement with the adjustment.** A late file would wait for a new pass (ADR-0049).
+- **Use another program's adjustment.** A second camera model, and figures that are not Recce's.
+
+## Proposal (recommended, not decided)
+
+**D stays until the measurement below says otherwise.** Measure bend first, without touching the
+engine. If it is there, prototype B (the library does it) and A with a soft hold, and build only what
+passes. C only measures: as a product it changes a model without the photographs agreeing.
+
+## Closing evidence
+
+**Step 0, no solve.** For each set, from the pass's triangulated points: fit the similarity, then the
+similarity with one dome term and with one bend term along the long axis. Compare the error at each
+point from a fit **that left it out**; the fitted error falls with any extra term and decides nothing.
+Solve each set three times first and record the spread between runs.
+
+| Set | What it needs first |
+| --- | --- |
+| Summit, five years (9 to 29 points, pixel positions given) | Nothing |
+| EuroSDR drone block: 8 control points, about 59 stations, called independent by its authors | Marks by hand in the photographs; how many are visible is not known |
+| A long or corridor set, or an underwater pass with bars at several places (Soneva: the bar lengths against each other) | The first is not in hand |
+
+**Step 1, only where Step 0 shows a bend.** A prototype runs A and B on the solved models. Per set:
+median, rms and largest check error; the same at an unused set held to the end; camera movement; the
+time taken.
+
+Proposed limits, to be agreed before the first run:
+
+| Design | Build it when | Do not build it when |
+| --- | --- | --- |
+| A | On at least one set the median check error falls by a third, on no set does it rise by more than the run-to-run spread, and the wrong-point test passes | Any set gets worse beyond the spread, or a 10 cm wrong point moves other check points beyond it |
+| B | On the drone block the check error left after one shift falls by a quarter, and on a consumer-GPS flight it does not rise | The gain needs settings chosen for that flight, or a consumer-GPS model gets worse |
+| C | Never as a product; it only measures | |
+
+**Stop rule.** If Step 0 finds no set where a bend term lowers the left-out error by more than the
+run-to-run spread, neither A nor B is built for shape, the ADR records D, and the question reopens
+with a set that shows a bend. An ADR names the design built, or D.
+
+## Open questions (owner)
+
+1. If the synthetic-camera soft hold fails, may `pyceres` become a dependency?
+2. Is a person-started adjustment that remakes the mesh acceptable beside instant placement?
+3. A points file states no accuracy: ask the person for one figure, or assume one and say so?
+
+Closing gate: Step 0, then Step 1 if it finds a bend. An ADR names the design built, or D.
