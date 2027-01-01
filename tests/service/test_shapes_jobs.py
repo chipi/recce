@@ -101,8 +101,12 @@ def test_working_then_cancelled_and_one_at_a_time(client, app, pid, child, monke
 def test_only_one_child_of_a_project_runs_at_a_time(client, app, pid, monkeypatch):
     rec = fake_pass(app, pid)
     running, most = [], []
+    real = shape_jobs.child.run
 
-    def run(*args, **kwargs):
+    def run(stage, *args, **kwargs):
+        # The Studio's phone copies start their children through the same function.
+        if stage != "shapes":
+            return real(stage, *args, **kwargs)
         running.append(1)
         most.append(len(running))
         time.sleep(0.2)
