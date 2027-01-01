@@ -27,6 +27,7 @@ programs put control points and camera position priors into the adjustment.
 | The same flight's ground against survey points | Spread (std) 0.27 m as mapped with priors, 0.15 m after an adjustment tied to all RTK centres, 0.11 m with the focal length free too. The mean offset goes from -1.00 to -0.46 m | RC-P8, "The height offset against the survey" | A part that no shift removes falls when positions enter the adjustment |
 | Two flights whose height reading jumps by 58 m; a receiver 1.6 m aside between flights | One height and one small drift a flight make all 146 positions fit | ADR-0055 | A fault of the receiver, not of the model's shape |
 | The half pixel in the printed sheet's corners | 0.50 px off before, within 0.05 px after; 0.22 to 0.92 mm before, 0.05 to 0.30 mm after, on a drawn sheet | [open list](../wip/open-2026-12-31.md) | Nothing: a fault of reading marks |
+| A summit set, 40 photographs, 24 without camera data and solved with one radial term | 21.7 mm rms at 29 points; 3.6 mm with the full lens model, no points in the solve | [ADR-0057](../adr/ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md) | A bend of the camera model, mended without points in the solve |
 
 **What is not known.** No set, solved by the engine as it is today, is shown to hold a bend that
 only the solve can mend. The drone flight is the closest: it ran in a prototype with another lens

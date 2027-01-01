@@ -154,6 +154,8 @@ nav:
       - ADR-0054 Measured shapes are sized when read: adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md
       - ADR-0055 One GPS height a flight: adr/ADR-0055-one-gps-height-per-flight.md
       - ADR-0056 A poor pass tries the other lens type: adr/ADR-0056-a-poor-pass-tries-the-other-lens-type.md
+      - ADR-0057 No one radial term for want of a file's data: adr/ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md
+      - ADR-0058 A flight's own is its height and a drift sideways: adr/ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

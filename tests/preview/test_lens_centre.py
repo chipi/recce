@@ -244,7 +244,7 @@ def test_the_products_are_made_from_the_refined_cameras(photographs, tmp_path, m
     written model, in the dense stages' cameras and in the stats."""
     moved = {}
 
-    def refine(rec, focal_state, port, work, threads):
+    def refine(rec, focal_state, port, work, threads, upgrade):
         shutil.rmtree(work, ignore_errors=True)
         work.mkdir(parents=True)
         rec.write(work)
