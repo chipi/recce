@@ -66,5 +66,25 @@ before, under `sfm/colmap` 27.
 - A camera of the same pixel size is not always the same camera. On made scenes with a second body
   of 1.4, 0.71 and 2 times the focal length, strong sets come out alike under the old rule, this one
   and a trusted prior; weak sets (near-flat, along a wall) differ in both directions.
-- Whether the prior is trusted is measured on real sets: `borrow_lens="trusted"` gives the other.
-- Weak sets stay as before, at one more adjustment. The measured set is not run with this code.
+- Weak sets stay as before, at one more adjustment.
+
+## Measured on photographs (2027-01-01)
+
+**13 ETH3D sets** at 1,600 px, the camera data taken from 60% of the photographs; camera positions
+against the laser-based ones, rms. The upgrade alone was better in 11 and within 2% in two. With it:
+
+| Set | No borrowing | Start only (chosen) | Trusted prior |
+|---|---|---|---|
+| electro | 14.6 mm | 6.6 | 9.6 |
+| delivery_area | 7.8 | 5.5 | 5.3 |
+| courtyard | 18.9 | 12.9 | 15.8 |
+| meadow (placed of 15) | 115.5 (10) | 47.2 (14) | 103.4 (15) |
+| office | 42.1 | 38.1 | 13.9 |
+| kicker, relief, relief_2, terrains | 15.8, 8.4, 8.5, 9.9 | 6.3, 4.2, 3.8, 4.1 | 7.2, 5.0, 6.1, 4.5 |
+| pipes, playground, terrace, facade | 12.8, 3.8, 11.5, 19.8 | 11.7, 3.8, 8.9, 19.6 | 11.1, 3.8, 8.7, 23.7 |
+
+One solve each: two solves of one set can differ by several mm. In all of them the files without
+data are from the known camera; a second body is measured on made scenes only.
+
+**The summit** at 3,200 px, before the prior was made a start only: 2022, 15.6 mm with one point
+left out to 3.6 mm with none; 2018, 7.0 to 4.9 mm.
