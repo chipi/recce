@@ -4478,12 +4478,16 @@ def create_app(  # noqa: C901 - a route table in one closure over the app's stat
             if steps:
                 stages = [products_mod.STAGE_OF[step] for step in steps]
             needs = {s: products_mod.need_gb(s, size, params) for s in stages}
-            found["options"] = runs_on.options(view, needs, params.get("targets") or {})
+            full = {}
+            if "mesh/openmvs" in stages:
+                full["mesh/openmvs"] = products_mod.full_gb(size, params, has_depth)
+            found["options"] = runs_on.options(view, needs, params.get("targets") or {}, full)
         if kept:
-            if view is not None and runs_on.find(view, kept["key"]) is None:
+            node = runs_on.find(view, kept["key"])
+            if view is not None and node is None:
                 found["said"] = runs_on.gone(kept["name"])
             elif takes_it:
-                found["chosen"] = kept["key"]
+                found["chosen"] = kept["key"] if node is None else runs_on.key_of(node)
         return found
 
     @protected.post("/projects/{project_id}/jobs/{job_id}/automatic", dependencies=owner)

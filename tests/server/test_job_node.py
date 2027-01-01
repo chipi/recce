@@ -2,12 +2,14 @@
 elsewhere."""
 
 import hashlib
+import sqlite3
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from recon.server import ServerConfig, create_app
-from recon.server.coordinator import Coordinator, JobError
+from recon.server.coordinator import SCHEMA_VERSION, Coordinator, JobError
 from recon.stages import STAGES
 
 B = "/server/v1"
@@ -19,9 +21,9 @@ def _sha(text):
 
 
 class Fleet:
-    def __init__(self, database, clock):
+    def __init__(self, database, clock, **kwargs):
         self.clock = clock
-        self.coord = Coordinator(database, clock)
+        self.coord = Coordinator(database, clock, **kwargs)
         self.ids, self.tokens, self.jobs = {}, {}, 0
 
     def node(self, name, stages=ALL, memory_gb=None, key=None, token=None, role="node"):
@@ -284,3 +286,130 @@ def test_a_posted_job_keeps_its_node_until_it_is_told_not_to(api):
     assert client.post(f"{job}/automatic").status_code == 200
     assert "node" not in client.get(job).json()
     assert client.post(f"{job}/automatic").status_code == 409
+
+
+# Every reason a node is not given a task that names it is said (the job must never wait mutely).
+
+
+def _again(fleet, name="mbp", stages=ALL, memory_gb=None, role_drops=True, versions=None,
+           backends=("cpu", "cuda", "metal"), machine=None):  # fmt: skip
+    """The node registers again under its pairing, as an update or a changed machine does."""
+    said = {"host": f"{name}-host", "node_id": f"id-{name}", "drops_members_files": role_drops}
+    fleet.ids[name] = fleet.coord.register_agent(
+        name, list(backends), memory_gb, list(stages), said if machine is None else machine,
+        fleet.tokens[name], versions or {s: STAGES[s].version for s in stages},
+    )  # fmt: skip
+
+
+def _member(fleet):
+    with fleet.coord._db:
+        fleet.coord._db.execute(
+            "INSERT INTO members (member_id, name, role, created_at) VALUES"
+            " ('mem', 'Ada', 'member', 0)"
+        )
+    return "mem"
+
+
+def _refused(fleet):
+    fleet.fail("mbp", fleet.lease("mbp"), "no room on disk", not_this_node=True)
+
+
+REASONS = {
+    "not offered": (lambda f: _again(f, stages=("datasheet/full",)), "has to be updated"),
+    "old version": (lambda f: _again(f, versions={"sfm/colmap": "0"}), "has to be updated"),
+    "no backend": (lambda f: _again(f, backends=()), "has to be updated"),
+    "too little memory": (lambda f: _again(f, memory_gb=0.5), "GB"),
+    "keeps members' files": (lambda f: _again(f, role_drops=False), "take your work"),
+    "refused it": (_refused, "no room on disk"),
+    "paused": (lambda f: f.coord.set_paused(f.tokens["mbp"][:12], True), "paused"),
+    "resting": (
+        lambda f: f.coord.note_resting(f.ids["mbp"], f.tokens["mbp"], "short of memory"),
+        "short of memory",
+    ),
+}
+
+
+@pytest.mark.parametrize("reason", REASONS)
+def test_every_reason_the_named_node_is_not_given_a_task_is_said(fleet, reason):
+    fleet.node("x3")
+    fleet.node("mbp")
+    member = _member(fleet) if reason == "keeps members' files" else "owner"
+    job = fleet.job(node="id-mbp", member=member)
+    break_it, said = REASONS[reason]
+    break_it(fleet)
+
+    assert fleet.lease("mbp") is None and fleet.lease("x3") is None
+    stage = fleet.stage(job)
+    assert stage["reason"].startswith("waiting for mbp: "), stage
+    assert said in stage["reason"]
+    assert stage["waits_for_node"] == "mbp"
+    assert fleet.coord.run_anywhere(job) and fleet.lease("x3")["stage"] == "sfm/colmap"
+
+
+def test_a_reason_nobody_wrote_words_for_is_still_said(fleet, monkeypatch):
+    """Whatever refuses the task in `_takes`, now or later, the job says that it waits."""
+    fleet.node("x3")
+    fleet.node("mbp")
+    job = fleet.job(node="id-mbp")
+    monkeypatch.setattr(fleet.coord, "_takes", lambda *a: False)
+
+    assert fleet.stage(job)["reason"].startswith("waiting for mbp: ")
+    assert fleet.coord.job(job)["node"]["waiting"]
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_node_that_takes_its_own_id_keeps_the_tasks_named_by_its_host(fleet, clock, held):
+    fleet.node("x3")
+    fleet.node("mbp")
+    old = {"host": "mbp-host", "drops_members_files": True}
+    _again(fleet, machine=old)
+    job = fleet.job(node="mbp-host")
+    task = fleet.lease("mbp") if held else None
+
+    _again(fleet, machine=old | {"node_id": "id-new"})
+
+    assert "removed" not in str(fleet.coord.job(job))
+    assert fleet.coord._spec(job)["node"]["key"] == "id-new"
+    if held:
+        clock.now += fleet.coord.lease_s + 3600
+    got = fleet.lease("mbp")
+    assert got["stage"] == "sfm/colmap" and (not held or got["task_id"] == task["task_id"])
+
+
+@pytest.mark.parametrize(
+    ("error", "kw"),
+    [("ModuleNotFoundError: No module named 'x'", {}),
+     ("StageMemoryError: out of memory",
+      {"memory": {"kill": True, "limit_bytes": 30_000_000_000}})],
+)  # fmt: skip
+def test_no_other_computer_is_promised_once_the_attempts_are_used(tmp_path, clock, error, kw):
+    fleet = Fleet(tmp_path / "s.sqlite", clock, max_attempts=1)
+    fleet.node("x3", memory_gb=64)
+    fleet.node("mbp", memory_gb=32)
+    job = fleet.job(node="id-mbp")
+
+    fleet.fail("mbp", fleet.lease("mbp"), error, **kw)
+
+    assert fleet.coord.job(job)["state"] == "failed"
+    assert "another computer" not in str(fleet.coord.job(job))
+
+
+def test_a_database_of_schema_12_keeps_its_tasks_and_gets_the_new_index(tmp_path, clock):
+    database = tmp_path / "s.sqlite"
+    made = Path(__file__).parents[1] / "fixtures" / "server" / "schema12.sql"
+    con = sqlite3.connect(database)
+    con.executescript(made.read_text())
+    before = con.execute("SELECT task_id, state, agent_id FROM tasks ORDER BY 1").fetchall()
+    con.close()
+
+    coord = Coordinator(database, clock)
+
+    columns = [r["name"] for r in coord._db.execute("PRAGMA index_info(tasks_queue)")]
+    assert "named" in columns
+    schema = coord._db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0]
+    assert int(schema) == SCHEMA_VERSION
+    after = coord._db.execute("SELECT task_id, state, agent_id, named FROM tasks ORDER BY 1")
+    assert [tuple(r) for r in after] == [(*row, None) for row in before]
+    token = _sha("x3")
+    agent = coord._db.execute("SELECT agent_id FROM agents").fetchone()[0]
+    assert coord.lease(agent, token)["stage"] == "sfm/colmap"

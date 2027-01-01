@@ -28,6 +28,12 @@ export function notes(found: RunsOn, value: string): string[] {
   return [found.said, says].filter((s): s is string => !!s);
 }
 
+/** The line beside a Start that has no control: the remembered computer, nothing on Automatic. */
+export function rememberedLine(found: RunsOn | null): string | null {
+  const chosen = found?.options.find((o) => o.key === found.chosen);
+  return chosen ? `Runs on ${chosen.name}` : null;
+}
+
 /** What the request carries; undefined leaves the project's own choice as it is. */
 export const choiceToSend = (found: RunsOn | null, value: string) => (found?.options.length ? value : undefined);
 

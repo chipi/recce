@@ -116,7 +116,8 @@ Every later pass of it uses it: **Try again**, an added product and a pass start
 too.
 
 - What the chosen node cannot make is said before you start, and another node makes that step.
-- While the node is paused, resting, offline or unpaired, the pass waits and says so. Press
+  A dense mesh that will come out smaller there is said too.
+- While the node is busy, paused, resting, offline or unpaired, the pass waits and says so. Press
   **Continue on Automatic** to let any node finish it.
 - If the step runs out of memory or fails on the node in a way another node may not, another node
   tries it, and the step says so.

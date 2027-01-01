@@ -22,9 +22,12 @@ class Server(FakeServer):
     def __init__(self, nodes, features=("job_node",), job_state="done"):
         super().__init__(job_state=job_state)
         self.nodes, self.features, self.freed = nodes, list(features), []
+        self.mute = False
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/server/v1/")
+        if path == "nodes" and self.mute:
+            return httpx.Response(503)
         if path == "nodes":
             return httpx.Response(200, json={"nodes": self.nodes, "queue": []})
         if path == "jobs/sj-1/automatic":
@@ -206,3 +209,42 @@ def test_a_phones_offer_names_the_computer_the_pass_goes_to(studio):
     said = json.dumps(client.get(f"{API}/projects/{pid}/phone").json()["offers"])
 
     assert "runs on mbp" in said and "x3" not in said
+
+
+def test_a_server_that_does_not_say_its_computers_is_said_so(studio):
+    fake = Server([node("x3"), node("mbp")])
+    client, pid = studio(fake)
+    fake.mute = True
+
+    r = client.post(f"{API}/projects/{pid}/full-pass", json={"node": "id-mbp"})
+
+    assert r.status_code == 409 and "does not answer" in r.json()["detail"]
+    assert fake.jobs == []
+
+
+def test_a_computer_remembered_by_its_host_is_found_once_it_has_an_id(studio):
+    old = node("mbp", key="laptop-host", machine={"host": "laptop-host"})
+    fake = Server([node("x3"), old])
+    client, pid = studio(fake)
+    start(client, pid, node="laptop-host")
+    fake.nodes = [node("x3"), old | {"key": "id-new", "machine": {"host": "laptop-host",
+                                                                 "node_id": "id-new"}}]  # fmt: skip
+
+    chosen = offers(client, pid)
+    job_id = start(client, pid)
+
+    assert (chosen["chosen"], chosen["said"]) == ("id-new", None)
+    assert sent(fake) == ["laptop-host", "id-new"]
+    assert "no longer there" not in warnings(client, pid, job_id)
+
+
+def test_a_dense_mesh_that_will_come_out_smaller_is_said_before(studio, monkeypatch):
+    fake = Server([node("x3"), node("mbp", memory_gb=10)])
+    client, pid = studio(fake)
+    # 200 photographs: 8.6 GB reduced, 15 GB at the asked size.
+    monkeypatch.setattr("recon.service.app.pass_size", lambda *a: (200, 1920, 2_000_000))
+
+    (x3, mbp) = offers(client, pid, add="dense")["options"]
+
+    assert x3["says"] is None
+    assert mbp["says"] == "The dense mesh comes out smaller on mbp: it has too little memory."

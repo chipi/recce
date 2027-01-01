@@ -1762,7 +1762,7 @@ node's. Another member's task is leased only to a `node` token.
 **Versions.** `recon.SERVER_PROTOCOL` (2) is the protocol between server, Studios and agents, in
 `GET /health` and the answer to `POST /pair`. An agent refuses a server of another protocol, and the
 Studio's `GET /servers` warns. Update in this order: the server, then the nodes (with the install
-line), then the Studios. The database records a schema number (12), and an older server refuses a
+line), then the Studios. The database records a schema number (13), and an older server refuses a
 database written by a newer one. `features` of `GET /health` lists what a server of this protocol
 has beyond it: `members`, `logins`, `usage`, `extras`, `scores`, `housekeeping`, `holdings`,
 `from_scratch`, `positions`, `splat_stats`, `job_node`.
@@ -2210,7 +2210,8 @@ this lists `job_node` in `features`.
 | Other stages | Placed as without a name; the stage's `note` says `<name> cannot make this step, so another computer does` |
 | Waiting | A stage `waiting for a node` with `waiting for <name>: ...` (removed, paused, offline, resting, busy, cannot as it is now, refused), and `waits_for_node`; the job has `node: {"name", "waiting"}` while it is queued or running |
 | Matching | Guided where the named node could do it, off or not; it is not lowered while the node is waited for |
-| Let go | After a memory failure that bars the node while another could take the task, and after a stage failure that is not the input's, the task's name is cleared and its `note` says why |
+| Let go | While an attempt is left: after a memory failure that bars the node while another could take the task, and after a stage failure that is not the input's, the task's name is cleared and its `note` says why |
+| A node that first says its own id | What unfinished jobs named by its host name goes to the id: `tasks.named` of queued and leased tasks and the job's node. The Studio finds a remembered host name the same way |
 | `POST /jobs/{job_id}/automatic` | Clears the name of every unfinished task and of the job; `409` for a job that names none |
 
 #### When a node or the server fails

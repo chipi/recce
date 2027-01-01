@@ -91,6 +91,8 @@ class Naming:
             return said + "it is paused"
         if not (rows := [r for r in rows if self._live(r)]):
             return said + "it is offline"
+        if task["member_id"] != OWNER and not (rows := [r for r in rows if takes_members_work(r)]):
+            return said + "it has to be updated to take your work"
         rows = [
             r
             for r in rows
@@ -100,12 +102,39 @@ class Naming:
             and self._targeted(task, r["name"], key_of(r))
         ]
         if not rows:
-            return said + "it cannot make this step as it is now: update it"
+            return said + "it has to be updated before it can make this step"
         if all(self._declines(task, r) for r in rows):
             return said + f"it is resting ({rows[0]['resting']})"
         if why := self._unfit(task, rows):
             return said + why.removeprefix("waiting: ")
+        # Whatever else `_takes` refuses for, now or later, is not passed over in silence.
+        tried = self._tried()
+        if not any(self._takes(task, self._info(r), tried) for r in rows):
+            return said + "it does not take this step as it is now"
         return None
+
+    def _follow_key(self, name: str, old: str, new: str) -> None:
+        """The node of `name` is known as `new` from now on: what unfinished jobs named as `old`
+        goes with it."""
+        # Another older node that still answers to the old key keeps the jobs of its name.
+        still = {r["name"] for r in self._paired_agents() if key_of(r) == old} - {name}
+        jobs = self._db.execute(
+            "SELECT job_id, spec FROM jobs WHERE state IN ('queued', 'running')"
+        ).fetchall()
+        for job in jobs:
+            spec = json.loads(job["spec"])
+            wanted = spec.get("node")
+            if not wanted or wanted["key"] != old or wanted["name"] in still:
+                continue
+            wanted["key"] = new
+            self._db.execute(
+                "UPDATE jobs SET spec=? WHERE job_id=?", (json.dumps(spec), job["job_id"])
+            )
+            self._db.execute(
+                "UPDATE tasks SET named=? WHERE job_id=? AND named=?"
+                " AND state IN ('queued', 'leased')",
+                (new, job["job_id"], old),
+            )
 
     def _named_busy(self, task: sqlite3.Row) -> str | None:
         """For a task that waits only for its node to finish another."""
@@ -154,12 +183,17 @@ class Naming:
         return True
 
     def _released(self, task: sqlite3.Row, agent_id: str, error: str, judged: bool) -> sqlite3.Row:
-        """The task after its node's failure: let go of the named node where it has to be.
-        `judged`: the stage itself failed, which was not for want of memory."""
-        if judged:
+        """The task after its node's failure: let go of the named node where it has to be, and
+        an attempt is left for another. `judged`: the stage itself failed, which was not for want
+        of memory."""
+        spent = task["attempts"] >= self.max_attempts
+        if judged and not spent:
             self._release_failed(task, agent_id, error)
         elif error.startswith("StageMemoryError"):
-            self._release_if_starved(task)
+            failed = self._memory_failures(task["task_id"])
+            # A refusal before the start gives its attempt back (`_after_starving`).
+            if not spent or (failed and failed[-1].refused_before_start):
+                self._release_if_starved(task)
         sql = "SELECT * FROM tasks WHERE task_id=?"
         return self._db.execute(sql, (task["task_id"],)).fetchone()
 

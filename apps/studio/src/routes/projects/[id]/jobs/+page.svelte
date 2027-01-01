@@ -9,6 +9,7 @@
   import { clearFrame, frame } from '#lib/frame.svelte.ts';
   import { when } from '#lib/stats.ts';
   import JobProgress from '#lib/live/JobProgress.svelte';
+  import { rememberedLine } from '#lib/runsOn.ts';
   import JobInventory from '#lib/JobInventory.svelte';
   import OutcomeBadge from '#lib/OutcomeBadge.svelte';
   import { earlierNotes, failedMark, readyLine, unsaid } from '#lib/placement.ts';
@@ -93,8 +94,10 @@
     const t = setInterval(load, 3000);
     return () => clearInterval(t);
   });
+  let runsOn = $state<string | null>(null);
   onMount(() => {
     void load();
+    void api.runsOn(info.id).then((found) => (runsOn = rememberedLine(found))).catch(() => (runsOn = null));
     return () => {
       ctrl.abort();
       clearFrame();
@@ -120,6 +123,7 @@
 
 <Page title="Jobs" lede="Each full pass this project sent to the Recce server: the stages it ran, what failed and why.">
   {#snippet actions()}
+    {#if runsOn}<span class="note">{runsOn}</span>{/if}
     <button class="btn primary" onclick={start} disabled={busy || starting}><Icon of={HardDrives} />Start a full pass</button>
   {/snippet}
 

@@ -138,9 +138,15 @@ _QUEUE_COLUMNS = (
     "task_id, job_id, stage, member_id, need_gb, targets, photos, long_side, created_at, seq,"
     " extra, named"
 )
+_QUEUE_INDEX = (
+    "state",
+    "created_at",
+    "seq",
+    "agent_id",
+    *(c for c in _QUEUE_COLUMNS.split(", ") if c not in ("created_at", "seq")),
+)
 _INDEXES = f"""
-CREATE INDEX IF NOT EXISTS tasks_queue ON tasks (state, created_at, seq, agent_id,
-    {", ".join(c for c in _QUEUE_COLUMNS.split(", ") if c not in ("created_at", "seq"))});
+CREATE INDEX IF NOT EXISTS tasks_queue ON tasks ({", ".join(_QUEUE_INDEX)});
 CREATE INDEX IF NOT EXISTS tasks_job ON tasks (job_id);
 CREATE INDEX IF NOT EXISTS tasks_cache ON tasks (cache_key, member_id);
 CREATE INDEX IF NOT EXISTS jobs_state ON jobs (job_id, state);
@@ -436,6 +442,10 @@ class Coordinator(
             for column in columns:
                 if column.split()[0] not in has:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        # An index made by an older build lacks the columns added since.
+        have = [r["name"] for r in self._db.execute("PRAGMA index_info(tasks_queue)")]
+        if have and have != list(_QUEUE_INDEX):
+            self._db.execute("DROP INDEX tasks_queue")
         self._db.executescript(_INDEXES)
         with self._db:
             self._migrate_members()
@@ -726,6 +736,7 @@ class Coordinator(
             if said.get("node_id") not in (None, machine["node_id"]) and said.get("host") == old:
                 return
         self._db.execute("UPDATE usage SET machine=? WHERE machine=?", (new, old))
+        self._follow_key(name, old, new)
 
     # nodes: a node is one pairing (token); the Studio shows and steers them (RFC-0020)
 
@@ -1038,7 +1049,7 @@ class Coordinator(
     def _paired_agents(self) -> list[sqlite3.Row]:
         """Every registration whose pairing still exists, newest first."""
         return self._db.execute(
-            "SELECT a.*, t.paused FROM agents a"
+            "SELECT a.*, t.paused, t.role FROM agents a"
             " JOIN tokens t ON t.token_sha256 = a.token_sha256 ORDER BY a.rowid DESC"
         ).fetchall()
 

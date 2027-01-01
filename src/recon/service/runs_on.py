@@ -35,7 +35,12 @@ def choosable(view: dict | None) -> list[dict]:
 
 
 def find(view: dict | None, key: str) -> dict | None:
-    return next((n for n in choosable(view) if key_of(n) == key), None)
+    nodes = choosable(view)
+    if found := next((n for n in nodes if key_of(n) == key), None):
+        return found
+    # Remembered by its host or name, from before the node said an id of its own.
+    same = [n for n in nodes if key in ((n.get("machine") or {}).get("host"), n.get("name"))]
+    return same[0] if len(same) == 1 else None
 
 
 def state_of(node: dict) -> str:
@@ -58,23 +63,29 @@ def can(node: dict, stage: str, need: float) -> bool:
     )
 
 
-def elsewhere(view: dict, node: dict, needs: dict[str, float], targets: dict) -> str | None:
-    """Which of the pass's stages `node` cannot make and who does, in words; None for none."""
+def elsewhere(
+    view: dict, node: dict, needs: dict[str, float], targets: dict, full: dict[str, float]
+) -> str | None:
+    """What of the pass `node` cannot make and who does, or makes smaller than asked (`full`:
+    the memory the asked size takes), in words; None for neither."""
     said = []
     for stage, need in needs.items():
         named = targets.get(stage)
-        if stage not in _WHAT or (
-            can(node, stage, need) and node["name"] in (named or [node["name"]])
-        ):
+
+        def does(n: dict, stage: str = stage, need: float = need, named=named) -> bool:
+            return can(n, stage, need) and (not named or n["name"] in named)
+
+        if stage not in _WHAT:
             continue
-        others = [
-            n["name"]
-            for n in choosable(view)
-            if n is not node and can(n, stage, need) and n["name"] in (named or [n["name"]])
-        ]
-        if others:
-            said.append(f"{_WHAT[stage]} made on {' or '.join(others)}: {node['name']} cannot"
-                        f" make it.")  # fmt: skip
+        if does(node):
+            memory = node.get("memory_gb")
+            if stage in full and memory is not None and memory < full[stage]:
+                why = "it has too little memory"
+                said.append(f"The dense mesh comes out smaller on {node['name']}: {why}.")
+            continue
+        if others := [n["name"] for n in choosable(view) if n is not node and does(n)]:
+            who = " or ".join(others)
+            said.append(f"{_WHAT[stage]} made on {who}: {node['name']} cannot make it.")
     return "\n".join(said) or None
 
 
@@ -82,7 +93,9 @@ def gone(name: str) -> str:
     return f"{name} is no longer there: this runs on Automatic."
 
 
-def options(view: dict | None, needs: dict[str, float], targets: dict) -> list[dict]:
+def options(
+    view: dict | None, needs: dict[str, float], targets: dict, full: dict[str, float]
+) -> list[dict]:
     """What a person may pick from; nothing where there is one computer."""
     nodes = choosable(view)
     if len(nodes) < 2:
@@ -92,7 +105,7 @@ def options(view: dict | None, needs: dict[str, float], targets: dict) -> list[d
             "key": key_of(n),
             "name": n["name"],
             "state": state_of(n),
-            "says": elsewhere(view, n, needs, targets),
+            "says": elsewhere(view, n, needs, targets, full),
         }
         for n in nodes
     ]
@@ -109,10 +122,15 @@ def resolve(
         return None, None, None
     node = find(view, wanted)
     if node is None and asked is not None:
-        raise HTTPException(409, "that computer is not there to choose, so nothing was started")
+        why = "that computer is not there to choose"
+        if view is None:
+            why = f"the server {server} does not answer"
+        raise HTTPException(409, f"{why}, so nothing was started")
     if node is None and view is not None:
         return None, None, gone(kept["name"])
     # A server that does not say its nodes refuses one it does not know.
+    if node is not None:
+        wanted = key_of(node)
     keeps = kept if node is None else {"key": wanted, "name": node["name"]}
     if not takes:
         if asked is not None:

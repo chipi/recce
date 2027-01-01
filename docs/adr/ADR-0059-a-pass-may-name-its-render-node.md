@@ -17,12 +17,15 @@ ADR-0008 for a job that names a node: its tasks are not scored between nodes.
 - **One node, per job.** No per-stage choice and no priority. Fair shares, memory, members' file
   rules and workflow targets hold as before; the name only narrows who may take a task.
 - **Keyed on what stays.** The node's own id (`machine.node_id`), which a re-pairing and an update
-  keep; an older node has its host name, else its name. The pairing id changes, so it is not used.
+  keep; an older node has its host name, else its name, and what names it so moves to its id when
+  it first says one. The pairing id changes, so it is not used. A node reports its own identity,
+  so it could claim another's: the same trust as its name today.
 - **Decided when the job is made.** The stages the node can run are its own. A stage it cannot run
   (not offered, another version, no backend, too little memory) goes as Automatic does, and the
   stage says so. The Studio says this before the person confirms.
-- **Waiting.** A paused, resting, offline or removed node is waited for. The job says what for, and
-  offers **Continue on Automatic**.
+- **Waiting.** A paused, resting, offline, removed or busy node is waited for. The job says what
+  for, and offers **Continue on Automatic**, for busy too: a person may not want to wait for a
+  long job.
 - **Found out later.** A task that ran out of memory there with no room to try again, or whose stage
   failed in a way that may be the machine's, goes to another node where one can take it, and says so.
 - **Remembered** as a setting of the project, and used by every way a pass starts unless the
@@ -47,4 +50,6 @@ ADR-0008 for a job that names a node: its tasks are not scored between nodes.
   another node has the room for the full size.
 - A node whose settings are deleted gets a new id and counts as another node.
 - A stage taken from an earlier pass's stored result runs nowhere.
-- The database is at schema 13 (`tasks.named`).
+- The database is at schema 13 (`tasks.named`). To go back: stop the server, copy
+  `server.sqlite.before-schema13-<date>` over `server.sqlite`, remove `server.sqlite-wal` and
+  `server.sqlite-shm`, then install the older build. What was done since that copy is not in it.
