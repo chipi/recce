@@ -93,6 +93,10 @@ NO_POSITIONS = (
     "The photographs' files hold GPS positions, and this server cannot use them, so they gave no"
     " size: update the server and its render nodes."
 )
+NO_PRECISE = (
+    "The photographs carry a drone's precise GPS, and this server cannot use it in the camera"
+    " solve: update the server and its render nodes."
+)
 # The largest share of a project's photographs a pass leaves out and still runs; one photograph
 # is always allowed, or a single bad file would stop every small set.
 OMITTED_SHARE = 0.02
@@ -703,8 +707,13 @@ def gps_positions(project: Project) -> tuple[dict, dict] | None:
     fixes = {}
     for p in photos:
         fix = p["record"].get("gps")
-        if fix is None and (original := project.stored(p["run"], p["record"]["file"])):
-            fix = importing.gps_entry(original).get("gps")
+        # A record from before positions were kept, or before their stated accuracy was.
+        if fix is None or "accuracy" not in fix:
+            if original := project.stored(p["run"], p["record"]["file"]):
+                if fix is None:
+                    fix = importing.gps_entry(original).get("gps")
+                else:
+                    fix = fix | {"accuracy": importing.stated_accuracy(original)}
         if fix:
             fixes[p["run"], p["id"]] = fix
     if not (found := gps.offsets(fixes)):
@@ -723,6 +732,9 @@ def _send_positions(
     if takes(client, "positions"):
         inputs["positions"] = put_blob(client, _json_bytes(document))
         said = {"origin": origin}
+        precise = any("std_m" in p for p in document["photos"])
+        if precise and not takes(client, "precise_positions"):
+            said["precise_unsupported"] = True
     else:
         said = {"unsupported": True}
     if job_id is not None:
@@ -1318,13 +1330,16 @@ def _place_on_map(datasheet: dict, said: dict) -> bool:
     if said.get("unsupported"):
         datasheet["limits"] = [*(datasheet.get("limits") or []), NO_POSITIONS]
         return True
+    changed = bool(said.get("precise_unsupported"))
+    if changed:
+        datasheet["limits"] = [*(datasheet.get("limits") or []), NO_PRECISE]
     sfm = datasheet.get("sfm")
     found = sfm.get("gps") if isinstance(sfm, dict) else None
     offset = found.get("offset_m") if isinstance(found, dict) else None
     if not said.get("origin") or not isinstance(offset, list) or len(offset) != 3:
-        return False
+        return changed
     if not all(type(v) in (int, float) and abs(v) < 1e6 for v in offset):
-        return False
+        return changed
     frame = datasheet.get("frame")
     flights = found.get("flights")
     jump = flights.get("jump_m") if isinstance(flights, dict) else None

@@ -88,7 +88,7 @@ def read_header(path: str) -> dict | None:
     found["taken"] = _exif_time(source)
     if found["taken"] is None and preview:
         found["taken"] = _exif_time(io.BytesIO(preview))
-    found["gps"] = _exif_gps(source) or (preview and _exif_gps(io.BytesIO(preview))) or None
+    found["gps"] = _position(source, preview)
     shape = size
     if raw and shape is None:  # LibRaw has no sizes: the picture's own, for its EXIF's sake
         with contextlib.suppress(Exception), Image.open(source) as im:
@@ -172,6 +172,77 @@ def gps_entry(path: Path) -> dict:
     except (decode.DecodeError, decode.DecodeUnavailableError, OSError):
         return {}
     return {"gps": said["gps"]} if said and said["gps"] else {}
+
+
+def _position(source: Path, preview: bytes | None) -> dict | None:
+    """Where the file, or the JPEG a RAW one carries, says it was taken, with how good it says
+    that is."""
+    found = _exif_gps(source) or (preview and _exif_gps(io.BytesIO(preview))) or None
+    return found and found | {"accuracy": stated_accuracy(source)}
+
+
+# An XMP packet stands near the start of the files drones write.
+XMP_SCAN = 4 * 1024 * 1024
+# `drone-dji:Name="v"` or `<drone-dji:Name>v<`; `Camera:` is Pix4D's namespace for accuracy.
+_XMP_TAG = re.compile(
+    rb"(?:drone-dji|Camera):([A-Za-z]+)(?:\s*=\s*[\"']([^\"'<>]{1,40})[\"']|>([^<>]{1,40})<)"
+)
+
+
+def _xmp_tags(path: Path) -> dict[str, str]:
+    """The drone and camera tags of a file's XMP packet."""
+    try:
+        with Path(path).open("rb") as f:
+            head = f.read(XMP_SCAN)
+    except OSError:
+        return {}
+    start = head.find(b"<x:xmpmeta")
+    if start < 0:
+        return {}
+    end = head.find(b"</x:xmpmeta>", start)
+    return {
+        name.decode(): (attribute or element).decode("ascii", "replace").strip()
+        for name, attribute, element in _XMP_TAG.findall(head[start : end if end > 0 else None])
+    }
+
+
+def _tag(tags: dict[str, str], *names: str) -> float | None:
+    return next((v for n in names if (v := _number(tags.get(n))) is not None), None)
+
+
+def _finer_position(tags: dict[str, str]) -> dict | None:
+    latitude = _tag(tags, "GpsLatitude", "Latitude")
+    # DJI's own spelling of longitude on some aircraft.
+    longitude = _tag(tags, "GpsLongtitude", "GpsLongitude", "Longitude")
+    altitude = _tag(tags, "AbsoluteAltitude")
+    if latitude is None or longitude is None or altitude is None:
+        return None
+    if abs(latitude) > 90 or abs(longitude) > 180 or not -1000 < altitude < 100_000:
+        return None
+    return {"latitude": latitude, "longitude": longitude, "altitude_m": altitude}
+
+
+def stated_accuracy(path: Path) -> dict | None:
+    """What a file's XMP says of how good its position is: `std_m` (east, north, up), DJI's
+    `rtk_flag`, and DJI's own finer `position`. None where it says nothing of it.
+
+    DJI writes `RtkStdLon`, `RtkStdLat`, `RtkStdHgt` and `RtkFlag`; the Pix4D camera namespace,
+    which OpenDroneMap reads too, `GPSXYAccuracy` and `GPSZAccuracy`. EXIF's horizontal error and
+    DOP state no height and no fixed solution, so they make nothing precise."""
+    tags = _xmp_tags(path)
+    found: dict = {}
+    if "RtkFlag" in tags:
+        flag = _tag(tags, "RtkFlag")
+        found["rtk_flag"] = int(flag) if flag is not None else 0
+    std = [_tag(tags, "RtkStdLon"), _tag(tags, "RtkStdLat"), _tag(tags, "RtkStdHgt")]
+    if std == [None, None, None]:
+        sideways = _tag(tags, "GPSXYAccuracy")
+        std = [sideways, sideways, _tag(tags, "GPSZAccuracy")]
+    if None not in std:
+        found["std_m"] = std
+    if found and (position := _finer_position(tags)):
+        found["position"] = position
+    return found or None
 
 
 def _degrees(value: object, ref: object, negative: str, most: float) -> float | None:

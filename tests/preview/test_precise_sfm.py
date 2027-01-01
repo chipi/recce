@@ -1,0 +1,292 @@
+"""Precise positions in the camera solve (recon.sfm_precise, ADR-0061), on made flights whose
+ground is known."""
+
+import json
+import shutil
+
+import numpy as np
+import pycolmap
+import pytest
+from flight_scenes import HEIGHT, WIDTH, database, ground_error, nadir
+from PIL import Image
+from sfm_synthetic import model, orbit
+
+from recon import sfm, sfm_checks, sfm_matching, sfm_precise
+from recon.stages import STAGES, datasheet
+
+# A lens the solved model can follow: what is left is the noise.
+SOUND = {"lens": (-0.04, 0.02, 0.0, 0.0, 0.0), "centre": (0.0, 0.0), "mapped_focal": 1.0}
+
+
+@pytest.fixture(scope="module")
+def bent():
+    """112 photographs straight down from 100 m over 390 by 385 m, solved into a dome."""
+    return nadir()
+
+
+def _straighten(flight, positions):
+    return sfm_precise.straighten(flight.rec, positions, 4)
+
+
+def _split(flight, offset, first=56):
+    """`offset` metres added to every position from the `first` on."""
+    return (np.arange(len(flight.centres)) >= first)[:, None] * np.array(offset, float)
+
+
+def test_precise_positions_straighten_a_bent_model(bent):
+    shape_before, height_before = ground_error(bent, bent.rec)
+    assert shape_before > 1.0 and abs(height_before) > 2.0
+
+    rec, said, adjusted = _straighten(bent, bent.positions())
+
+    shape, height = ground_error(bent, rec)
+    assert said["applied"] and said["used"] == len(adjusted) == 112 and not said["focal_held"]
+    assert shape < 0.1 and abs(height) < 0.3
+    assert said["before_m"] > 0.8 and said["after_m"] < 0.1
+    assert sfm_precise.statement(said) == (
+        "The drone's precise GPS straightened the model: cameras it did not use are 5 cm off,"
+        " before 1.2 m."
+    )
+
+
+def test_positions_not_said_to_be_precise_change_nothing(bent):
+    rec, said, adjusted = _straighten(bent, bent.positions(precise=False))
+
+    assert rec is bent.rec and said == {} and adjusted is None
+    assert sfm_precise.statement(said) is None
+
+
+@pytest.mark.parametrize("noise", [2.0, 0.3])
+def test_a_file_that_claims_a_precision_it_does_not_have_bends_nothing(bent, noise):
+    rec, said, adjusted = _straighten(bent, bent.positions(noise=(noise,) * 3))
+
+    assert rec is bent.rec and not said["applied"] and adjusted is None
+    assert "not used to correct the camera solve" in sfm_precise.statement(said)
+
+
+@pytest.mark.parametrize(("count", "by"), [(1, 5.0), (5, 2.0), (3, 0.5)])
+def test_wrong_positions_are_left_out_and_named(bent, count, by):
+    wrong = np.random.default_rng(3).choice(112, count, replace=False)
+    shift = np.zeros((112, 3))
+    shift[wrong, 0] = by
+
+    rec, said, _ = _straighten(bent, bent.positions(shift=shift))
+
+    assert said["applied"] and ground_error(bent, rec)[0] < 0.1
+    assert set(said["left_out"]) <= {bent.names[i] for i in wrong}
+    assert len(said["left_out"]) >= count - 1
+
+
+def test_only_precise_photographs_enter_a_mixed_set(bent):
+    positions = bent.positions()
+    plain = set(bent.names[::3])
+    for name in plain:
+        del positions[name]["std_m"]
+        positions[name]["east"] += 40.0
+
+    rec, said, adjusted = _straighten(bent, positions)
+
+    assert said["applied"] and said["precise"] == said["used"] == 112 - len(plain)
+    assert not set(adjusted) & plain
+    assert ground_error(bent, rec)[0] < 0.1
+
+
+def test_too_few_precise_positions_leave_the_model_and_say_so(bent):
+    positions = bent.positions(precise=False)
+    for name in bent.names[:19]:
+        positions[name]["std_m"] = [0.015, 0.015, 0.03]
+
+    rec, said, _ = _straighten(bent, positions)
+
+    assert rec is bent.rec and said["why"] == "it takes 20 photographs with a precise position"
+
+
+def test_a_jump_of_a_smaller_flight_leaves_that_flight_out(bent):
+    rec, said, _ = _straighten(bent, bent.positions(shift=_split(bent, (0, 0, 58), 84)))
+
+    assert said["applied"] and said["left_out"] == bent.names[84:]
+    assert ground_error(bent, rec)[0] < 0.1
+
+
+@pytest.mark.parametrize("offset", [(0, 0, 58), (1.0, 0, 0)])
+def test_a_jump_between_equal_halves_is_not_bent_into_the_model(bent, offset):
+    rec, said, _ = _straighten(bent, bent.positions(shift=_split(bent, offset)))
+
+    assert rec is bent.rec and not said["applied"]
+
+
+@pytest.mark.parametrize("offset", [(0.3, 0, 0), (0, 0, 0.3)])
+def test_a_small_drift_between_flights_costs_little(offset):
+    sound = nadir(**SOUND)
+    before = ground_error(sound, sound.rec)[0]
+
+    rec, said, _ = _straighten(sound, sound.positions(shift=_split(sound, offset)))
+
+    assert said["applied"] and ground_error(sound, rec)[0] < min(before, 0.15)
+
+
+def test_straight_down_from_exactly_one_height_the_focal_length_is_held():
+    flat = nadir(jitter=0.0, mapped_focal=1.03, hold_focal=True, lens=SOUND["lens"])
+
+    rec, said, _ = _straighten(flat, flat.positions())
+
+    shape, height = ground_error(flat, rec)
+    assert said["applied"] and said["focal_held"] and shape < 0.2
+    # The shape is right and the ground is off by the focal length's error times the height.
+    assert 2.0 < abs(height) < 4.0
+
+
+def test_a_model_that_already_agrees_is_left(bent):
+    first, _, _ = _straighten(bent, bent.positions())
+
+    again, said, _ = sfm_precise.straighten(first, bent.positions(), 4)
+
+    assert again is first and said["why"] == "the cameras already agree with them"
+    assert sfm_precise.statement(said).startswith("The cameras already agreed")
+
+
+def test_the_height_doubt_is_said():
+    said = {"applied": True, "after_m": 0.06, "before_m": 0.39, "height_m": 0.7, "left_out": []}
+
+    held = sfm_precise.statement(said | {"focal_held": True})
+    free = sfm_precise.statement(said | {"focal_held": False})
+
+    assert "cameras it did not use are 6 cm off, before 39 cm." in held
+    assert "How high the ground is was not settled" in held and "70 cm of height" in held
+    assert "may be off by 70 cm or more" in free
+
+
+# the warning for a flight that may be bent
+
+
+def _upright(rec):
+    copy = pycolmap.Reconstruction(rec)
+    upright = sfm._make_upright(copy)
+    return copy, upright
+
+
+@pytest.mark.parametrize("tilt", [0.0, 10.0])
+def test_a_flight_straight_down_from_one_height_may_be_bent(tilt):
+    rec, upright = _upright(nadir(tilt=tilt, **SOUND).rec)
+
+    assert upright["determined"] and sfm_checks.straight_down(rec) is not None
+    assert sfm._said_of_positions(rec, {}, upright) == {"bend_risk": True}
+
+
+@pytest.mark.parametrize("kind", ["oblique", "heights", "round the subject", "wall"])
+def test_other_captures_are_not_warned(kind):
+    if kind == "oblique":
+        rec = nadir(tilt=30.0, **SOUND).rec
+    elif kind == "heights":
+        rec = nadir(wave=15.0, **SOUND).rec
+    elif kind == "round the subject":
+        poses, points = orbit(40)
+        rec = model([(poses, points)], [(0.0, 0.0)])
+    else:
+        # A walk along a wall: the flight's cameras and ground, stood on edge.
+        rec, _ = _upright(nadir(**SOUND).rec)
+        rec.transform(
+            pycolmap.Sim3d(1.0, pycolmap.Rotation3d(np.array([np.pi / 2, 0, 0])), [0] * 3)
+        )
+        assert sfm_checks.straight_down(rec) is None
+        return
+    rec, upright = _upright(rec)
+
+    assert sfm._said_of_positions(rec, {}, upright) == {}
+
+
+def test_no_warning_where_the_solve_was_straightened(bent):
+    rec, said, _ = _straighten(bent, bent.positions())
+    rec, upright = _upright(rec)
+
+    found = sfm._said_of_positions(rec, said, upright)
+
+    assert "bend_risk" not in found and found["positions"]["height_m"] == pytest.approx(
+        0.01 * sfm_checks.straight_down(rec)
+    )
+
+
+# a pass with a kept matching database, the path a node takes
+
+
+class _Held:
+    """A node's store holding one matching database (recon.sfm_matching.Kept)."""
+
+    def __init__(self, path, matched):
+        self.path, self.matched, self.used = path, matched, False
+
+    def take(self, key, into):
+        shutil.copyfile(self.path, into)
+        return self.matched
+
+    def reused(self):
+        self.used = True
+
+
+@pytest.fixture(scope="module")
+def flown(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("flown")
+    flight = nadir(rows=4, columns=10, points=1500)
+    pairs = database(folder / "kept.db", flight)
+    images = []
+    for name in flight.names:
+        Image.new("RGB", (WIDTH, HEIGHT), (90, 90, 90)).save(folder / name)
+        images.append(folder / name)
+    return flight, folder / "kept.db", pairs, images
+
+
+def test_a_pass_on_a_kept_database_places_the_model_by_the_precise_positions(flown, tmp_path):
+    flight, db, pairs, images = flown
+    said = sfm._matching_options(db, 1, sfm.compute.current(), None, None)[1]
+    positions = flight.positions()
+    runs = {}
+    for name, on in (("with", True), ("without", False)):
+        kept = _Held(db, {"mode": "exhaustive", "pairs": pairs, "threads": 1} | said)
+        stats = sfm.build_from_images(
+            images, tmp_path / name, threads=1, positions=positions, kept=kept,
+            precise_positions=on, check_placing=False,
+        )  # fmt: skip
+        assert kept.used and stats["matching"]["database"] == "reused"
+        runs[name] = stats
+
+    stats = runs["with"]
+    assert stats["positions"]["applied"] and stats["positions"]["used"] == 40
+    assert stats["positions"]["statement"].startswith("The drone's precise GPS straightened")
+    assert stats["gps"]["precise"] and stats["gps"]["uncertainty_rel"] < 0.001
+    assert "bend_risk" not in stats
+    assert "positions" not in runs["without"] and runs["without"]["bend_risk"]
+    for name in ("with", "without"):
+        rec = pycolmap.Reconstruction(tmp_path / name / "sparse" / "0")
+        offset = np.array(runs[name]["gps"]["offset_m"])
+        off = [
+            np.linalg.norm(im.projection_center() + offset - flight.centres[int(im.name[:6])])
+            for im in rec.images.values()
+        ]
+        rms = float(np.sqrt(np.mean(np.square(off))))
+        runs[name] = rms
+    assert runs["with"] < 0.1 < runs["without"]
+
+
+def test_the_stage_as_a_node_runs_it_uses_the_precise_positions(flown, tmp_path, monkeypatch):
+    """sfm/colmap from its inputs, on the database the node kept, and the datasheet after it."""
+    flight, db, pairs, images = flown
+    said = sfm._matching_options(db, 1, sfm.compute.current(), None, None)[1]
+    kept = _Held(db, {"mode": "exhaustive", "pairs": pairs, "threads": 1} | said)
+    monkeypatch.setattr(sfm_matching.Kept, "of", classmethod(lambda cls, workdir: kept))
+    inputs = {f"image/run-1/{p.name}": p for p in images}
+    listed = [{"run_id": "run-1", "photo_id": name} | at for name, at in flight.positions().items()]
+    (tmp_path / "positions").write_text(json.dumps({"photos": listed}))
+    (tmp_path / "preview").write_text(json.dumps({"working": {"depth": False}}))
+    inputs |= {"positions": tmp_path / "positions", "preview": tmp_path / "preview"}
+    (tmp_path / "out").mkdir()
+
+    out = STAGES["sfm/colmap"].fn(inputs, {}, tmp_path / "out")
+
+    stats = json.loads(out["sfm_stats"].read_text())
+    assert kept.used and stats["positions"]["applied"] and stats["positions"]["left_out"] == []
+    (tmp_path / "sheet").mkdir()
+    sheet = STAGES["datasheet/full"].fn(
+        {"sfm_stats": out["sfm_stats"], "preview": inputs["preview"]}, {}, tmp_path / "sheet"
+    )
+    limits = json.loads(sheet["datasheet"].read_text())["limits"]
+    assert stats["positions"]["statement"] in limits and datasheet.BEND_RISK not in limits

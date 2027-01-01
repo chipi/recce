@@ -1623,9 +1623,10 @@ def size(f: Facts) -> list[dict]:
         because = "Tracking can drift, and no known distance is in the model to show by how much."
         if said.get("gps"):
             title = "The size comes from the GPS in the files and nothing has checked it."
+            precise = isinstance(said["gps"], dict) and said["gps"].get("precise")
+            good = "The drone's GPS says it is precise" if precise else "GPS is good to metres"
             because = (
-                "GPS is good to metres, and no known distance is in the model to show how far off"
-                " the size is."
+                f"{good}, and no known distance is in the model to show how far off the size is."
             )
         return [
             finding(

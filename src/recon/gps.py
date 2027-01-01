@@ -12,6 +12,9 @@ The one approximation: EXIF's altitude is above sea level and is used as a heigh
 ellipsoid. The two differ by the geoid's height, which changes by at most about a decimetre per
 kilometre, and only the change matters here.
 
+A position whose file says it is precise (an RTK drone's) also carries its stated deviations,
+and the node may adjust the cameras to it (recon.sfm_precise, ADR-0061).
+
 A receiver or a barometer can set its height anew between two flights. Where one fit fails, the
 photographs are split into flights by the breaks in their capture times and fitted with one height
 a flight, and nothing else of its own (ADR-0055).
@@ -59,6 +62,16 @@ SIDEWAYS_SAID_M = 1.0
 FLIGHTS_SIZE_SHARE = 0.015
 FLIGHTS_TURN_DEG = 2.0
 
+# Positions that say they are precise (ADR-0061). A fixed RTK solution states a few centimetres;
+# float and single solutions state decimetres to metres.
+RTK_FIXED = 50
+PRECISE_SIDEWAYS_M = 0.05  # each of east and north
+PRECISE_HEIGHT_M = 0.10
+# A file's finer position is taken over its EXIF one only this near it.
+FINER_M = 10.0
+# As DRIFT_M, for positions the solve was adjusted to: a base station's own error is a shift.
+PRECISE_DRIFT_M = 0.1
+
 UNKNOWN_ERROR = "The size's error is not known: measure one distance to check it."
 
 _A = 6378137.0
@@ -103,6 +116,31 @@ def local(fixes: list[dict]) -> tuple[np.ndarray, dict]:
     return (_ecef(lat, lon, alt) - _centre(origin)) @ _axes(origin).T, origin
 
 
+def precise_std(accuracy: dict | None) -> list[float] | None:
+    """The stated deviations east, north and up in metres of a position whose file says it is
+    precise; None for any other. Absent is unknown, never precise: a file with an RTK flag must
+    say its solution is fixed, and each deviation must be stated and small."""
+    if not isinstance(accuracy, dict) or accuracy.get("rtk_flag", RTK_FIXED) != RTK_FIXED:
+        return None
+    std = accuracy.get("std_m")
+    if not isinstance(std, list) or len(std) != 3:
+        return None
+    limits = (PRECISE_SIDEWAYS_M, PRECISE_SIDEWAYS_M, PRECISE_HEIGHT_M)
+    ok = all(type(v) in (int, float) and 0 < v <= m for v, m in zip(std, limits, strict=True))
+    return std if ok else None
+
+
+def _finer(fix: dict) -> dict:
+    """A precise fix with the position its file gives more finely, where that agrees with the
+    EXIF one."""
+    finer = (fix.get("accuracy") or {}).get("position")
+    if not finer or precise_std(fix.get("accuracy")) is None:
+        return fix
+    found = fix | {k: finer[k] for k in ("latitude", "longitude", "altitude_m") if k in finer}
+    moved = local([fix | {"altitude_m": fix["altitude_m"]}, found])[0]
+    return found if np.linalg.norm(moved[1] - moved[0]) <= FINER_M else fix
+
+
 def offsets(fixes: dict[str, dict]) -> tuple[dict[str, dict], dict] | None:
     """What a node is given of the photographs' positions, and the origin that stays here: each
     one with an altitude as metres from their mean, with the file's own error figures. None when
@@ -110,11 +148,14 @@ def offsets(fixes: dict[str, dict]) -> tuple[dict[str, dict], dict] | None:
     keys = [k for k, f in fixes.items() if "altitude_m" in f]
     if not keys:
         return None
+    fixes = {k: _finer(fixes[k]) for k in keys}
     found, origin = local([fixes[k] for k in keys])
     said = {}
     for key, (east, north, up) in zip(keys, found.tolist(), strict=True):
         errors_said = {n: fixes[key][n] for n in ("h_error_m", "dop") if n in fixes[key]}
         said[key] = {"east": east, "north": north, "up": up, **errors_said}
+        if std := precise_std(fixes[key].get("accuracy")):
+            said[key]["std_m"] = std
     return said, origin
 
 
@@ -178,24 +219,30 @@ def jumped(found: dict) -> str | None:
     return said
 
 
+def _residual(value: float, precise: bool) -> str:
+    return f"{value * 100:.0f} cm" if precise and value < 0.95 else _metres(value)
+
+
 def statement(found: dict) -> str | None:
     """A usable result in words, from its figures; None where they are not all there."""
     residual, extent = found.get("residual_m"), found.get("extent_m")
     if not residual or not extent:
         return None
+    precise = bool(found.get("precise"))
     return (
         "Metres from the GPS in the photographs' files. The GPS positions and the model typically"
-        f" differ by {_metres(residual['horizontal']['median'])} sideways and"
-        f" {_metres(residual['vertical']['median'])} in height, over {_metres(extent)}."
+        f" differ by {_residual(residual['horizontal']['median'], precise)} sideways and"
+        f" {_residual(residual['vertical']['median'], precise)} in height, over {_metres(extent)}."
         f"{' ' + jumped(found) if found.get('flights') else ''} {UNKNOWN_ERROR}"
     )
 
 
-def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
+def evaluate(cameras: list[dict], positions: dict[str, dict], precise: bool = False) -> dict | None:
     """`cameras` are the solved ones (`photo_id`, `position` in model units), `positions` the
     photographs' `east`, `north`, `up` metres by the same id, with `taken` (as EXIF writes it)
     and `camera` where known. None when no placed photograph carries one: there is then nothing
-    to say."""
+    to say. `precise`: the positions are ones the solve was adjusted to (recon.sfm_precise),
+    and the size is said to be as good as they are."""
     usable = [c for c in cameras if c["photo_id"] in positions]
     if not usable:
         return None
@@ -211,7 +258,10 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
         [[positions[c["photo_id"]][k] for k in ("east", "north", "up")] for c in usable], float
     )
     ids = [c["photo_id"] for c in usable]
-    plain = _plain(counts, ids, source, target)
+    plain = _plain(counts, ids, source, target, PRECISE_DRIFT_M if precise else DRIFT_M)
+    if precise and plain["usable"]:
+        plain["precise"] = True
+        return plain | {"statement": statement(plain)}
     if plain["usable"] and len(plain["left_out"]) <= LEFT_OUT_SHARE * len(usable):
         return plain
     flight = _flights([positions[i] for i in ids])
@@ -226,7 +276,9 @@ def evaluate(cameras: list[dict], positions: dict[str, dict]) -> dict | None:
     return plain
 
 
-def _plain(counts: dict, ids: list[str], source: np.ndarray, target: np.ndarray) -> dict:
+def _plain(
+    counts: dict, ids: list[str], source: np.ndarray, target: np.ndarray, drift: float = DRIFT_M
+) -> dict:
     """One similarity for every photograph."""
     found = robust_similarity(source, target)
     if found is None:
@@ -235,7 +287,7 @@ def _plain(counts: dict, ids: list[str], source: np.ndarray, target: np.ndarray)
     if kept.sum() < 3:
         return _refused(counts, "the positions do not fit where the cameras were solved")
     fit = umeyama(source[kept], target[kept])
-    return _judged(counts, ids, source, target, fit, kept)
+    return _judged(counts, ids, source, target, fit, kept, drift=drift)
 
 
 def _judged(
@@ -246,6 +298,7 @@ def _judged(
     fit: tuple,
     kept: np.ndarray,
     baseline: float | None = None,
+    drift: float = DRIFT_M,
 ) -> dict:
     """A fit and the positions it kept against the decision rule. `baseline` is the length the
     stated uncertainty is over, where it is not the whole capture's."""
@@ -288,7 +341,7 @@ def _judged(
     # Not from random halves of the cameras: GPS errors move together over a flight, so halves
     # agree far better than the size is right. An error that grows from one end of the flight to
     # the other changes the size by its share of the flight's length.
-    relative = max(rms, DRIFT_M) / (baseline or extent)
+    relative = max(rms, drift) / (baseline or extent)
     upright = width >= MIN_WIDTH_OVER_RESIDUAL * rms
     result = {
         "usable": True,
