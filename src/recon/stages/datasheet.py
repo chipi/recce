@@ -99,7 +99,13 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     if not found["usable"]:
         return [found["statement"]]
     limits = []
-    if left := len(found.get("left_out") or []):
+    small = (found.get("flights") or {}).get("not_judged", 0)
+    if small:
+        limits.append(
+            f"{_count(small)} {'was' if small == 1 else 'were'} taken in a part of the capture too"
+            " small to judge by itself; the GPS of that part was left out of the fit."
+        )
+    if (left := len(found.get("left_out") or []) - small) > 0:
         limits.append(
             f"{_count(left)} had a GPS position that does not fit where the pictures put"
             f" {'it' if left == 1 else 'them'}; left out of the fit."
@@ -109,6 +115,9 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
             "The photographs were taken along a nearly straight line: GPS does not say which way"
             " is up or north."
         )
+    # Under `metric-from-priors` the statement says it.
+    if state != "metric-from-priors" and (said := gps.jumped(found)):
+        limits.append(said)
     if state == "scaled-by-markers":
         over = found["over_markers"]
         what = "GPS gives up and north, and " if found.get("up_applied") else ""

@@ -1317,8 +1317,12 @@ def _place_on_map(datasheet: dict, said: dict) -> bool:
     if not all(type(v) in (int, float) and abs(v) < 1e6 for v in offset):
         return False
     frame = datasheet.get("frame")
+    flights = found.get("flights")
+    jump = flights.get("jump_m") if isinstance(flights, dict) else None
+    if type(jump) not in (int, float) or not 0 < jump < 1e6:
+        jump = None
     datasheet["frame"] = (frame if isinstance(frame, dict) else {}) | {
-        "georeference": gps.georeference(said["origin"], offset)
+        "georeference": gps.georeference(said["origin"], offset, jump)
     }
     return True
 

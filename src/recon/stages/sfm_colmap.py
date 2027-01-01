@@ -117,7 +117,8 @@ def _in_capture_order(inputs: dict[str, Path], names: list[str]) -> list[str]:
 def _positions(inputs: dict[str, Path], names: list[str]) -> dict[str, dict]:
     """The job's `positions` document by the model's file names: each photograph's east, north and
     up metres from the capture's mean. It comes from outside, so what is no number is passed
-    over."""
+    over. With each, where the photograph says when it was taken, that and the camera, by which
+    recon.gps tells one flight from another."""
     said = _load(inputs, "positions")
     listed = said.get("photos") if isinstance(said, dict) else None
     found = {}
@@ -129,11 +130,17 @@ def _positions(inputs: dict[str, Path], names: list[str]) -> dict[str, dict]:
             found[f"{entry.get('run_id')}/{entry.get('photo_id')}"] = dict(
                 zip(("east", "north", "up"), xyz, strict=True)
             )
-    return {
-        f"{i:06d}.jpg": found[uid]
-        for i, name in enumerate(names)
-        if (uid := name.removeprefix("image/")) in found
-    }
+    by_name = {}
+    for i, name in enumerate(names):
+        if (uid := name.removeprefix("image/")) not in found:
+            continue
+        meta = camera_meta.read(inputs[name])
+        when = {}
+        if meta.get("taken"):
+            camera = "|".join(str(meta.get(k) or "") for k in ("make", "model", "body"))
+            when = {"taken": meta["taken"], "camera": camera}
+        by_name[f"{i:06d}.jpg"] = found[uid] | when
+    return by_name
 
 
 def _by_photo_id(result: dict, names: list[str]) -> None:
