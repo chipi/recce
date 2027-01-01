@@ -23,6 +23,11 @@ OFF_SHARE = 0.02
 # (ETH3D delivery_area): good solves at most 0.00015 apart, the bent ones 0.037 and 0.094.
 MOVED_SHARE = 0.005
 TURNED_DEG = 1.0
+# Further apart than this is worth a word. On 13 sound sets a third try was made in 5 of 26 solves,
+# over at most 0.9% and 0.9 degrees but for one, where three weak photographs moved by 4%; the
+# bent models' cameras stood 11% and more, 5 degrees and more from the next try's (2027-01-01).
+FAR_SHARE = 0.02
+FAR_DEG = 2.0
 # The score: the share of the verified matches, in pairs with this many or more, that lie within
 # FINE_PX of the epipolar line the cameras give. Four good models of that set: 86.12 to 86.13%;
 # the bent ones 85.24 and 79.5%. Shares this close are taken for equal: between sound solves of
@@ -52,6 +57,7 @@ class Apart:
     off: list[str]  # the photographs placed by one alone, or standing apart
     largest_share: float | None = None  # of the centres' distances, over the scene's extent
     degrees: float | None = None
+    far: bool = True  # so far apart, in more photographs than tolerated, that the pass says so
 
 
 def _poses(rec: pycolmap.Reconstruction) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -115,6 +121,7 @@ def apart(first, second, photos: int) -> Apart:
         return Apart(True, sorted(either))
     frame = sim.rotation.matrix()
     off, shares, angles = first.main ^ second.main, [], []
+    far = len(off)
     for name in shared:
         share = float(np.linalg.norm(sim * a[name][0] - b[name][0])) / extent_b
         cos = (np.trace(a[name][1] @ frame.T @ b[name][1].T) - 1) / 2
@@ -123,8 +130,9 @@ def apart(first, second, photos: int) -> Apart:
         angles.append(angle)
         if share > MOVED_SHARE or angle > TURNED_DEG:
             off = off | {name}
-    differ = len(off) > _tolerated(photos)
-    return Apart(differ, sorted(off), max(shares), max(angles))
+        far += share > FAR_SHARE or angle > FAR_DEG
+    most = _tolerated(photos)
+    return Apart(len(off) > most, sorted(off), max(shares), max(angles), far > most)
 
 
 def explained(pairs: Pairs, names: set[str]) -> float:
@@ -189,8 +197,9 @@ def confirm(
 ) -> tuple[object, dict]:
     """The placing to go on with and what `sfm.placing` says of it. `first` took `seconds`;
     `place(turn)` places the same database again, another way for each turn. `state`: `agreed`
-    (the first stands), `chosen` (they differed and another try agrees with the one kept),
-    `unconfirmed` (none does) or `once` (too long to repeat)."""
+    (the first stands), `close` (they differed by little, and the best was kept), `chosen` (they
+    were far apart and another try is close to the one kept), `unconfirmed` (none is) or `once`
+    (too long to repeat)."""
     if seconds > PLACE_AGAIN_MAX_S:
         return first, {"tries": 1, "state": "once", "kept": 1, "seconds": round(seconds)}
     second = place(1)
@@ -202,11 +211,13 @@ def confirm(
     found = {(1, 2): one}
     found |= {(i, 3): apart(placings[i - 1], placings[2], photos) for i in (1, 2)}
     kept = choose(placings, pairs_of, photos) + 1
-    confirmed = any(kept in pair and not d.differ for pair, d in found.items())
+    close = [pair for pair, d in found.items() if not d.far]
+    confirmed = any(kept in pair for pair in close)
+    said_of = "chosen" if confirmed else "unconfirmed"
     common = set.intersection(*(p.main for p in placings if p.main))
     said = {
         "tries": 3,
-        "state": "chosen" if confirmed else "unconfirmed",
+        "state": "close" if len(close) == len(found) else said_of,
         "kept": kept,
         "apart": [_said(pair, d) for pair, d in found.items()],
         "placed": [len(p.main) for p in placings],

@@ -2554,7 +2554,7 @@ first's.
 From photographs alone the cameras are placed twice from one database, each another way; where the
 two agree the first stands, else a third is placed and the share of verified matches within 1 px of
 the cameras' epipolar lines chooses. A first placing of over an hour is not repeated. The stats carry
-`placing`: `tries` (1 to 3), `state` (`agreed`, `chosen`, `unconfirmed`, `once`), `kept` (1 to 3),
+`placing`: `tries` (1 to 3), `state` (`agreed`, `close`, `chosen`, `unconfirmed`, `once`), `kept` (1 to 3),
 `apart` (for each pair compared, `between`, `photographs`, `largest_share` of the extent and
 `degrees`), `moved` (the photographs apart within what two placings may differ by), `placed` and
 `explained` where it went to three, and `seconds` with `once`. The datasheet has a sentence for

@@ -213,6 +213,24 @@ def test_three_that_all_differ_are_said_to(made):
     assert said["state"] == "unconfirmed" and said["kept"] == 3
 
 
+@pytest.mark.parametrize(("share", "state"), [(0.015, "close"), (0.05, "chosen")])
+def test_small_differences_are_chosen_among_without_a_word(made, share, state):
+    """On 13 sound laser-measured sets a fifth of the solves went to a third try over differences
+    under 1% of the extent, and one was called unconfirmed."""
+    truth, _ = made
+    extent = sfm_placing._extent(
+        truth, np.array([c for c, _ in sfm_placing._poses(truth).values()])
+    )
+    off = _clone(truth)
+    for image_id in range(1, 6):
+        _move(off, image_id, shift=(share * extent, 0, 0))
+
+    _, said, _ = _confirm(made, off, _clone(truth), _clone(truth))
+
+    assert said["tries"] == 3 and said["state"] == state
+    assert bool(datasheet._placing_limits({"placing": said})) is (state != "close")
+
+
 @pytest.mark.parametrize("failed_at", [2, 3])
 def test_a_repeat_with_no_model_is_a_difference_and_never_kept(made, failed_at):
     truth, _ = made

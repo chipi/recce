@@ -49,9 +49,10 @@ so no absolute limit serves; between sound solves of 12 of them it moved by at m
 is on the placing's own seconds, not a share of the solve: a kept database's matching time is not
 known, and there the placing is the whole solve.
 
-**What the pass says.** `sfm.placing` in the stats. The datasheet has a sentence for `chosen` (the
-best supported kept), `unconfirmed` (no other try agrees with it: the model may be wrong) and
-`once`. `check_placing` of `build_from_images` switches the check off, for comparison. `sfm/colmap` is
+**What the pass says.** `sfm.placing` in the stats. Where the tries differ by little (no more
+photographs than tolerated over 2% of the extent or 2 degrees apart) the best is kept without a
+word (`close`). The datasheet has a sentence for `chosen` (far apart, the best supported kept),
+`unconfirmed` (no other try is close to it: the model may be wrong) and `once`. `check_placing` of `build_from_images` switches the check off, for comparison. `sfm/colmap` is
 version 28 and `datasheet/full` 30.
 
 ## Alternatives considered
@@ -67,4 +68,12 @@ version 28 and `datasheet/full` 30.
   next is taken to fit the estimate's room over measured mapping (not measured).
 - Two placings that bend alike agree; nothing here tells that. A first placing that fails outright
   is not repeated.
-- The hour, the tolerance and the ways of placing are choices; no real set is run with this code.
+- The hour, the tolerance and the ways of placing are choices.
+
+## Measured on photographs (2027-01-01)
+
+Two bent solves of delivery_area given as the first placing: 477 and 482 mm rms from the laser truth
+before the last adjustment, 16 after the check. Ten runs from the first one's database: the first
+placing was bent in five, the kept one in none. 13 ETH3D sets, two solves each: none made worse
+beyond the spread between solves; 5 of 26 went to a third try, one with something to say
+(electro, three weak photographs moved by 4%). Time: 10 to 30% more in most.
