@@ -24,7 +24,7 @@ from scipy.sparse.csgraph import connected_components
 
 from recon.shapes import RefusedError
 from recon.shapes.mesh import Mesh
-from recon.shapes.plane import Plane, fit_plane, points_of, unit
+from recon.shapes.plane import Plane, fit_plane, points_of, sigmas_of, unit
 
 FLOATER_SHARE = 0.02
 GRID_CELLS = 250_000
@@ -37,6 +37,7 @@ _CHUNK = 1 << 20  # triangles at once
 class Outline:
     plane: Plane
     corners: np.ndarray  # (k, 3)
+    sigmas: np.ndarray  # as picked; the plane's are widened where the corners are not flat
     uv: np.ndarray  # (k, 2), on the plane
     shape: shapely.Polygon
     band: float
@@ -72,7 +73,7 @@ def outline_of(corners, sigma=None, up=(0.0, 0.0, 1.0), band: float | None = Non
         band = float(shapely.minimum_bounding_radius(shape))
     if not (math.isfinite(band) and band > 0):
         raise RefusedError("bad_band")
-    return Outline(plane, p, uv, shape, band)
+    return Outline(plane, p, sigmas_of(sigma, p)[0], uv, shape, band)
 
 
 @dataclass(frozen=True)

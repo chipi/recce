@@ -156,3 +156,12 @@ def test_coverage_of_an_area():
         got = area(flat, corners, size, sigma=0.01, cells=2_000)
         held += abs(got.surface.raw - 4.0) <= 2 * got.surface.raw_sigma
     assert 0.93 * trials <= held <= 0.99 * trials, held / trials
+
+
+def test_relief_under_the_corners_is_not_taken_for_picking():
+    saddle = grid(-1, 3, -1, 3, 80, height=lambda x, y: 0.2 * (x - 1) * (y - 1))
+    corners = [[0, 0, 0.2], [2, 0, -0.2], [2, 2, 0.2], [0, 2, -0.2]]
+    got = area(saddle, corners, EXACT, sigma=0.01)
+    assert "spots_not_flat" in got.reasons
+    ratio = got.surface.raw / 4
+    assert got.surface.raw_sigma == pytest.approx(ratio * 0.01 * 2 * math.sqrt(2), rel=0.05)

@@ -26,7 +26,7 @@ from recon.shapes.outline import (
     outline_of,
     polygon_of,
 )
-from recon.shapes.plane import sigmas_of, unit
+from recon.shapes.plane import unit
 
 _ROUGH = 1.1
 _OVERLAP = 1.2
@@ -60,13 +60,13 @@ def area(
     """`corners` clicked in order on the surface; `seen_along` is the direction looked along, by
     default `up`. RefusedError: outline_of's and no_surface."""
     outline = outline_of(corners, sigma, up, band)
-    s, assumed = sigmas_of(None if sigma is None else outline.plane.sigmas, outline.corners)
     found = inside_of(mesh, outline)
     surface = float(found.area.sum())
     triangles = mesh.triangles[found.index]
     grid = height_grid(outline.local(mesh.vertices), triangles, outline.shape, cells)
 
-    reasons = [*outline.plane.reasons, *assumed]
+    s = outline.sigmas
+    reasons = [*outline.plane.reasons]
     if grid.empty_share > _HOLES:
         reasons.append("holes")
     if found.dropped:
