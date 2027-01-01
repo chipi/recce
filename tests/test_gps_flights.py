@@ -109,6 +109,24 @@ def test_two_flights_whose_heights_stand_apart_give_size_and_up():
     assert gps.DRIFT_M / 260 <= found["uncertainty_rel"] < 0.03
 
 
+def test_a_small_drift_sideways_between_flights_does_not_bend_the_size():
+    """A real theatre 21 m across (2027-01-01): the receiver stood 1.6 m aside in the second flight.
+    One place for both bent the fit, and the GPS was refused or 1.3% wrong."""
+    for seed in range(4):
+        low, high = block(84, (0, 21), (0, 17)), block(62, (0, 16), (0, 19), seed=3)
+        low[:, 2] += np.linspace(0, 14, 84)
+        high[:, 2] += np.linspace(0, 8, 62)
+        drift = {1: lambda p: p + np.array([1.17, -1.16, 0])}
+        cameras, positions = capture(
+            [low, high], [0, JUMP], noise=(0.15, 0.1), model_of=drift, seed=seed
+        )
+        found = gps.evaluate(cameras, positions)
+        assert found["usable"], found["statement"]
+        assert found["metres_per_model_unit"] == pytest.approx(PER_UNIT, rel=0.006)
+        assert found["flights"]["jump_m"] == pytest.approx(JUMP, abs=0.5)
+        assert found["flights"]["sideways_m"] == pytest.approx(1.65, abs=0.3)
+
+
 def test_the_first_flight_in_time_gives_the_places_height():
     cameras, positions = two_flights()
     found = gps.evaluate(cameras, positions)

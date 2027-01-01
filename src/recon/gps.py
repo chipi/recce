@@ -423,8 +423,9 @@ def _by_flight(
     target: np.ndarray,
     flight: np.ndarray,
 ) -> dict | str | None:
-    """One similarity and one height a flight. A flight that cannot be judged by itself is left
-    out. None where there is nothing to split; a reason where the flights do not agree."""
+    """One similarity, and for each flight a height and a small drift sideways of its own. A
+    flight that cannot be judged by itself is left out. None where there is nothing to split; a
+    reason where the flights do not agree."""
     judged, own, members = [], [], np.zeros(len(ids), bool)
     label = np.full(len(ids), -1)
     for f in range(int(flight.max()) + 1):
@@ -440,7 +441,9 @@ def _by_flight(
     largest = max(range(len(judged)), key=lambda k: int(members[judged[k]].sum()))
 
     def fitted(kept: np.ndarray) -> tuple:
-        fit, offset = _joint(source[kept], target[kept], label[kept], [2], own[largest])
+        # Sideways too: a receiver drifts by a metre or two between flights, and over a small site
+        # one place for both bends the fit. `_differ` has the limit, so a wrong join cannot hide.
+        fit, offset = _joint(source[kept], target[kept], label[kept], [0, 1, 2], own[largest])
         return fit, offset, target - np.where(every[:, None], offset[np.maximum(label, 0)], 0.0)
 
     kept = members
@@ -450,7 +453,7 @@ def _by_flight(
         if any(kept[at].sum() < MIN_PHOTOGRAPHS for at in judged):
             return None
     fit, offset, level = fitted(kept)
-    sideways = _joint(source[kept], target[kept], label[kept], [0, 1, 2], own[largest])[1][:, :2]
+    sideways = offset[:, :2]
     if why := _differ(own, sideways):
         return why
     heights = offset[:, 2]
@@ -467,6 +470,7 @@ def _by_flight(
         "count": len(judged),
         "offsets_m": heights.tolist(),
         "jump_m": jump,
+        "sideways_m": max(float(np.linalg.norm(a - b)) for a, b in combinations(sideways, 2)),
         "not_judged": int((~every).sum()),
     }
     return result | {"statement": statement(result)}

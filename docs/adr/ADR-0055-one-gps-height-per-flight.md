@@ -26,6 +26,10 @@ gets the result it got before, byte for byte.
 - **Only the height is a flight's own.** Fitted each alone, the flights agree within 1.5% in size
   and 2 degrees in rotation. With a horizontal offset allowed each, as a test only, the offsets
   agree within 3 m. Otherwise the result is the plain one, and a refusal says how they differ.
+- **A drift sideways within that limit is fitted too.** Between two real flights over a theatre 21 m
+  across the receiver stood 1.6 m aside: one place for both bent the fit by 1.3%, and the GPS was
+  refused. With it all 146 positions fit, and the size is within 0.1% of each flight's own
+  (2.1287 against 2.1298 and 2.1277 metres a unit).
 - **The jump is not noise:** at least 5 m and 3 times the height's RMS miss, else no split.
 
 The height of the place is the first flight's. The statement says that the reading jumped and that
