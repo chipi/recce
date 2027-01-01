@@ -91,6 +91,27 @@ def _scale_and_limits(
     return state, limits
 
 
+def _unjudged(flights: dict) -> list[str]:
+    """Whose GPS the fit by flights did without: those with no time, and those of a flight that
+    could not be judged by itself."""
+    untimed = flights.get("untimed", 0)
+    other = flights.get("not_judged", 0) - untimed
+    said = []
+    if untimed:
+        said.append(
+            f"{_count(untimed)} {'says' if untimed == 1 else 'say'} no time of capture, so"
+            f" {'its' if untimed == 1 else 'their'} flight is not known;"
+            f" {'its' if untimed == 1 else 'their'} GPS was left out of the fit."
+        )
+    if other:
+        said.append(
+            f"{_count(other)} {'was' if other == 1 else 'were'} taken in a flight that could not"
+            f" be judged by itself; the GPS of {'that photograph' if other == 1 else 'those'} was"
+            " left out of the fit."
+        )
+    return said
+
+
 def _gps_limits(sfm: dict, state: str) -> list[str]:
     """What the GPS in the photographs' files did and did not do (recon.gps)."""
     found = sfm.get("gps")
@@ -99,13 +120,9 @@ def _gps_limits(sfm: dict, state: str) -> list[str]:
     if not found["usable"]:
         return [found["statement"]]
     limits = []
-    small = (found.get("flights") or {}).get("not_judged", 0)
-    if small:
-        limits.append(
-            f"{_count(small)} {'was' if small == 1 else 'were'} taken in a part of the capture too"
-            " small to judge by itself; the GPS of that part was left out of the fit."
-        )
-    if (left := len(found.get("left_out") or []) - small) > 0:
+    limits += _unjudged(found.get("flights") or {})
+    unjudged = (found.get("flights") or {}).get("not_judged", 0)
+    if (left := len(found.get("left_out") or []) - unjudged) > 0:
         limits.append(
             f"{_count(left)} had a GPS position that does not fit where the pictures put"
             f" {'it' if left == 1 else 'them'}; left out of the fit."
@@ -180,6 +197,19 @@ def _other_won(sfm: dict, camera: dict, unguided: str) -> str:
     )
 
 
+# What `chosen_by` says of photographs that name no camera (recon.sfm, ADR-0057).
+_SAME_SIZE = "same size as a known camera"
+
+
+def _borrowed_lens(camera: dict) -> str:
+    known = camera.get("same_size_as")
+    return (
+        f"{camera['images']} photographs whose files name no camera are the size of those of"
+        f" {f'the {known}' if known else 'another camera'}: they were started with its lens model"
+        " and focal length, as a camera of their own."
+    )
+
+
 def _guessed_lens(sfm: dict) -> list[str]:
     """What became of a lens type the files did not state: a fisheye taken from the maker's name
     that held, cameras the live preview had tried as normal lenses first, or cameras that were
@@ -199,7 +229,7 @@ def _guessed_lens(sfm: dict) -> list[str]:
     # The other type was tried because the first placed too little (ADR-0056).
     kept_first = tried.get("kept_first") is True
     poor_first = "placed" in tried
-    found = []
+    found = [_borrowed_lens(c) for c in cameras if c.get("chosen_by") == _SAME_SIZE]
     for camera in cameras:
         name = camera.get("camera")
         if camera.get("chosen_by") == "live preview":

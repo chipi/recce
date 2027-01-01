@@ -3,7 +3,8 @@
 A low reprojection error says a model agrees with the photographs, not that the photographs allow
 only that model. Three things are asked of them here: whether there is any baseline (else no
 depth), whether the focal length is held by anything but the solver's start, and whether each
-camera's lens centre (principal point) is told (ADR-0041).
+camera's lens centre (principal point) is told (ADR-0041), and with it the full distortion of a
+camera mapped with one radial term (ADR-0057).
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 import pycolmap
+
+from recon.stages.camera_meta import FEW_PHOTOGRAPHS
 
 # Matching pairs with fewer verified matches than this are not asked.
 MIN_MATCHES = 30
@@ -85,6 +88,14 @@ CENTRE_MAX_STD = 0.001
 CENTRE_MAX_SHIFT = 0.02
 # Iterations and gradient tolerance of the mapper's global adjustment.
 _AS_THE_MAPPER = (50, 1.0)
+# When a camera mapped with one radial term is given OPENCV in that adjustment (ADR-0057): only
+# where its centre is told too, as tangential terms and the centre stand in for each other. 320
+# made-up models (2027-01-01): of those so accepted, none was more than 1.12 times further from
+# the truth than without it. The limit is on the standard deviation of the distortion at the
+# corners and edge middles, as a share of the long side: 90 of 96 accepted were at most 0.005. Of
+# the rest, four (0.0051, 12 photographs) gained 0.2 mm at most and two (0.08, 0.17) had their
+# corners extrapolated.
+UPGRADE_MAX_STD = 0.005
 # Up to this many photographs the adjustment is solved directly; past 1,000 the adjuster's own
 # choice is iterative, which on 1,294 photographs had not ended after 30 minutes where the direct
 # one took 4 (5 GB). Past this many, a dense factor alone would pass 7 GB.
@@ -498,17 +509,100 @@ def _shift(before: pycolmap.Camera, after: pycolmap.Camera) -> float:
     return float(moved) / max(before.width, before.height)
 
 
+def _as_opencv(rec: pycolmap.Reconstruction, cameras: set[int]) -> None:
+    """Each of `cameras`, SIMPLE_RADIAL, made the OPENCV camera that projects the same."""
+    for camera_id in cameras:
+        camera = rec.cameras[camera_id]
+        focal, cx, cy, k1 = camera.params
+        camera.model = pycolmap.CameraModelId.OPENCV
+        camera.params = [focal, focal, cx, cy, k1, 0.0, 0.0, 0.0]
+
+
 def _freed(
-    rec: pycolmap.Reconstruction, free: list[int], work: Path, threads: int
+    rec: pycolmap.Reconstruction,
+    free: list[int],
+    work: Path,
+    threads: int,
+    upgrade: set[int] = frozenset(),
 ) -> pycolmap.Reconstruction:
-    """A copy of `rec` adjusted with the principal points of `free` free; every other camera's
-    lens is held whole."""
+    """A copy of `rec` adjusted with the principal points of `free` free, the cameras of `upgrade`
+    as OPENCV; every other camera's lens is held whole."""
     copy = _copy(rec, work)
+    if upgrade:
+        _as_opencv(copy, upgrade)
+        copy = _copy(copy, work)
     held = tuple(set(copy.cameras) - set(free))
     # Where the mapper's own adjustment of the whole model stops: the same result on ten ETH3D
     # sets, in less time than the adjuster's defaults.
     _adjuster(copy, True, threads, held, centre=True, stop=_AS_THE_MAPPER).solve()
     return copy
+
+
+def _distortion_uncertainty(covariance, camera: pycolmap.Camera) -> float | None:
+    """The largest standard deviation of where an OPENCV camera's distortion puts a corner or the
+    middle of an edge, as a share of the long side; None where it is singular."""
+    cov = None if covariance is None else covariance.get_other_params_cov(camera.params)
+    if cov is None:
+        return None
+    cov = np.asarray(cov)[-4:, -4:]
+    if not (np.isfinite(cov).all() and (np.diag(cov) >= 0).all()):
+        return None
+    fx, fy, cx, cy = camera.params[:4]
+    worst = 0.0
+    for u in (0, camera.width / 2, camera.width):
+        for v in (0, camera.height / 2, camera.height):
+            x, y = (u - cx) / fx, (v - cy) / fy
+            r = x * x + y * y
+            # by k1, k2, p1, p2
+            moves = np.array(
+                [
+                    [fx * x * r, fx * x * r * r, fx * 2 * x * y, fx * (r + 2 * x * x)],
+                    [fy * y * r, fy * y * r * r, fy * (r + 2 * y * y), fy * 2 * x * y],
+                ]
+            )
+            worst = max(worst, float(np.trace(moves @ cov @ moves.T)))
+    return float(np.sqrt(worst)) / max(camera.width, camera.height)
+
+
+def _folds(camera: pycolmap.Camera) -> bool:
+    """Whether an OPENCV camera's distortion stops being one-to-one inside the picture: walking out
+    from the centre along 360 directions, the Jacobian turns before the picture's edge is left, or
+    the edge is never reached."""
+    fx, fy, cx, cy, k1, k2, p1, p2 = camera.params
+    angle = np.linspace(0, 2 * np.pi, 360, endpoint=False)[:, None]
+    radius = np.linspace(0, 5, 2001)[None, :]
+    x, y = radius * np.cos(angle), radius * np.sin(angle)
+    r = x * x + y * y
+    radial = 1 + k1 * r + k2 * r * r
+    slope = 2 * (k1 + 2 * k2 * r)
+    xx = radial + x * x * slope + 2 * p1 * y + 6 * p2 * x
+    yy = radial + y * y * slope + 6 * p1 * y + 2 * p2 * x
+    xy = x * y * slope + 2 * p1 * x + 2 * p2 * y
+    u = cx + fx * (x * radial + 2 * p1 * x * y + p2 * (r + 2 * x * x))
+    v = cy + fy * (y * radial + p1 * (r + 2 * y * y) + 2 * p2 * x * y)
+    outside = (u < 0) | (u > camera.width) | (v < 0) | (v > camera.height)
+    turned = xx * yy - xy * xy <= 0
+    left = np.where(outside.any(axis=1), outside.argmax(axis=1), radius.size)
+    return any(end == radius.size or t[:end].any() for t, end in zip(turned, left, strict=True))
+
+
+def _own_error(rec: pycolmap.Reconstruction, camera_id: int) -> float:
+    """The mean reprojection error of one camera's observations, those behind it apart."""
+    camera = rec.cameras[camera_id]
+    side, errors = max(camera.width, camera.height), []
+    for image_id in rec.reg_image_ids():
+        image = rec.image(image_id)
+        if image.camera_id != camera_id:
+            continue
+        seen = [p for p in image.points2D if p.has_point3D()]
+        if not seen:
+            continue
+        pose = image.cam_from_world()
+        xyz = np.array([rec.points3D[p.point3D_id].xyz for p in seen])
+        local = xyz @ pose.rotation.matrix().T + pose.translation
+        off = np.linalg.norm(camera.img_from_cam(local) - np.array([p.xy for p in seen]), axis=1)
+        errors.extend(off[np.isfinite(off) & (off <= side)])
+    return float(np.mean(errors)) if errors else 0.0
 
 
 def _held_because(
@@ -525,14 +619,38 @@ def _held_because(
     return "few photographs" if photographs < CENTRE_MIN_PHOTOS else None
 
 
+def _judged_lens(
+    rec: pycolmap.Reconstruction,
+    found: pycolmap.Reconstruction,
+    camera_id: int,
+    centre: dict,
+    std: float | None,
+) -> dict:
+    """What became of the OPENCV terms of a camera of `found`, whose centre was judged `centre`
+    and whose distortion's deviation is `std`."""
+    why = None
+    if not centre["refined"]:
+        why = f"centre {centre['why']}"
+    elif std > UPGRADE_MAX_STD:
+        why = "not told"
+    elif _folds(found.cameras[camera_id]):
+        why = "distortion folds"
+    elif not _own_error(found, camera_id) < _own_error(rec, camera_id):
+        why = "error did not fall"
+    said = {"upgraded": False, "why": why} if why else {"upgraded": True}
+    return said if std is None else said | {"std": round(std, 6)}
+
+
 def _judged_centres(
     rec: pycolmap.Reconstruction,
     found: pycolmap.Reconstruction,
     free: list[int],
     work: Path,
     threads: int,
+    upgrade: set[int] = frozenset(),
 ) -> dict[int, dict]:
-    """What became of the principal point of each of `free` in `found`, the adjustment of `rec`."""
+    """What became of the principal point of each of `free` in `found`, the adjustment of `rec`,
+    and under `lens_upgrade` of the OPENCV terms of each of `upgrade`."""
     errors = _errors(found)
     newly = _behind(errors, found) - _behind(_errors(rec), rec)
     if len(newly) > REFIT_MAX_BEHIND * len(errors):
@@ -541,9 +659,18 @@ def _judged_centres(
     for i in _beyond_the_sample(sample):
         sample.delete_point3D(i)
     held = tuple(set(rec.cameras) - set(free))
-    deviations = _uncertainties(sample, free, work, threads, _centre_uncertainty, held, centre=True)
+
+    def read(covariance, camera: pycolmap.Camera) -> tuple[float, float | None] | None:
+        centre = _centre_uncertainty(covariance, camera)
+        if camera.camera_id not in upgrade:
+            return None if centre is None else (centre, None)
+        lens = _distortion_uncertainty(covariance, camera)
+        return None if centre is None or lens is None else (centre, lens)
+
+    deviations = _uncertainties(sample, free, work, threads, read, held, centre=True)
     said = {}
-    for camera_id, std in zip(free, deviations, strict=True):
+    for camera_id, deviation in zip(free, deviations, strict=True):
+        std, lens_std = deviation or (None, None)
         shift = _shift(rec.cameras[camera_id], found.cameras[camera_id])
         told = {"std": None if std is None else round(std, 6), "shift": round(shift, 6)}
         if std is None or std > CENTRE_MAX_STD:
@@ -552,11 +679,46 @@ def _judged_centres(
             said[camera_id] = {"refined": False, "why": "moved too far"} | told
         else:
             said[camera_id] = {"refined": True} | told
+        if camera_id in upgrade:
+            said[camera_id]["lens_upgrade"] = _judged_lens(
+                rec, found, camera_id, said[camera_id], lens_std
+            )
     return said
 
 
+def _asked(
+    rec: pycolmap.Reconstruction, focal_state: str, port: str | None, upgrade: bool
+) -> tuple[dict[int, dict], list[int], set[int], dict[int, dict]]:
+    """Before any adjustment: what is already said of each camera, those whose centre is tried,
+    which of them are tried as OPENCV, and the `lens_upgrade` of those that are not."""
+    used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
+    said: dict[int, dict] = {}
+    free = []
+    simple: set[int] = set()
+    refused: dict[int, dict] = {}
+    for camera_id, camera in rec.cameras.items():
+        one_term = upgrade and camera.model.name == "SIMPLE_RADIAL"
+        if why := _held_because(camera, len(used), focal_state, port):
+            said[camera_id] = {"refined": False, "why": why}
+            if one_term:
+                said[camera_id]["lens_upgrade"] = {"upgraded": False, "why": why}
+        else:
+            free.append(camera_id)
+            if one_term and used.count(camera_id) > FEW_PHOTOGRAPHS:
+                simple.add(camera_id)
+            elif one_term:
+                why = "few photographs of this camera"
+                refused[camera_id] = {"upgraded": False, "why": why}
+    return said, free, simple, refused
+
+
 def refine_centres(
-    rec: pycolmap.Reconstruction, focal_state: str, port: str | None, work: Path, threads: int
+    rec: pycolmap.Reconstruction,
+    focal_state: str,
+    port: str | None,
+    work: Path,
+    threads: int,
+    upgrade: bool = True,
 ) -> tuple[pycolmap.Reconstruction, dict[int, dict]]:
     """`rec`, or a copy of it adjusted with the principal point of each camera that tells it; and
     what became of each camera's, by camera id: `refined`, with `why` where it was not, and the
@@ -566,26 +728,35 @@ def refine_centres(
     where the photographs do not tell the focal length, in a model of under CENTRE_MIN_PHOTOS
     photographs, where the covariance does not hold its centre to CENTRE_MAX_STD, and where it
     moves further than CENTRE_MAX_SHIFT. Where one is refused, the others are adjusted again with
-    its lens held whole."""
-    used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
-    said: dict[int, dict] = {}
-    free = []
-    for camera_id, camera in rec.cameras.items():
-        if why := _held_because(camera, len(used), focal_state, port):
-            said[camera_id] = {"refined": False, "why": why}
-        else:
-            free.append(camera_id)
+    its lens held whole.
+
+    With `upgrade`, a SIMPLE_RADIAL camera of more than FEW_PHOTOGRAPHS photographs is adjusted
+    as OPENCV in the same step (ADR-0057) and keeps it where its centre is told, its distortion is
+    held to UPGRADE_MAX_STD and does not fold inside the picture, and its reprojection error
+    falls; else it is adjusted again as it was mapped. `lens_upgrade` says which, with `why`."""
+    said, free, simple, refused = _asked(rec, focal_state, port, upgrade)
     adjusted = work.parent / "centre_free"
     found = rec
     while free:
-        tried = _freed(rec, free, adjusted, threads)
-        judged = _judged_centres(rec, tried, free, work, threads)
+        tried = _freed(rec, free, adjusted, threads, simple)
+        judged = _judged_centres(rec, tried, free, work, threads, simple)
+        failed = {c for c in simple if not judged[c].get("lens_upgrade", {}).get("upgraded")}
+        if failed:
+            for c in failed:
+                # The whole adjustment failing says nothing of the lens by itself.
+                lost = {"upgraded": False, "why": judged[c].get("why")}
+                refused[c] = judged[c].get("lens_upgrade", lost)
+            simple -= failed
+            continue
         said |= judged
         kept = [c for c in free if judged[c]["refined"]]
         if kept == free:
             found = tried
             break
         free = kept
+        simple &= set(kept)
+    for camera_id, upgraded in refused.items():
+        said[camera_id]["lens_upgrade"] = upgraded
     shutil.rmtree(work, ignore_errors=True)
     shutil.rmtree(adjusted, ignore_errors=True)
     return found, said

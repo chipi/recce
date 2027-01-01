@@ -396,7 +396,7 @@ CONSTANTS = (
     "_EMBEDDING_BITS",
 )
 LENS_CONSTANTS = ("DIAGONAL_35MM", "NATIVE_ASPECT", "_UNIT_MM")
-GUARDED = (1, "abff1a8d2d56391f")
+GUARDED = (1, "2673abd05a14aafb")
 
 
 def _code(function) -> str:

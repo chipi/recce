@@ -291,7 +291,29 @@ def test_photographs_not_judged_are_not_called_misfits():
     said["flights"] = said["flights"] | {"not_judged": 6}
     limits = datasheet._gps_limits({"gps": said}, "metric-from-priors")
     assert not any("does not fit" in s for s in limits)
-    assert any(s.startswith("6 photographs") and "too small to judge" in s for s in limits)
+    assert any(s.startswith("6 photographs") and "could not be judged by itself" in s
+               for s in limits)  # fmt: skip
+
+
+def test_photographs_without_a_time_are_not_called_a_small_flight():
+    cameras, positions = two_flights()
+    for key in ("000000", "000001", "000002"):
+        del positions[key]["taken"]
+    found = gps.evaluate(cameras, positions)
+    assert found["flights"]["not_judged"] == found["flights"]["untimed"] == 3
+    limits = datasheet._gps_limits({"gps": found | {"up_applied": True}}, "metric-from-priors")
+    assert limits == [
+        "3 photographs say no time of capture, so their flight is not known; their GPS was left"
+        " out of the fit."
+    ]
+
+
+@pytest.mark.parametrize("apart,said", [(0.4, False), (1.65, True)])
+def test_flights_taken_up_sideways_are_told_over_a_metre(apart, said):
+    found = {"flights": {"count": 2, "jump_m": 58.0, "sideways_m": apart}}
+    text = gps.jumped(found)
+    assert ("apart sideways" in text) == said
+    assert "first flight that could be judged" in text
 
 
 def test_the_georeference_says_whose_height_it_is():
