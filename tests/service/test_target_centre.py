@@ -136,7 +136,24 @@ def centred_note(client, pid):
     return [n for n in m.report(client, pid)["placement"]["notes"] if "centred" in n]
 
 
-def test_a_centred_mark_is_kept_as_such_and_counted(client):
+def test_a_mark_is_centred_only_at_the_place_the_program_finds_itself(built):
+    app, _, pid, run, photo, _ = built
+    project = app.state.store.get(pid)
+    at = photo_views.is_centred(project, None, (run, photo), AT)
+    assert at, "the drawn target's own centre"
+    assert not photo_views.is_centred(project, None, (run, photo), (AT[0] + 1, AT[1]))
+    assert not photo_views.is_centred(project, None, (run, photo), (200.0, 900.0))
+    assert not photo_views.is_centred(project, None, (run, "nope.png"), AT)
+
+
+@pytest.fixture
+def found(monkeypatch):
+    """The made scene's photographs hold no target: the program is taken to find one wherever a
+    mark says."""
+    monkeypatch.setattr(photo_views, "is_centred", lambda *a: True)
+
+
+def test_a_centred_mark_is_kept_as_such_and_counted(client, found):
     pid = m.start(client)
     plain = m.mark(client, pid, "P1", 0)
     assert "centred" not in kept(client, pid, "check_points/marks.json")["marks"][0]
@@ -156,7 +173,7 @@ def test_a_centred_mark_is_kept_as_such_and_counted(client):
     assert centred_note(client, pid) == []
 
 
-def test_two_centred_marks_are_counted(client):
+def test_two_centred_marks_are_counted(client, found):
     pid = m.start(client)
     for index in (0, 1):
         body = m.body("P1", index, m.run_of(client, pid)) | {"centred": True}
@@ -164,7 +181,7 @@ def test_two_centred_marks_are_counted(client):
     assert centred_note(client, pid) == ["2 marks were centred on a printed target."]
 
 
-def test_a_bar_ends_centred_mark_is_kept_as_such(client):
+def test_a_bar_ends_centred_mark_is_kept_as_such(client, found):
     pid = b.start(client)
     bar = b.add(client, pid)
     b.mark(client, pid, bar, "Red", "a", 0)
