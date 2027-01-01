@@ -2,6 +2,7 @@
 elsewhere."""
 
 import hashlib
+import json
 import sqlite3
 from pathlib import Path
 
@@ -399,6 +400,10 @@ def test_a_database_of_schema_12_keeps_its_tasks_and_gets_the_new_index(tmp_path
     made = Path(__file__).parents[1] / "fixtures" / "server" / "schema12.sql"
     con = sqlite3.connect(database)
     con.executescript(made.read_text())
+    # The node of the file is brought up to date with the server, as an updated node is.
+    now = {s: STAGES[s].version for s in ("sfm/colmap", "mesh/openmvs", "datasheet/full")}
+    con.execute("UPDATE agents SET versions=?", (json.dumps(now),))
+    con.commit()
     before = con.execute("SELECT task_id, state, agent_id FROM tasks ORDER BY 1").fetchall()
     con.close()
 
