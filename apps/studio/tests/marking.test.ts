@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import {
-  clicked, escaping, firstToMark, frameSize, guideShows, handMark, inCrop, markOn, marksCount, mayChange, nudge, nudged, removalKey, saveable, oneIsOff, qualityLines, step, stored, toImage, toView, ZOOM, zoomCrop,
+  answered, clicked, escaping, firstToMark, frameSize, guideShows, handMark, inCrop, markOn, marksCount, mayChange, nudge, nudged, removalKey, saveable, oneIsOff, qualityLines, step, stored, toImage, toView, ZOOM, zoomCrop,
   type Mark, type Offered, type PointView
 } from '../src/lib/marking.ts';
 
@@ -228,7 +228,7 @@ test('the marking panel imports nothing that carries a surveyed position or an e
 
 test('the marking panel asks only the marking, photograph, region and thumbnail routes', () => {
   const asks: Record<string, string[]> = {
-    'MarkPanel.svelte': ['photo', 'region', 'thumb'],
+    'MarkPanel.svelte': ['photo', 'region', 'targetCentre', 'thumb'],
     'MarkPoint.svelte': ['marksOverview', 'marksPoint', 'putMark', 'removeMark'],
     'MarkBarEnd.svelte': ['barEnd', 'bars', 'putBarEnd', 'removeBarEnd']
   };
@@ -247,6 +247,9 @@ test('the marking panel asks only the marking, photograph, region and thumbnail 
   const api = source('api.ts');
   const route = (name: string) => new RegExp(`\\n  ${name}: [\\s\\S]*?(/projects/[^\`]*)\``).exec(api)![1];
   for (const name of asks['MarkPoint.svelte']) assert.match(route(name), /^\/projects\/\$\{id\}\/check-points\/marks(\/point)?(\?|$)/, name);
+  // From the photograph alone (ADR-0053): a pixel goes, a pixel or nothing comes.
+  assert.match(route('targetCentre'), /^\/projects\/\$\{id\}\/photos\/\$\{enc\(runId\)\}\/\$\{enc\(photoId\)\}\/target-centre\?\$\{query\}$/);
+  assert.match(api, /targetCentre: [^\n]*\n\s*const query = new URLSearchParams\(\{ x: String\(at\[0\]\), y: String\(at\[1\]\) \}\);/);
   assert.equal(route('bars'), '/projects/${id}/bars${ofPass(pass)}');
   for (const name of ['barEnd', 'putBarEnd', 'removeBarEnd']) assert.match(route(name), /^\/projects\/\$\{id\}\/bars\/\$\{[^}]+\}\/ends\/\$\{end\}(\?|$)/, name);
 });
@@ -265,4 +268,21 @@ test('the report gives the panel the project, a label and nothing of the figures
   const all = readdirSync(new URL('../src/', import.meta.url), { recursive: true }) as string[];
   const users = all.filter((f) => f.endsWith('.svelte') && /<MarkPanel\b|\bMarkPanel\.svelte/.test(readFileSync(new URL(`../src/${f}`, import.meta.url), 'utf8')));
   assert.deepEqual(users.map((f) => f.split('/').at(-1)).sort(), ['MarkBarEnd.svelte', 'MarkPoint.svelte']);
+});
+
+test('a found centre moves the pending mark only while it is the mark that was asked about', () => {
+  const asked: [number, number] = [10, 20];
+  assert.deepEqual(answered(asked, asked, [12.504, 19], size), [12.5, 19]);
+  // A later click or arrow, a save or a discard: the answer comes too late.
+  for (const now of [[10, 20], [11, 20], null] as ([number, number] | null)[]) assert.equal(answered(now, asked, [12.5, 19], size), null);
+  assert.equal(answered(asked, asked, null, size), null);
+});
+
+test('the panel asks for the centre on a click and on C, and never saves by itself', () => {
+  const panel = source('MarkPanel.svelte');
+  assert.match(panel, /k === 'c' && crop && pending/);
+  assert.match(panel, /Moved to the target’s centre\./);
+  assert.match(panel, /Use my click/);
+  const asks = /async function centre\([\s\S]*?\n  \}/.exec(panel)![0];
+  assert.doesNotMatch(asks, /save|source\.put|change\(/);
 });

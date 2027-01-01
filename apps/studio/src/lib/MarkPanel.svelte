@@ -7,7 +7,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, ApiError } from './api.ts';
   import {
-    clicked, escaping, frameSize, guideShows, handMark, inCrop, markOn, nudge, nudged, oneIsOff, photoKey, qualityLines, removalKey, saveable, step, stored,
+    answered, clicked, escaping, frameSize, guideShows, handMark, inCrop, markOn, nudge, nudged, oneIsOff, photoKey, qualityLines, removalKey, saveable, step, stored,
     toImage, ZOOM, zoomCrop,
     type Crop, type Guide, type Mark, type MarkItem, type MarkSource, type Offered, type PointView, type Px, type Size
   } from './marking.ts';
@@ -31,7 +31,7 @@
   } = $props();
 
   type Photo = Size & { run_id: string; photo_id: string; name: string };
-  type Change = { id: string; run_id: string; photo_id: string; before: Px | null };
+  type Change = { id: string; run_id: string; photo_id: string; before: Px | null; centred?: boolean };
 
   let items = $state.raw<MarkItem[]>([]);
   let id = $state<string | null>(untrack(() => start));
@@ -44,6 +44,9 @@
   let whole = $state.raw<{ url: string; key: string } | null>(null);
   let cut = $state.raw<{ url: string; key: string; crop: Crop } | null>(null);
   let pending = $state.raw<Px | null>(null);
+  /** Where the person clicked and the centre the pending mark was moved to from there. */
+  let centred = $state.raw<{ click: Px; at: Px } | null>(null);
+  let asked: AbortController | null = null;
   /** The removal that waits for a yes: it is recorded for good on a point whose error was seen. */
   let asking = $state.raw<(Change & { undo: boolean }) | null>(null);
   let panel = $state<HTMLElement>();
@@ -67,6 +70,8 @@
   const mark = $derived(view && key ? markOn(view, key) : null);
   const removable = $derived(view && key ? handMark(view, key) : null);
   const loaded = $derived(!!cut && cut.key === key && cut.crop === crop);
+  /** Any other pending mark, or none, is the person's own. */
+  const moved = $derived(centred && pending === centred.at ? centred : null);
 
   onMount(() => {
     void open();
@@ -174,6 +179,27 @@
     };
   }
 
+  /** Asks for a target's centre at the pending mark, which moves there if it is still the one
+   *  asked about. Nothing found, or no answer: nothing is said and nothing moves. */
+  async function centre() {
+    const [at, photo] = [pending, shown];
+    asked?.abort();
+    if (!at || !photo) return;
+    asked = new AbortController();
+    const found = await api.targetCentre(project, photo.run_id, photo.photo_id, at, AbortSignal.any([asked.signal, gone.signal])).catch(() => null);
+    const to = answered(pending, at, found && [found.x, found.y], photo);
+    if (!to) return;
+    centred = { click: at, at: to };
+    pending = to;
+    void tick().then(() => follow(to));
+  }
+
+  function click(to: Px | null) {
+    if (to === pending) return;
+    pending = to;
+    void centre();
+  }
+
   function thumbnail(p: { run_id: string; photo_id: string }) {
     return (node: Element) => {
       const of = photoKey(p);
@@ -222,15 +248,15 @@
 
   // One change after another, so that two quick ones arrive in their order.
   let changes = Promise.resolve();
-  function change(of: string, photo: { run_id: string; photo_id: string }, to: Px | null, before: Px | null | 'undo') {
+  function change(of: string, photo: { run_id: string; photo_id: string }, to: Px | null, before: Px | null | 'undo', centring = false, wasCentred = false) {
     changes = changes.then(async () => {
       busy = true;
       refused = '';
       try {
         const got = to
-          ? await source.put(of, { run_id: photo.run_id, photo_id: photo.photo_id, x: to[0], y: to[1] })
+          ? await source.put(of, { run_id: photo.run_id, photo_id: photo.photo_id, x: to[0], y: to[1], ...(centring ? { centred: true } : {}) })
           : await source.remove(of, photo.run_id, photo.photo_id);
-        if (before !== 'undo') undos = [...undos, { id: of, run_id: photo.run_id, photo_id: photo.photo_id, before }].slice(-100);
+        if (before !== 'undo') undos = [...undos, { id: of, run_id: photo.run_id, photo_id: photo.photo_id, before, centred: wasCentred }].slice(-100);
         if (id === of) take(got);
         pending = null;
         onchange();
@@ -250,18 +276,22 @@
     return m ? [m.x, m.y] : null;
   };
 
+  const wasCentred = (of: string) => !!(view && handMark(view, of)?.centred);
+
   function save() {
     const p = saveable(pending, loaded);
     if (!p || !shown || !id || busy) return;
     busy = true;
+    const centring = moved !== null;
     pending = stored(p, shown);
-    void change(id, shown, pending, was(photoKey(shown)));
+    const of = photoKey(shown);
+    void change(id, shown, pending, was(of), centring, wasCentred(of));
   }
 
   function remove() {
     if (!shown || !id || !removable) return;
     const { run_id, photo_id } = shown;
-    asking = { id, run_id, photo_id, before: [removable.x, removable.y], undo: false };
+    asking = { id, run_id, photo_id, before: [removable.x, removable.y], centred: removable.centred, undo: false };
   }
 
   function removeAsked() {
@@ -269,7 +299,7 @@
     if (!asked || busy) return;
     asking = pending = null;
     if (asked.undo) undos = undos.slice(0, -1);
-    void change(asked.id, asked, null, asked.undo ? 'undo' : asked.before);
+    void change(asked.id, asked, null, asked.undo ? 'undo' : asked.before, false, asked.centred);
   }
 
   async function undo() {
@@ -282,7 +312,7 @@
       return;
     }
     undos = undos.slice(0, -1);
-    await change(last.id, last, last.before, 'undo');
+    await change(last.id, last, last.before, 'undo', last.centred);
   }
 
   function escape() {
@@ -346,6 +376,7 @@
       e.preventDefault();
       void undo();
     } else if (e.metaKey || e.ctrlKey || e.altKey) return;
+    else if (k === 'c' && crop && pending) void centre();
     else if (k === 'n') turn(1);
     else if (k === 'p') turn(-1);
     else if (removalKey(e.key, !!panel?.contains(e.target as Node), field)) {
@@ -416,7 +447,7 @@
         <button class="btn small" onclick={onclose}>Close</button>
       </div>
       <p class="note keys">
-        <span class="kbd">N</span> <span class="kbd">P</span> photograph, <span class="kbd">arrows</span> move (with <span class="kbd">Alt</span> finer), <span class="kbd">Enter</span> zoom or save,
+        <span class="kbd">N</span> <span class="kbd">P</span> photograph, <span class="kbd">arrows</span> move (with <span class="kbd">Alt</span> finer), <span class="kbd">Enter</span> zoom or save, <span class="kbd">C</span> target’s centre,
         <span class="kbd">Esc</span> discard, then whole photograph, <span class="kbd">Delete</span> remove.
       </p>
     </aside>
@@ -447,34 +478,46 @@
             <button class="btn small" onclick={leaveZoom}>Whole photograph</button>
           {/if}
         </div>
-        <!-- A surface to point at, where the keys do what the pointer does. -->
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-        <div class="stage" role="application" tabindex="0" aria-label={crop ? `${shown.name}, zoomed: arrows move the mark, Enter saves it` : `${shown.name}, whole: arrows choose where, Enter zooms in`} bind:this={stage} onkeydown={stageKeys}>
-          {#if crop}
-            <div class="scroll" bind:this={scroller}>
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="zoom" data-zoom style:width="{crop.w * ZOOM}px" style:height="{crop.h * ZOOM}px" onclick={(e) => (pending = clicked(pending, under(e, crop!), loaded, e.detail))}>
-                {#if cut && loaded}<img src={cut.url} alt="" draggable="false" />{:else}<p class="state">Cutting from the photograph.</p>{/if}
-                <svg viewBox="{crop.x} {crop.y} {crop.w} {crop.h}" preserveAspectRatio="none" aria-hidden="true">
-                  {#if guide}{@render aid(guide, 0)}{/if}
-                  {#if mark && !mark.unused}<g class="saved"><PointMark kind="given" at={[mark.x, mark.y]} px={1 / ZOOM} /></g>{/if}
-                  {#if pending}<circle class="pending" cx={pending[0]} cy={pending[1]} r="6" stroke-dasharray="3 3" /><path class="pending" d="M {pending[0] - 4} {pending[1]} h 3 m 2 0 h 3 M {pending[0]} {pending[1] - 4} v 3 m 0 2 v 3" />{/if}
-                </svg>
+        <div class="surface">
+          <!-- A surface to point at, where the keys do what the pointer does. -->
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+          <div class="stage" role="application" tabindex="0" aria-label={crop ? `${shown.name}, zoomed: arrows move the mark, Enter saves it` : `${shown.name}, whole: arrows choose where, Enter zooms in`} bind:this={stage} onkeydown={stageKeys}>
+            {#if crop}
+              <div class="scroll" bind:this={scroller}>
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <div class="zoom" data-zoom style:width="{crop.w * ZOOM}px" style:height="{crop.h * ZOOM}px" onclick={(e) => click(clicked(pending, under(e, crop!), loaded, e.detail))}>
+                  {#if cut && loaded}<img src={cut.url} alt="" draggable="false" />{:else}<p class="state">Cutting from the photograph.</p>{/if}
+                  <svg viewBox="{crop.x} {crop.y} {crop.w} {crop.h}" preserveAspectRatio="none" aria-hidden="true">
+                    {#if guide}{@render aid(guide, 0)}{/if}
+                    {#if mark && !mark.unused}<g class="saved"><PointMark kind="given" at={[mark.x, mark.y]} px={1 / ZOOM} /></g>{/if}
+                    {#if pending}<circle class="pending" cx={pending[0]} cy={pending[1]} r="6" stroke-dasharray="3 3" /><path class="pending" d="M {pending[0] - 4} {pending[1]} h 3 m 2 0 h 3 M {pending[0]} {pending[1] - 4} v 3 m 0 2 v 3" />{/if}
+                  </svg>
+                </div>
               </div>
-            </div>
-          {:else}
-            <div class="fit">
-              <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-              <div class="whole" data-whole style:--ratio={shown.width / shown.height} style:aspect-ratio="{shown.width} / {shown.height}" onclick={(e) => zoom(under(e, { x: 0, y: 0, w: shown!.width, h: shown!.height }))}>
-                {#if whole && whole.key === key}<img src={whole.url} alt="" draggable="false" />{:else}<p class="state">Reading the photograph.</p>{/if}
-                <svg viewBox="0 0 {shown.width} {shown.height}" preserveAspectRatio="none" aria-hidden="true">
-                  {#if guide}{@render aid(guide, shown.width / 120)}{/if}
-                  {#if mark && !mark.unused}<PointMark kind="given" at={[mark.x, mark.y]} px={shown.width / 900} />{/if}
-                  {#if cursor}<path class="cursor" d="M {cursor[0]} 0 V {shown.height} M 0 {cursor[1]} H {shown.width}" />{/if}
-                </svg>
+            {:else}
+              <div class="fit">
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                <div class="whole" data-whole style:--ratio={shown.width / shown.height} style:aspect-ratio="{shown.width} / {shown.height}" onclick={(e) => zoom(under(e, { x: 0, y: 0, w: shown!.width, h: shown!.height }))}>
+                  {#if whole && whole.key === key}<img src={whole.url} alt="" draggable="false" />{:else}<p class="state">Reading the photograph.</p>{/if}
+                  <svg viewBox="0 0 {shown.width} {shown.height}" preserveAspectRatio="none" aria-hidden="true">
+                    {#if guide}{@render aid(guide, shown.width / 120)}{/if}
+                    {#if mark && !mark.unused}<PointMark kind="given" at={[mark.x, mark.y]} px={shown.width / 900} />{/if}
+                    {#if cursor}<path class="cursor" d="M {cursor[0]} 0 V {shown.height} M 0 {cursor[1]} H {shown.width}" />{/if}
+                  </svg>
+                </div>
               </div>
-            </div>
-          {/if}
+            {/if}
+          </div>
+          <!-- Over the picture, so that it does not move under the pointer, and outside the stage,
+               whose Enter saves. -->
+          <div role="status" class="centred">
+            {#if moved}
+              <div>
+                <span>Moved to the target’s centre.</span>
+                <button class="btn small" onclick={() => (pending = moved.click)}>Use my click</button>
+              </div>
+            {/if}
+          </div>
         </div>
       {/if}
     </div>
@@ -506,6 +549,9 @@
   .thumb .mono { max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); }
   .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
   .head .note { flex: 1; min-width: 220px; }
+  .surface { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 240px; }
+  .centred { position: absolute; left: var(--sp-3); bottom: var(--sp-3); max-width: calc(100% - 2 * var(--sp-3)); font-size: var(--fs-sm); }
+  .centred div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r-2); }
   .stage { flex: 1; min-height: 240px; display: flex; flex-direction: column; background: var(--bg-field); border: 1px solid var(--border); border-radius: var(--r-2); }
   .fit { flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; }
   .whole { position: relative; width: min(100cqw, 100cqh * var(--ratio)); cursor: zoom-in; }
@@ -527,6 +573,7 @@
     .mark { display: flex; flex-direction: column; overflow-y: auto; }
     aside { overflow: visible; flex: none; }
     .main { flex: none; }
+    .surface { flex: none; }
     .stage { height: 60vh; flex: none; }
   }
 </style>

@@ -1070,6 +1070,11 @@ export const api = {
       copyPx: Number(res.headers.get('x-recce-copy-px') ?? 1)
     };
   },
+  /** The centre of a printed target near a pixel of a photograph, from the photograph alone. */
+  targetCentre: async (id: string, runId: string, photoId: string, at: [number, number], signal?: AbortSignal) => {
+    const query = new URLSearchParams({ x: String(at[0]), y: String(at[1]) });
+    return (await request<{ found: { x: number; y: number } | null }>(`/projects/${id}/photos/${enc(runId)}/${enc(photoId)}/target-centre?${query}`, { signal })).found;
+  },
   passCameras: (id: string, signal?: AbortSignal, pass: string | null = null) => request<PassView>(`/projects/${id}/full-pass/cameras${ofPass(pass)}`, { signal }),
   notices: (signal?: AbortSignal) => request<NoticeList>('/notifications', { signal }),
   readNotices: (ids?: string[]) => request<NoticeList>('/notifications/read', json({ ids: ids ?? null })),
