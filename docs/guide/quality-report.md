@@ -1,7 +1,8 @@
 # Read the quality report
 
 The **Report** tab of a project says what the reconstruction is, what it is fit for and what it
-does not know. Every line comes from the reconstruction's datasheet. **Show the datasheet** lists
+does not know. It opens with one picture and one sentence; the rest is folded under **The numbers**
+and **All the details**. Every line comes from the reconstruction's datasheet. **Show the datasheet**, at the end of the details, lists
 the raw values.
 
 The preview writes a datasheet when a run ends; a full pass writes a fuller one.
@@ -9,6 +10,33 @@ The preview writes a datasheet when a run ends; a full pass writes a fuller one.
 ![The quality report: size unknown, what it does not know, what it holds and the four readiness stamps](../assets/screenshots/studio-report.png)
 
 *Screenshot data: ETH3D (Schöps et al.), CC BY-NC-SA 4.0.*
+
+## Can I trust a length on this model?
+
+The report opens with your model and one length drawn across it, like a tape measure. Turn the model
+to see where the length runs. One sentence under it says what you can trust, and the button beside it
+says what to do next.
+
+| You read | It means |
+|---|---|
+| "2 cm off." | The length was also measured on site, and the model was not lined up on either of its ends. **Try another length** steps through them; the line under the sentence says how many were tested and how far off the worst one was. |
+| "Lined up on N surveyed points. No surveyed spot has tested it." | Every surveyed point was used to fit the model, so none is left to test it with. **Choose test points** keeps some out. |
+| "Sized by your bar ... Not tested yet." | One length gave the model its size. Mark a second one to test it. |
+| "3 mm off." with "Sized by the others it reads ..." | You gave two or more lengths, and each is compared with what the others make of it. An amber one does not fit: check the length you typed. |
+| "Its size comes from ..." | The metres come from the phone, a printed sheet or GPS, and no length you measured has been compared with them. |
+| "This model does not know its size yet." | **Tell it one length**: mark a bar in the photographs, or type the length between two points on the model. |
+
+An amber line such as "1 surveyed spot does not fit the rest." has **Show me**. Each such spot is
+ringed on the model, with your mark and the surveyed place on up to three photographs, and the worst
+length with and without it. **Leave it out** sets that point aside; you can bring it back under
+**The numbers**.
+
+A tested length says nothing about places far from the surveyed points, and lengths that share a
+point are not separate tests.
+
+**The numbers** holds the tables: every tested length, the surveyed points with their roles, and the
+scale bars. On the Live page, **Size** shows the same length over the model. A paired phone shows the
+sentence and one length.
 
 ## What it does not know
 
@@ -28,7 +56,7 @@ Read this box before any number. It can say, for example:
 
 If the place was surveyed (with a total station or RTK, say) and you can see the points in your
 photographs, they can give the model its size, up and place, and the report can say how far the model
-is from them. After a full pass, open **Report** and press **Add surveyed points**. Give the points, as
+is from them. After a full pass, open **Report**, open **The numbers** and press **Add surveyed points**. Give the points, as
 a file or as pasted lines, and their unit. A second file says where each point is seen in the
 photographs; without it you [mark the points yourself](#mark-the-points-in-your-photographs).
 

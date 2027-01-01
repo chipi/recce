@@ -1075,6 +1075,38 @@ export class StudioScene {
     this.moved = true;
   }
 
+  /** Frames the model, seen from a direction given in the model's own frame, so that it fills
+   * `fill` of the view. */
+  lookFrom(dir: V3, fill = 0.94) {
+    this.fit(true, 'usual');
+    const model = this.mesh ?? this.surface;
+    const box = model && modelBox(model);
+    const from = new THREE.Vector3(...dir).normalize();
+    const d = box
+      ? fitDistance({ min: box.min.toArray() as V3, max: box.max.toArray() as V3 }, from.toArray() as V3, this.camera.up.toArray() as V3, (this.camera.fov * Math.PI) / 180, this.camera.aspect, fill)
+      : this.camera.position.distanceTo(this.controls.target);
+    this.camera.position.copy(this.controls.target).add(from.multiplyScalar(Math.max(0.3, d)));
+    this.controls.update();
+  }
+
+  /** Two points across the model's widest level side, for a length it does not know. */
+  across(): [V3, V3] | null {
+    const root = this.mesh ?? this.surface;
+    const box = root && modelBox(root);
+    if (!box) return null;
+    const centre = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const up = this.vertical;
+    const level = [0, 1, 2].map((i) => size.getComponent(i) * (1 - Math.abs(up.getComponent(i))));
+    const axis = level.indexOf(Math.max(...level));
+    const [a, b] = [-0.4, 0.4].map((k) => {
+      const p = centre.clone();
+      p.setComponent(axis, p.getComponent(axis) + k * size.getComponent(axis));
+      return p.toArray() as V3;
+    });
+    return [a, b];
+  }
+
   /** Brings a point into the middle of the view from where the view already looks. */
   lookAt(centre: [number, number, number], radius = 0.5) {
     const target = new THREE.Vector3(...centre);

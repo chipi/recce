@@ -31,6 +31,8 @@
   import ProductIcon from '../ProductIcon.svelte';
   import { Measurer } from '../measurer.svelte.ts';
   import MeasureLayer from './MeasureLayer.svelte';
+  import TapeLayer from '../TapeLayer.svelte';
+  import type { Drawing } from '../size.ts';
   import CheckMarks from '../CheckMarks.svelte';
   import CheckLegend from '../CheckLegend.svelte';
   import { placing, type CheckPoints } from '../checkPoints.ts';
@@ -62,7 +64,12 @@
     checks = null,
     checkChosen = null,
     oncheck,
-    onchecks
+    onchecks,
+    sizeCard,
+    sizeOpen = false,
+    sizeDraw = null,
+    sizedOn = null,
+    onsize
   }: {
     store: ProjectStore;
     measurer: Measurer;
@@ -90,6 +97,12 @@
     oncheck?: (label: string) => void;
     /** Shows or hides the check points. */
     onchecks?: (on: boolean) => void;
+    /** "Size" (ADR-0052): the card over the view, what it draws, and on which reconstruction. */
+    sizeCard?: Snippet;
+    sizeOpen?: boolean;
+    sizeDraw?: Drawing;
+    sizedOn?: string | null;
+    onsize?: (open: boolean) => void;
   } = $props();
 
   const info = projectInfo();
@@ -581,7 +594,11 @@
 <section class="view" aria-label="3D scene">
   <div class="canvas" bind:this={host}></div>
   {#if scene}<MeasureLayer {measurer} {scene} tick={frameTick} />{/if}
-  {#if scene && judged && checksOn && onItsPass && !planBlock}
+  {#if scene && sizeOpen && meshShown && shownRec === sizedOn && !planBlock}
+    <TapeLayer {scene} draw={sizeDraw} tick={frameTick} />
+  {/if}
+  {#if sizeOpen}<div class="sizecard">{@render sizeCard?.()}</div>{/if}
+  {#if scene && judged && checksOn && onItsPass && !planBlock && !sizeOpen}
     <CheckMarks {scene} result={judged.result!} unit={judged.given?.unit ?? 'unknown'} tick={frameTick} chosen={checkChosen?.label ?? null} onpick={(label) => oncheck?.(label)} />
   {/if}
   {#if scene && drawn && plan}
@@ -621,6 +638,11 @@
             onclick={() => measurer.send({ type: 'toggle' })}
             title={measurer.available ? 'Measure between two points on the model (M)' : 'Measuring needs a mesh to pick points on'}
           ><Icon of={Ruler} on={measurer.tool.on} /><span>Measure</span></button>
+        </div>
+      {/if}
+      {#if onsize && hasPass}
+        <div class="seg" role="group" aria-label="Size">
+          <button aria-pressed={sizeOpen} onclick={() => ((planBlock ? (plan!.choice = false) : null), onsize(!sizeOpen))} title="Can I trust a length on this model?"><Icon of={Ruler} on={sizeOpen} /><span>Size</span></button>
         </div>
       {/if}
       {#if judged && onchecks}
@@ -684,14 +706,14 @@
     {#if loading && scene}
       <p class="loading" role="status"><i class="of busy"><ProductIcon name={loading.product.kind} size={14} /></i>{loading.drawing ? `Drawing the ${productNames[loading.product.kind]}` : progressText(productNames[loading.product.kind], loading.received, loading.total)}</p>
     {/if}
-    {#if judged && checksOn && !planBlock}
+    {#if judged && checksOn && !planBlock && !sizeOpen}
       {#if onItsPass}
         <CheckLegend result={judged.result!} unit={judged.given?.unit ?? 'unknown'} />
       {:else if !loading}
         <p class="why">Check points are drawn on the model of the full pass they were judged on, which is not in view.</p>
       {/if}
     {/if}
-    {#if caption && coverage}
+    {#if caption && coverage && !sizeOpen}
       <div class="caption" aria-live="polite">
         <div class="big">{caption.big}</div>
         <div class="small">{caption.small}</div>
@@ -742,7 +764,7 @@
       {#each planLegend as l (l.id)}<li><i class={['dotk', `plan-${l.id}`]}></i>{l.text}</li>{/each}
     </ul>
     </div>
-  {:else if s.received && coverage}
+  {:else if s.received && coverage && !sizeOpen}
     <ul class="legend" aria-label="What the scene shows">
       {#each confirmedRuns as r (r.id)}<li><i class="dotk" style:background={runVar(r.i)}></i>Confirmed by the images, {r.id}</li>{/each}
       {#if !store.cameraOnly}<li><i class="dotk hollow"></i>Placed by the phone only</li>{/if}
@@ -765,6 +787,10 @@
     background: radial-gradient(120% 90% at 50% 40%, var(--view-glow) 0%, var(--view-edge) 70%);
   }
   .canvas { position: absolute; inset: 0; }
+  .sizecard {
+    position: absolute; left: var(--sp-4); bottom: var(--sp-4); width: min(440px, calc(100% - 2 * var(--sp-4))); max-height: 60%; overflow: auto; z-index: 3;
+    border: 1px solid var(--border-strong); border-radius: var(--r-3); box-shadow: var(--shadow-pop);
+  }
   .top { position: absolute; left: var(--sp-4); right: var(--sp-4); top: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-2); pointer-events: none; z-index: 2; }
   .caption .big { font-size: var(--fs-2xl); font-weight: 500; letter-spacing: -.01em; line-height: 1.3; }
   .caption .small { color: var(--text-dim); margin-top: var(--sp-1); }
@@ -822,5 +848,6 @@
     .seg button span { display: none; }
     .legend { display: none; }
     .planfoot { bottom: var(--sp-3); }
+    .sizecard { left: var(--sp-2); bottom: var(--sp-2); width: calc(100% - 2 * var(--sp-2)); max-height: 55%; }
   }
 </style>
