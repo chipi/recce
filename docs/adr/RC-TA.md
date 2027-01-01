@@ -2973,7 +2973,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [RFC-0026](../rfc/RFC-0026-lens-port-and-the-trial.md) | The lens, the port and a trial on a part of the set | Draft v0.2 | ADR (pending) | Both underwater sets and two sets in air through a full pass |
 | [RFC-0027](../rfc/RFC-0027-rented-render-nodes.md) | Rented render nodes: pools, budgets and how a machine is started | Draft v0.2 | ADR (pending) | One node rented, used for a real pass and verifiably deleted on each adapter shape; an orphan found by the sweep; a budget enforced |
 | [RFC-0028](../rfc/RFC-0028-the-pass-as-a-graph-of-small-tasks.md) | The pass as a graph of small tasks | Draft v0.2 | ADR (pending) | A mesh retried on another node without densifying, a focal-test change without matching and a colour change without a solve, on real sets through the Studio |
-| [RFC-0029](../rfc/RFC-0029-points-and-gps-inside-the-solve.md) | Surveyed points, scale bars and GPS inside the camera solve | Draft v0.1 | ADR (pending) | A bend measured on surveyed sets, then each design against the similarity at points held back |
+| [RFC-0029](../rfc/RFC-0029-points-and-gps-inside-the-solve.md) | Surveyed points, scale bars and GPS inside the camera solve | Draft v0.2 | ADR (pending) | A bend measured on surveyed sets, then each design against the similarity at points held back |
 
 ### ADRs
 

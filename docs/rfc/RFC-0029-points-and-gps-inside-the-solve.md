@@ -1,10 +1,14 @@
 # RFC-0029: Surveyed points, scale bars and GPS inside the camera solve
 
-> Status · Draft v0.1 · 2027-01-01
+> Status · Draft v0.2 · 2027-01-01
 > TA anchor · [RC-TA §contracts/agent-stage](../adr/RC-TA.md#contractsagent-stage)
 > Related · [PRD-0004](../prd/PRD-0004-true-measures.md) (piece 7) · [ADR-0013](../adr/ADR-0013-gps-in-photographs-gives-size-up-and-place.md) · [ADR-0049](../adr/ADR-0049-control-points-place-a-model-when-it-is-read.md) · [ADR-0050](../adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md) · [ADR-0055](../adr/ADR-0055-one-gps-height-per-flight.md)
 > Closes into · ADR (pending)
 > Why this is an RFC · It changes what the cameras depend on, what a check point is independent of and what a change of role costs, with four workable designs. A measurement decides before code: a wrong choice bends good models, or makes figures look better and mean less.
+
+**Decided (owner, 2027-01-01):** where a project has surveyed points, they also help solve the
+cameras, mainly for drone flights and hurried captures. `pyceres` may become a dependency if it is
+needed. Which design, and how it is offered, stay open.
 
 ## The question
 
@@ -29,14 +33,28 @@ programs put control points and camera position priors into the adjustment.
 | The half pixel in the printed sheet's corners | 0.50 px off before, within 0.05 px after; 0.22 to 0.92 mm before, 0.05 to 0.30 mm after, on a drawn sheet | [open list](../wip/open-2026-12-31.md) | Nothing: a fault of reading marks |
 | A summit set, 40 photographs, 24 without camera data and solved with one radial term | 21.7 mm rms at 29 points; 3.6 mm with the full lens model, no points in the solve | [ADR-0057](../adr/ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md) | A bend of the camera model, mended without points in the solve |
 
-**What is not known.** No set, solved by the engine as it is today, is shown to hold a bend that
-only the solve can mend. The drone flight is the closest: it ran in a prototype with another lens
+**A small bend in today's engine** (2027-01-01, not re-run by the prototype). The summit, each point
+judged by a similarity fit that left it out, and the same with a bend allowed:
+
+| Year | Similarity | With a bend |
+| --- | --- | --- |
+| 2022 | 3.6 mm | 3.7 mm |
+| 2018 | 5.5 mm | 3.3 mm |
+| 2024 (13 points) | 8.5 mm | 4.6 mm |
+
+Two sets of three hold a bend the similarity cannot remove.
+
+**What is not known.** Whether an adjustment with the marks removes that bend: no real set is run
+through design A or B. The drone flight is the closest: it ran in a prototype with another lens
 rule, and its ground figures compare a terrain grid, not points marked in photographs. Iuvanum's
 points are mostly not visible in the photographs (open list), so that set cannot serve.
 
 ## What pycolmap 4.2.1 offers
 
 Read from the installed package; "tried" means run on 2027-01-01 on a synthetic model of six cameras.
+Looked at again for the prototype: the options of the adjustment hold one loss for every residual,
+and the configuration can hold a pose, a camera's lens or a point, and weigh none. A position prior
+belongs to a sensor's data, that is to a camera's place, never to a 3D point.
 
 | Need | Offered |
 | --- | --- |
@@ -64,11 +82,23 @@ refit the lens. One that does runs inside `sfm/colmap` or needs the distorted mo
 | Cost | Minutes for the adjustment (not measured), then every dense product again | A flag and the priors, if in mapping; then a full solve and every product again | Seconds | None |
 | The mesh from the cameras | Made again: the cameras moved | Made again | Vertices bent when read; a splat and `placement.json` (one 4x4) cannot carry it | Unchanged |
 
-**Weighting in A.** The library gives hard or nothing. A hard 10 cm error goes into the model, so A
-as the library stands is not enough. Routes, none tried: `pyceres`; an own sparse solver with SciPy
-(present) over the marked points and the cameras near them; or a soft hold made of a synthetic
-camera with a fixed pose that "sees" the surveyed position. The prototype tries the third first: it
-needs no dependency.
+**Weighting in A.** The library gives hard or nothing. A hard 10 cm error goes into the model. The
+soft hold works and needs no dependency: three synthetic cameras with fixed poses, along the three
+axes, see the surveyed place at their middle, with focal length `D s / (sqrt(2) sigma)` for their
+distance `D`, an image residual's standard deviation `s` in pixels and the survey's `sigma` in
+metres. Neither `pyceres` nor an own solver is needed for it.
+
+**What the prototype measured** ([RC-P15](https://github.com/chipi/recce/tree/main/prototypes/RC-P15-points-in-the-solve),
+2027-01-01, made scenes, no real set; median error at check points, before to after):
+
+| Finding | Figure |
+| --- | --- |
+| The lens must be refit, with the term it lacks | A 34 m corridor, 5 mm survey: 20.0 mm before, 17.9 with the lens held or refit as it is, 6.6 with a one-term camera made `OPENCV` |
+| It gains where the survey is fine beside the bend | Corridor 5 mm: 20.7 to 10.3; dome 5 mm: 30.5 to 21.9; dome 50 mm: 61.9 to 61.4 |
+| It can make a model worse | 110 of 1,146 runs, by a median of 3.2 mm and at most 31.9; better in 471, by a median of 8.8 |
+| A sound strong orbit | Not moved at 20 and 50 mm; worse in 8% of runs at 5 mm (at most 24.4 to 26.5) |
+| No rule read from control points decides well whether to keep it | Always keeping is wrong in 9.6% of runs; leaving one control point out, in 17.9% |
+| A point 10 cm off is named where 10 cm is large beside the survey | 6 points, 5 mm: 94%; 6 points, 20 mm: 44 to 62%; 10 points, 20 mm: under 10%; 50 mm: almost never |
 
 **B with marks** does not combine as it stands: the prior adjuster moves held points with the rest.
 
@@ -129,9 +159,12 @@ The summit has two points 10 cm off in height. The rule:
 
 ## Proposal (recommended, not decided)
 
-**D stays until the measurement below says otherwise.** Measure bend first, without touching the
-engine. If it is there, prototype B (the library does it) and A with a soft hold, and build only what
-passes. C only measures: as a product it changes a model without the photographs agreeing.
+**D stays until real sets say otherwise.** The bend is measured on two summit years, and A with a
+soft hold is prototyped on made scenes. Next: `run_on_model.py` of RC-P15 on the summit's years, with
+the limits below agreed before the run. Where A passes, it is built as a separate act a person
+starts, which keeps both models and states the check error of each; no rule switches to it by
+itself. B is not prototyped. C only measures: as a product it changes a model without the
+photographs agreeing.
 
 ## Closing evidence
 
@@ -164,8 +197,13 @@ with a set that shows a bend. An ADR names the design built, or D.
 
 ## Open questions (owner)
 
-1. If the synthetic-camera soft hold fails, may `pyceres` become a dependency?
-2. Is a person-started adjustment that remakes the mesh acceptable beside instant placement?
-3. A points file states no accuracy: ask the person for one figure, or assume one and say so?
+Answered 2027-01-01: surveyed points are to help the solve, and `pyceres` may become a dependency
+if needed (the prototype needs none).
+
+1. Is a person-started adjustment that remakes the mesh acceptable beside instant placement?
+2. A points file states no accuracy: ask the person for one figure, or assume one and say so? The
+   weight of the survey and the wrong-point test both rest on it.
+3. Where the check error rises after an adjustment, is the adjusted model still offered? A choice
+   made by check errors spends their independence.
 
 Closing gate: Step 0, then Step 1 if it finds a bend. An ADR names the design built, or D.

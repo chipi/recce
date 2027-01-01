@@ -137,7 +137,9 @@ architecture sketch, the brief, the use cases) say *worker*, this package says *
 
 Prototypes made after Step 0 follow the same form and are not in this table:
 [RC-P14, a quick shape](https://github.com/chipi/recce/tree/main/prototypes/RC-P14-quick-shape)
-(2026-12-31).
+(2026-12-31);
+[RC-P15, surveyed points in the solve](https://github.com/chipi/recce/tree/main/prototypes/RC-P15-points-in-the-solve)
+(2027-01-01).
 
 Where the package and a prototype's README disagree about a measurement, the README holds and the
 package is corrected.
