@@ -180,6 +180,19 @@ def _other_won(sfm: dict, camera: dict, unguided: str) -> str:
     )
 
 
+# What `chosen_by` says of photographs that name no camera (recon.sfm, ADR-0057).
+_SAME_SIZE = "same size as a known camera"
+
+
+def _borrowed_lens(camera: dict) -> str:
+    known = camera.get("same_size_as")
+    return (
+        f"{camera['images']} photographs whose files name no camera are the size of those of"
+        f" {f'the {known}' if known else 'another camera'}: they were started with its lens model"
+        " and focal length, as a camera of their own."
+    )
+
+
 def _guessed_lens(sfm: dict) -> list[str]:
     """What became of a lens type the files did not state: a fisheye taken from the maker's name
     that held, cameras the live preview had tried as normal lenses first, or cameras that were
@@ -199,7 +212,7 @@ def _guessed_lens(sfm: dict) -> list[str]:
     # The other type was tried because the first placed too little (ADR-0056).
     kept_first = tried.get("kept_first") is True
     poor_first = "placed" in tried
-    found = []
+    found = [_borrowed_lens(c) for c in cameras if c.get("chosen_by") == _SAME_SIZE]
     for camera in cameras:
         name = camera.get("camera")
         if camera.get("chosen_by") == "live preview":

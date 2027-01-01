@@ -48,16 +48,29 @@ def nadir(count: int, seed: int = 0) -> tuple[list[pycolmap.Rigid3d], np.ndarray
     return [looking(e, (e[0], e[1], 0.0)) for e in eyes[:count]], points
 
 
+def _start(true: pycolmap.Camera, mapped: str | list[str] | None) -> pycolmap.Camera:
+    """The camera the reconstruction holds, before its centre is put in the middle."""
+    if mapped is None:
+        return pycolmap.Camera(true.todict())
+    kind = mapped if isinstance(mapped, str) else mapped[true.camera_id - 1]
+    return pycolmap.Camera.create_from_model_name(true.camera_id, kind, FOCAL, WIDTH, HEIGHT)
+
+
 def model(
     scenes: list[tuple[list[pycolmap.Rigid3d], np.ndarray]],
     centres: list[tuple[float, float]],
     camera_model: str = "OPENCV",
     seed: int = 0,
     adjust: bool = True,
+    distortion: tuple[float, ...] = (),
+    mapped: str | list[str] | None = None,
 ) -> pycolmap.Reconstruction:
     """One camera per entry of `scenes` (its poses), all seeing the first one's points; each
     camera's true principal point is `centres[i]` pixels off the middle. With `adjust`, the model
-    starts from the middle and is adjusted with the centre held, as the mapper leaves it."""
+    starts from the middle and is adjusted with the centre held, as the mapper leaves it.
+    `distortion` fills the true cameras' parameters after the centre (k1, k2, p1, p2 for OPENCV);
+    `mapped` is the model (or one per camera) the reconstruction holds instead of the true one,
+    starting undistorted."""
     draw = np.random.default_rng(seed)
     points = scenes[0][1]
     rec = pycolmap.Reconstruction()
@@ -67,7 +80,9 @@ def model(
         true = pycolmap.Camera.create_from_model_name(camera_id, camera_model, FOCAL, WIDTH, HEIGHT)
         true.principal_point_x = WIDTH / 2 + off[0]
         true.principal_point_y = HEIGHT / 2 + off[1]
-        start = pycolmap.Camera(true.todict())
+        if distortion:
+            true.params = [*true.params[:4], *distortion]
+        start = _start(true, mapped)
         if adjust:
             start.principal_point_x, start.principal_point_y = WIDTH / 2, HEIGHT / 2
         rec.add_camera_with_trivial_rig(start)
@@ -102,6 +117,10 @@ def position_error(rec: pycolmap.Reconstruction, poses: list[pycolmap.Rigid3d]) 
     """The rms of the camera centres against the true ones, after the model is fitted to them."""
     true = np.array([-p.rotation.matrix().T @ p.translation for p in poses])
     own = np.array([rec.image(i).projection_center() for i in sorted(rec.reg_image_ids())])
+    return _fitted_rms(own, true)
+
+
+def _fitted_rms(own: np.ndarray, true: np.ndarray) -> float:
     # Umeyama: pycolmap's estimate gives nothing for cameras on a line.
     a, b = own - own.mean(axis=0), true - true.mean(axis=0)
     u, d, vt = np.linalg.svd(b.T @ a)
@@ -109,3 +128,12 @@ def position_error(rec: pycolmap.Reconstruction, poses: list[pycolmap.Rigid3d]) 
     scale = np.trace(np.diag(d) @ sign) / (a**2).sum()
     moved = scale * a @ (u @ sign @ vt).T + true.mean(axis=0)
     return float(np.sqrt(np.mean(np.sum((moved - true) ** 2, axis=1))))
+
+
+def point_error(rec: pycolmap.Reconstruction, truth: pycolmap.Reconstruction) -> float:
+    """The rms of the points against the true ones after a similarity fit: what a bent model
+    keeps and reprojection hides. `truth` is `model(..., adjust=False)` of the same arguments."""
+    ids = sorted(set(rec.points3D) & set(truth.points3D))
+    own = np.array([rec.points3D[i].xyz for i in ids])
+    true = np.array([truth.points3D[i].xyz for i in ids])
+    return _fitted_rms(own, true)

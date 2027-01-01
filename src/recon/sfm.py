@@ -54,6 +54,8 @@ LENS_ALIASES = {"wide": "fisheye"}
 SECOND_TRY = "second try"
 # How `chosen_by` marks a camera tried as a normal lens first because the preview placed it so.
 LIVE_PREVIEW = "live preview"
+# How `chosen_by` marks photographs that say nothing and start as a known camera of their size.
+SAME_SIZE = "same size as a known camera"
 
 
 @dataclass
@@ -1506,7 +1508,8 @@ def _model_for(
     group: dict, split: bool, camera_model: str | None, port: str | None, lens: str
 ) -> tuple[str, str | None]:
     """The camera model of a group of photographs, and what chose it where it was not the plain
-    rule of the files: `camera model setting`, `lens setting`, `lens name`, `camera maker`."""
+    rule of the files: `camera model setting`, `lens setting`, `lens name`, `camera maker`,
+    `same size as a known camera`."""
     meta = group["meta"]
     if camera_model:
         return camera_model, "camera model setting"
@@ -1514,11 +1517,44 @@ def _model_for(
     if lens == "fisheye":
         return "OPENCV_FISHEYE", "lens setting"
     said = "lens setting" if lens == "normal" else None
-    if not said and (rule := camera_meta.fisheye_rule(meta)):
-        return "OPENCV_FISHEYE", rule
+    if lens == "auto" and (like := group.get("like")):
+        meta, said = like, SAME_SIZE
+    if lens != "normal" and (rule := camera_meta.fisheye_rule(meta)):
+        return "OPENCV_FISHEYE", SAME_SIZE if said == SAME_SIZE else rule
     if port in ("flat", "unknown"):  # refraction bends more than one radial term
         return "OPENCV", said
     return camera_meta.colmap_model(meta, count, split=split, fisheye=False), said
+
+
+def _says_nothing(meta: dict) -> bool:
+    return not any(meta.get(k) for k in ("make", "model", "lens", "focal_mm", "f35"))
+
+
+def _like(group: dict, groups: list[dict]) -> dict | None:
+    """The known camera whose lens model and focal length photographs that say nothing start with
+    (ADR-0057): the files' data of a camera whose photographs have their pixel size, also turned by
+    a quarter. None where they say something, no camera has the size, those that have it differ in
+    focal length or lens type (a zoom is not guessed), or one is a fisheye by its maker's name
+    alone."""
+    if not _says_nothing(group["meta"]):
+        return None
+
+    def pixels(g: dict) -> tuple:
+        return sorted(g["size"]), g["meta"].get("original")
+
+    found = [g for g in groups if not _says_nothing(g["meta"]) and pixels(g) == pixels(group)]
+    said = {
+        (
+            camera_meta.fisheye_rule(g["meta"]),
+            g["meta"].get("focal_mm"),
+            g["meta"].get("f35"),
+            camera_meta.focal_pixels(g["meta"], g["size"]),
+        )
+        for g in found
+    }
+    if len(said) != 1 or next(iter(said))[0] == "camera maker":
+        return None
+    return found[0]["meta"]
 
 
 def _preview_says_normal(groups: list[dict], preview: dict | None) -> bool:
@@ -1579,17 +1615,21 @@ def _cameras_of(
             "lens": meta.get("lens"),
             "focal_mm": meta.get("focal_mm"),
             "chosen_by": group.get("chosen_by"),
+            "same_size_as": _named(group["like"]) if group.get("like") else None,
         }
         same = list(bodies.get(_named(meta), {}))
         if len(same) > 1 and meta.get("body"):
             found["body"] = f"{same.index(meta['body']) + 1} of {len(same)}"
+        centre = dict(centres[camera_id]) if centres else None
+        upgrade = centre.pop("lens_upgrade", None) if centre else None
         out.append(
             {
                 "model": camera.model.name,
                 "params": [round(p, 4) for p in camera.params],
                 "width": camera.width,
                 "height": camera.height,
-                **({"centre": centres[camera_id]} if centres else {}),
+                **({"centre": centre} if centre else {}),
+                **({"lens_upgrade": upgrade} if upgrade else {}),
                 "images": len(names),
                 **{k: v for k, v in found.items() if v},
             }
@@ -1600,11 +1640,12 @@ def _cameras_of(
 def _lens_start(group: dict, model: str, port: str | None) -> tuple[sfm_checks.Lens, float | None]:
     """What is known of a group's lens before mapping, and the file's focal length where it may
     be held."""
-    meta, size = group["meta"], group["size"]
+    meta, size = group.get("like") or group["meta"], group["size"]
     focal = None
     if meta.get("f35"):
         focal = camera_meta.focal_pixels(meta, size) * PORT_FOCAL.get(port, 1.0)
-    held = focal if port != "unknown" else None
+    # A borrowed focal length is a start, never one to hold.
+    held = focal if port != "unknown" and group["meta"].get("f35") else None
     return sfm_checks.Lens(focal, "FISHEYE" in model, max(size)), held
 
 
@@ -1614,18 +1655,25 @@ def _lens_starts(
     port: str | None,
     lens: str,
     preview: dict | None = None,
+    borrow: bool = True,
 ) -> list[tuple[str, str]]:
     """The camera model and starting parameters each group is extracted with; what chose the
-    model is noted in the group."""
+    model is noted in the group, and under `like` the known camera it starts as (`borrow`)."""
     first = _previewed(groups, preview) if lens == "auto" and not camera_model else []
     starts = []
     for group in groups:
+        like = _like(group, groups) if borrow and lens == "auto" and not camera_model else None
+        if like:
+            group["like"] = like
+        else:
+            group.pop("like", None)
         model, group["chosen_by"] = _model_for(group, len(groups) > 1, camera_model, port, lens)
         fisheye = False if lens == "normal" and not camera_model else None
         if group["chosen_by"] == "camera maker" and any(group is g for g in first):
             model, _ = _model_for(group, len(groups) > 1, None, port, "normal")
             group["chosen_by"], fisheye = LIVE_PREVIEW, False
-        starts.append((model, _camera_params(model, group["meta"], group["size"], port, fisheye)))
+        meta = group.get("like") or group["meta"]
+        starts.append((model, _camera_params(model, meta, group["size"], port, fisheye)))
     return starts
 
 
@@ -1652,10 +1700,11 @@ def _extract_groups(
     port: str | None,
     lens: str,
     preview: dict | None = None,
+    borrow: bool = True,
 ) -> tuple[dict, dict[int, float]]:
     """Each camera's photographs extracted with the model and start its lens calls for; what is
     known of each photograph's lens, and the file's focal lengths by camera id."""
-    starts = _lens_starts(groups, camera_model, port, lens, preview)
+    starts = _lens_starts(groups, camera_model, port, lens, preview, borrow)
     for group, (model, params) in zip(groups, starts, strict=True):
         reader = pycolmap.ImageReaderOptions()
         reader.camera_model = model
@@ -1677,10 +1726,12 @@ def _second_type(groups: list[dict]) -> tuple[str, list[dict]] | None:
         return "normal", guessed
     if previewed := [g for g in groups if g.get("chosen_by") == LIVE_PREVIEW]:
         return "fisheye", previewed
-    silent = [
-        g for g in groups
-        if not (g.get("chosen_by") or g["meta"].get("f35") or g["meta"].get("focal_mm"))
-    ]  # fmt: skip
+    silent = []
+    for g in groups:
+        said = g.get("like") or g["meta"]
+        stated = said.get("f35") or said.get("focal_mm")
+        if g.get("chosen_by") in (None, SAME_SIZE) and not stated:
+            silent.append(g)
     return ("fisheye", silent) if silent else None
 
 
@@ -1947,6 +1998,7 @@ def _matched_database(
     port: str | None,
     lens: str,
     preview: dict | None,
+    borrow: bool = True,
 ) -> tuple[dict, dict[int, float], dict]:
     """The matching database at `db_path`, the one the node kept or a new one; what is known of
     each photograph's lens, the file's focal lengths by camera id and the stats' `matching`."""
@@ -1957,7 +2009,7 @@ def _matched_database(
         matching = matching or sfm_pairs.strategy(
             len(names), sfm_pairs.NOMINAL_THREADS, features, match_minutes
         )
-        starts = _lens_starts(groups, camera_model, port, lens, preview)
+        starts = _lens_starts(groups, camera_model, port, lens, preview, borrow)
         key = sfm_matching.step_key(
             images,
             [(g["names"], *start) for g, start in zip(groups, starts, strict=True)],
@@ -1981,7 +2033,7 @@ def _matched_database(
         priors = _set_prior_flags(db_path, by_name, unsure=port == "unknown")
         return lenses, priors, matched | {"database": "reused"}
     lenses, priors = _extract_groups(
-        db_path, out_folder, groups, extraction, device, camera_model, port, lens, preview
+        db_path, out_folder, groups, extraction, device, camera_model, port, lens, preview, borrow
     )
     matched = _match(
         db_path, names, out, matching, threads, hw, features, match_minutes, allowed_gb, guided
@@ -2017,6 +2069,8 @@ def build_from_images(
     preview: dict | None = None,
     kept: sfm_matching.Kept | None = None,
     extract_threads: int | None = None,
+    borrow_lens: bool = True,
+    upgrade_lens: bool = True,
 ) -> dict:
     """The model from photographs alone (an action camera, a DSLR): COLMAP estimates the cameras
     (one per `_camera_groups`, its model by `camera_meta.colmap_model` unless `camera_model`
@@ -2043,7 +2097,12 @@ def build_from_images(
 
     `kept` is the node's matching database store (recon.sfm_matching): a database it holds for
     the same step key stands in for extraction and matching, which `matching.database` says
-    (`reused`, else `made`)."""
+    (`reused`, else `made`).
+
+    `borrow_lens` starts photographs that say nothing as a known camera of their size, and
+    `upgrade_lens` gives a SIMPLE_RADIAL camera OPENCV in the last adjustment where the
+    photographs tell it, unless `camera_model` names one (ADR-0057). Both are for comparison, not
+    settings a person has."""
     lens = LENS_ALIASES.get(lens, lens)
     hw = compute.current()
     threads = threads or hw.threads
@@ -2070,7 +2129,7 @@ def build_from_images(
         db_path, images, names, out, groups, extraction, hw,
         kept=kept, matching=matching, threads=threads, features=features, sift=sift,
         match_minutes=match_minutes, allowed_gb=allowed_gb, guided=guided,
-        camera_model=camera_model, port=port, lens=lens, preview=preview,
+        camera_model=camera_model, port=port, lens=lens, preview=preview, borrow=borrow_lens,
     )  # fmt: skip
     reordered = _tried_first(groups)
     placed, lenses, priors, second = _place(
@@ -2085,8 +2144,9 @@ def build_from_images(
     focal["parallel_views"] = parallel
     # Before the vertical, GPS, markers and undistortion: all of them read these cameras.
     rec, centres = sfm_checks.refine_centres(
-        rec, focal["state"], port, out / "centre_test", threads
-    )
+        rec, focal["state"], port, out / "centre_test", threads,
+        upgrade=upgrade_lens and not camera_model,
+    )  # fmt: skip
     used = [rec.image(i).camera_id for i in rec.reg_image_ids()]
     focal["pixels"] = round(float(rec.cameras[max(rec.cameras, key=used.count)].params[0]), 1)
     if port:
