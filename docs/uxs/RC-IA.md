@@ -1,6 +1,6 @@
 # RC-IA: Information architecture
 
-> Status · v0.44 · 2027-01-01
+> Status · v0.45 · 2027-01-01
 > Mode · Reference: read by linking into a section, never end to end
 > Sources · [RC-05 Design System](../photogrammetry/concept/RC-05-design-system.md) ·
 > [RC-02 Project Concept](../photogrammetry/concept/RC-02-project-concept.md) · `apps/studio/src/routes/`
@@ -336,21 +336,35 @@ direction.
 
 ### Measure
 
-The Measure button over the scene, or M, turns the tool on. Two clicks on the model draw a line
-with its length: metres where the size is known, model units where it is not. Esc drops a pending
-point, then puts the tool away. A point is picked on the mesh shown; on a splat, on the mesh loaded
-before it. Without a mesh the button is off and its title says why.
+The Measure button over the scene, or M, opens the measuring panel under the model, and closes it.
+The panel holds, in order:
 
-The outliner holds two sections of the tool:
+- **A tray of tools**, each a small drawing and two or three words: How long, How high, How steep,
+  How much surface, How much heap or hole, Cut through. One at a time; How long is chosen when the
+  panel opens, so two clicks give a distance.
+- **One sentence** while spots are clicked, saying what the next click is, with Back a spot
+  (Backspace), Done (Enter) and Leave (Escape). What is drawn grows with each click. A click beside
+  the model changes nothing and says so. How long goes on over several spots only when "Several
+  spots" is chosen.
+- **One card** for a result: the figure large, "±" small beside it with what it covers on request,
+  one plain line, then the service's notes as they come, and a button where there is a way on
+  (Pick three spots of floor, Give one real length, Click again, Try again, Show the mesh). While
+  the service works it out: "Working it out" and Stop. A cut has its flat drawing beside the card,
+  with width, height, a scale line and Save picture.
+- **The numbers**, folded: every distance and shape with show or hide, name, what, figure and "±",
+  and delete with Undo; a row flies to it; Download the table (CSV).
 
-- **Measurements:** each with its name and length; show, hide, rename, delete, bring into view, and
-  "Set the size from this". One line says what the "±" covers, or why there is none; on a model sized
-  by GPS with a distance given but not chosen, it says that the distance checks the GPS size and that
-  "Your distance" under "Which scale to use" gives the lengths their "±". A tolerance typed after "±"
-  means what a shown "±" means.
-- **Size:** what the size rests on and its uncertainty, the distances a person has given, each
-  removable, and, for a model that has a scale of its own, one choice between that and the
-  distances.
+On the model a shape is drawn as tape and a figure that stands clear of it: a height as a drop line
+to a faint disc, a slope as a triangle with an arc, an area tinted on the surface, a volume as a
+base sheet with the surface above and below in two colours, holes hatched, a cut as its outline.
+The one looked at is filled and labelled large; the others are thin. Only the Studio's owner has
+tools; a paired phone has the list, the cards and the distances drawn, and an earlier pass takes
+nothing new. Opening the measuring panel closes the Size card, and the reverse. A point is picked
+on the mesh shown; on a splat, on the mesh loaded before it.
+
+The outliner holds **Size**: what the size rests on and its uncertainty, the distances a person has
+given, each removable, and, for a model that has a scale of its own, one choice between that and
+the distances.
 
 ### Export
 
@@ -993,6 +1007,8 @@ Studio. The list is in [the UXS index](index.md).
 
 ## Changelog
 
+- **v0.45, 2027-01-01.** Measuring is a panel under the model with six tools, one sentence, one
+  card and one table of everything measured; the list of distances leaves the outliner.
 - **v0.44, 2027-01-01.** The Report opens with the size of the model: one length drawn on it, and
   the tables folded under **The numbers** ([The size on the report](#the-size-on-the-report)).
 - **v0.43, 2026-12-31.** Scale bars are given and their ends marked on the Report
