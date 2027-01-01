@@ -150,6 +150,7 @@ nav:
       - ADR-0050 Points are marked by hand: adr/ADR-0050-points-are-marked-by-hand-and-nothing-of-the-survey-guides-it.md
       - ADR-0051 Scale bars by their marked ends: adr/ADR-0051-scale-bars-are-given-by-their-two-marked-ends.md
       - ADR-0052 A size is answered with one length: adr/ADR-0052-a-models-size-is-answered-with-one-length-on-it.md
+      - ADR-0054 Measured shapes are sized when read: adr/ADR-0054-shapes-are-kept-in-model-units-and-sized-when-read.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
