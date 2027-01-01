@@ -151,6 +151,9 @@ more photographs does not help if the lens is the cause.
   - Files that state no focal length, and no lens name that says fisheye, start as a normal lens.
     Where that does not place the photographs, a fisheye is tried. A camera whose files state a
     focal length is not tried as a fisheye.
+- **The report says the other lens type was tried.** In the same two cases Recce also tries the
+  other type where fewer than 65% of the photographs were placed, keeps the better result and says
+  which.
 - **You know the lens.** Duplicate the **Action camera** or **Underwater action camera** workflow,
   in which the [lens setting](workflows.md#settings-worth-knowing) shows, and set **Lens** to
   **Normal** (straightened pictures, such as a "Linear" mode) or **Fisheye**. Your choice is used

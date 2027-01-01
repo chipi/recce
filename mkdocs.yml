@@ -152,6 +152,7 @@ nav:
       - ADR-0052 A size is answered with one length: adr/ADR-0052-a-models-size-is-answered-with-one-length-on-it.md
       - ADR-0053 The program centres a mark on a target: adr/ADR-0053-the-program-centres-a-mark-on-a-printed-target.md
       - ADR-0055 One GPS height a flight: adr/ADR-0055-one-gps-height-per-flight.md
+      - ADR-0056 A poor pass tries the other lens type: adr/ADR-0056-a-poor-pass-tries-the-other-lens-type.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md

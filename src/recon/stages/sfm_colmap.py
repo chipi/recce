@@ -267,6 +267,23 @@ def _evidence(document: dict) -> dict | None:
     share = said.get("focal_share")
     if type(share) in (int, float) and 0 < share <= MAX_FOCAL_SHARE:
         found["focal_share"] = share
+    listed = said.get("placed_photos")
+    if isinstance(listed, list) and len(listed) <= limits.PHOTOGRAPHS:
+        if all(isinstance(uid, str) for uid in listed):
+            found["placed_photos"] = listed
+    return found
+
+
+def _placed_by_name(preview: dict | None, names: list[str]) -> dict | None:
+    """The evidence with the photographs the preview placed named as the model names them, by
+    their places in `names`."""
+    if not preview or "placed_photos" not in preview:
+        return preview
+    placed = set(preview["placed_photos"])
+    found = {k: v for k, v in preview.items() if k != "placed_photos"}
+    found["placed_names"] = [
+        f"{i:06d}.jpg" for i, name in enumerate(names) if name.removeprefix("image/") in placed
+    ]
     return found
 
 
@@ -371,7 +388,7 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
             allowed_gb=_allowed_gb() or None,
             guided=guided,
             positions=_positions(inputs, names),
-            preview=preview,
+            preview=_placed_by_name(preview, names),
             kept=sfm_matching.Kept.of(workdir),
             **underwater,
             **fitting,
