@@ -509,6 +509,27 @@ def _guarded_limits(sfm: dict) -> list[str]:
     return limits
 
 
+def _placing_limits(sfm: dict) -> list[str]:
+    """What is said of placing the cameras again, only where something was wrong (ADR-0060)."""
+    state = (sfm.get("placing") or {}).get("state")
+    if state == "chosen":
+        return [
+            "The cameras were placed three times because two tries did not agree; the one the"
+            " photographs support best was kept."
+        ]
+    if state == "unconfirmed":
+        return [
+            "The cameras were placed three times and no other try agrees with the one kept, which"
+            " the photographs support best: the model may be wrong."
+        ]
+    if state == "once":
+        return [
+            "The cameras were placed once: placing them again to check them would have taken too"
+            " long."
+        ]
+    return []
+
+
 def _count(n: int, what: str = "photograph") -> str:
     return f"{n} {what}{'' if n == 1 else 's'}"
 
@@ -811,7 +832,8 @@ def run(inputs: dict[str, Path], params: dict, workdir: Path) -> dict[str, Path]
     }
     sheet |= _mesh_block(mesh, counts, fusion, fused["unit"])
     sheet["limits"] += _lens_limits(sfm, focal, underwater)
-    sheet["limits"] += _sfm_limits(sfm) + _guarded_limits(sfm) + _gps_limits(sfm, state)
+    sheet["limits"] += _sfm_limits(sfm) + _placing_limits(sfm) + _guarded_limits(sfm)
+    sheet["limits"] += _gps_limits(sfm, state)
     sheet |= {"focal": focal} if focal else {}
     sheet["registration"] |= {k: sfm[k] for k in ("sift", "guarded") if k in sfm}
     if from_photos:

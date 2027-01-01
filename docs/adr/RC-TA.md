@@ -2460,10 +2460,10 @@ and the agent (execution).
 |---|---|---|---|---|---|
 | `mesh/tsdf` | 4 | cpu, cuda, mps, rocm | Open3D | `mesh_ply`, `mesh_glb` | `poses` (`prior`, `preview`), `min_confidence` 0 to 2, `voxel_length` 0.004 to 1, `sdf_trunc` 0.004 to 1 (at most 50 voxels), `depth_trunc` 0.1 to 50, `min_weight` 0 to 1000 |
 | `mesh/textured` | 2 | cpu, cuda, mps, rocm | Open3D | `texture_stats`, (`mesh_textured_glb`) | `poses`, `min_confidence`, `target_faces` 0 to 5,000,000, `image_scale` 0.05 to 1 |
-| `sfm/colmap` | 27 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
+| `sfm/colmap` | 28 | cpu, cuda, mps | pycolmap | `sfm_tar`, `sfm_stats`, `sfm_cameras`, (`rough_ply`) | `poses`, `features` 100 to 50,000, `camera_model` (COLMAP's names), `match_minutes` 1 to 720, `sift` (`standard`, `thorough`), `port` (`flat`, `dome`, `unknown`), `lens` (`auto`, `normal`, `fisheye`; `wide` means `fisheye`); `guided` (`required`, `off`) is the server's. It also takes the input `positions` |
 | `mesh/openmvs` | 8 | cpu, cuda | OpenMVS | `mesh_dense_glb`, (`points_ply`, `mesh_dense_stats`) | `resolution_level` 0 to 6, `max_resolution` 64 to 16,384, `crop_to_subject` (`off`, `on`); `tighter_plan` is the server's |
 | `splat/brush` | 3 | mps, cuda | Brush | `splat_ply`, (`splat_stats`) | `splat_resolution` 640 to 4096, `splat_steps` 1000 to 100,000 |
-| `datasheet/full` | 29 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
+| `datasheet/full` | 30 | cpu, cuda, mps, rocm | | `datasheet` | None: `job_id`, `counts`, `fusion`, `workflow`, `dense_params` and `made_by` are written by the coordinator |
 
 `splat_resolution` defaults to 1920 px, never above the photographs' long side, and `splat_steps` to
 15,000; `resolution_level` defaults to 1 (densify at half size).
@@ -2569,6 +2569,16 @@ first type, `first_placed` and `second_placed`), each changed
 camera of a kept second has `chosen_by` `second try`, and the datasheet says so. Where both fail, the error says both
 were tried, and `diagnosis.json` holds the counts of both (`candidates`); the kept database is the
 first's.
+
+**Placing twice** ([ADR-0060](ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ.md)).
+From photographs alone the cameras are placed twice from one database, each another way; where the
+two agree the first stands, else a third is placed and the share of verified matches within 1 px of
+the cameras' epipolar lines chooses. A first placing of over an hour is not repeated. The stats carry
+`placing`: `tries` (1 to 3), `state` (`agreed`, `close`, `chosen`, `unconfirmed`, `once`), `kept` (1 to 3),
+`apart` (for each pair compared, `between`, `photographs`, `largest_share` of the extent and
+`degrees`), `moved` (the photographs apart within what two placings may differ by), `placed` and
+`explained` where it went to three, and `seconds` with `once`. The datasheet has a sentence for
+`chosen`, `unconfirmed` and `once`.
 
 **What the preview found** ([ADR-0021](ADR-0021-the-preview-is-evidence-for-the-full-pass.md)).
 `sfm/colmap` reads as its input `preview` a small document, the job's `solve`: `working`, the
@@ -3027,6 +3037,7 @@ test, **owner captures** are the first real captures after Step 0. RFC-0021 open
 | [ADR-0057](ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md) | A camera is not held to one radial term for want of its files' data | Accepted; built; made models only; supersedes in part ADR-0041 |
 | [ADR-0058](ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md) | A flight's own is its height and a small drift sideways | Accepted; built; synthetic flights only; supersedes in part ADR-0055 |
 | [ADR-0059](ADR-0059-a-pass-may-name-its-render-node.md) | A pass may name its render node | Accepted; built; tried with stand-in nodes only |
+| [ADR-0060](ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ.md) | The cameras are placed twice, and a third time where the two differ | Accepted; built; made models and scenes only |
 
 ### Decisions awaiting an ADR
 
@@ -3417,3 +3428,7 @@ ADR (no RFC) once the first build confirms it:
   `waits_for_node` of its stages, the Studio's `runs-on` and `automatic` routes, `node` of
   `full-pass`, `runs_on` in a project's record; server database schema 13; no protocol or stage
   version change; the phone's contract is unchanged.
+- **2027-01-01.** A camera solve from photographs alone places its cameras twice, and a third time
+  where the two differ
+  ([ADR-0060](ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ.md);
+  `sfm.placing`; `sfm/colmap` 28, `datasheet/full` 30).

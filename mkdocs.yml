@@ -157,6 +157,7 @@ nav:
       - ADR-0057 No one radial term for want of a file's data: adr/ADR-0057-a-camera-is-not-held-to-one-radial-term-it-does-not-have.md
       - ADR-0058 A flight's own is its height and a drift sideways: adr/ADR-0058-a-flights-own-is-its-height-and-a-small-drift-sideways.md
       - ADR-0059 A pass may name its render node: adr/ADR-0059-a-pass-may-name-its-render-node.md
+      - ADR-0060 The cameras are placed twice to check: adr/ADR-0060-the-cameras-are-placed-twice-and-a-third-time-where-the-two-differ.md
       - RFCs:
           - rfc/index.md
           - "RFC-0001 The preview's budget": rfc/RFC-0001-preview-budget.md
