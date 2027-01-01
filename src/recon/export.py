@@ -450,10 +450,12 @@ def export(
     up: str = "y",
     also: dict | None = None,
     placement: dict | None = None,
+    table: str | None = None,
 ) -> tuple[bytes, dict]:
     """A zip of the asked formats from a GLB whose up axis is `up`, and a report. A print that
     does not close is left out, with the reason in the report's `print.error`. `placement` goes
-    in as `placement.json`: the way from the files' own frame to a survey's (ADR-0049)."""
+    in as `placement.json`: the way from the files' own frame to a survey's (ADR-0049); `table`
+    as `measurements.csv`: what was measured on the model (ADR-0054)."""
     data = glb.read_bytes() if isinstance(glb, Path) else glb
     meshes = load(data, up)
     factor = spec.mm_per_unit if spec else None
@@ -480,6 +482,8 @@ def export(
                     files[f"print/{name}{suffix}.stl"] = p.export(file_type="stl")
             if "3mf" in formats:
                 files[f"print/{name}.3mf"] = write_3mf(parts, name)
+    if table is not None:
+        files["measurements.csv"] = table.encode()
     return _zipped(files, report, placement), report
 
 
